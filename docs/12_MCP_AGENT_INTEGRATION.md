@@ -1,0 +1,106 @@
+# 12. Интеграция внешних ИИ-агентов через MCP (`v0.10.0`)
+
+Документ описывает подключение любых внешних MCP-совместимых хостов и агентов (`Claude Desktop`, `Cursor`, `VS Code Copilot`, `Antigravity`, `Codex`, `Gemini CLI`, `LangGraph`/`CrewAI`, собственные Python/TS-клиенты) к `hh-agent` через протокол **Model Context Protocol** (`2025-11-25`, обратная совместимость с `2025-06-18`, `2025-03-26`, `2024-11-05`) на чистом Python 3.12+ stdlib.
+
+## 1. Архитектура и транспорты
+
+```mermaid
+sequenceDiagram
+    participant A as "External AI Agent (Claude/Cursor/Codex/etc.)"
+    participant T as "Transport (stdio NDJSON/Content-Length or Streamable HTTP)"
+    participant S as "MCPToolRegistry (v0.10.0)"
+    participant Core as "hh-agent Kernel (Read-Only + Zero-PII)"
+
+    A->>T: "initialize (protocolVersion=2025-11-25)"
+    T->>S: "handle_message()"
+    S-->>T: "capabilities (tools, resources, prompts) + Mcp-Session-Id"
+    A->>T: "notifications/initialized"
+    T->>S: "handle_message() -> None"
+    Note over T,S: "stdio: no output; HTTP: 202 Accepted"
+    A->>T: "tools/call simulate_hh_8_readers"
+    T->>S: "validate name + dispatch"
+    S->>Core: "HH8ReaderDigitalTwin.evaluate()"
+    Core-->>S: "dict payload"
+    S-->>A: "content[] + structuredContent + isError=false"
+```
+
+Поддерживаются два транспорта без внешних библиотек:
+
+1. **`stdio` (рекомендуется для локальных IDE и desktop-хостов)** — [`src/hh_agent/interfaces/mcp_server.py`](../src/hh_agent/interfaces/mcp_server.py):
+   - автоматическое распознавание framing клиента: `Content-Length: N\r\n\r\n` и NDJSON (по строке);
+   - логирование направляется строго в `sys.stderr`, не загрязняя `stdout`;
+   - выделенная консольная точка входа `hh-agent-mcp` и подкоманда `hh-agent mcp-serve --transport stdio`.
+2. **Streamable HTTP (`POST /mcp`, `DELETE /mcp`)** — [`src/hh_agent/interfaces/mcp_http.py`](../src/hh_agent/interfaces/mcp_http.py):
+   - `GET /health` — статус сервера, версия, `read_only: true`, число инструментов;
+   - `GET /.well-known/agent.json` — Zero-PII A2A Agent Card (`mcp/2025-11-25`, `mcpEndpoint: "/mcp"`);
+   - сессионный заголовок `Mcp-Session-Id` и `MCP-Protocol-Version`, поддержка batch-массивов JSON-RPC и уведомлений (`HTTP 202`).
+
+## 2. Граница безопасности
+
+- Все **21 инструмент** помечены `annotations`: `{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}` — ни один инструмент не отправляет реальные отклики на `hh.ru` и не модифицирует внешнее состояние.
+- Все поля `"type": "array"` во входных схемах строго содержат `"items"` (`_VACANCY_SCHEMA`), чтобы строгие валидаторы OpenAI, Gemini, Anthropic и Cursor принимали манифест без отказов.
+- Успешные вызовы возвращают одновременно `content[0].text` и `structuredContent`; ошибки выполнения инструмента возвращают `isError: true` (агент может скорректировать аргументы), а неизвестный инструмент — JSON-RPC `-32602`.
+- Ресурсы `hh-agent://...` не содержат ФИО, `email`, телефон и Telegram-хэндлы (`Zero-PII`).
+- Streamable HTTP привязывается к loopback (`127.0.0.1`) по умолчанию; запуск на не-loopback адресе (`0.0.0.0`) без Bearer-токена (`--auth-token-env HH_AGENT_MCP_TOKEN`) аварийно запрещён (fail-closed). Заголовок `Origin` проверяется против DNS-rebinding (`403 Forbidden` для чужих доменов). Лимит тела запроса — 16 МиБ (`413 Payload Too Large`).
+
+## 3. Каталог ресурсов (`resources/list` и `resources/templates/list`)
+
+| URI | MIME | Содержание (Zero-PII) |
+|---|---|---|
+| `hh-agent://profile/summary` | `application/json` | Хэш `candidate_id`, город, стаж, верификация Госуслуг, метаданные слотов, число фактов |
+| `hh-agent://policy/current` | `application/json` | Активные guard-флаги, лимиты, пороги, `ru_cloud_only`, TTL |
+| `hh-agent://a2a/agent-card` | `application/json` | A2A Agent Card + W3C VC 2.0 Claim Bundle |
+| `hh-agent://funnel/stats` | `application/json` | Статистика воронки из SQLite (`configured: false`, если БД не задана) |
+| `hh-agent://kanban/board` | `application/json` | Снимок 5 колонок канбан-доски и SLA-напоминаний |
+| `hh-agent://governance/limits` | `text/markdown` | Границы комплаенса и список `not_checked` (`LIMITS.md`) |
+| `hh-agent://slots/{resume_id}` | `application/json` | Шаблон ресурса: навыки, категории и ID фактов конкретного слота без ПДн |
+
+## 4. Каталог промптов (`prompts/list`, `prompts/get`)
+
+| Промпт | Аргументы | Сценарий |
+|---|---|---|
+| `triage_vacancy` | `vacancy_id?` | `simulate_hh_8_readers` → `score_vacancy` → `verify_with_notary` → `draft_cover_letter` (HITL) |
+| `plan_precision_day` | `regime?` | `audit_unified_profile` → `diagnose_funnel` → `plan_daily_portfolio` |
+| `prepare_for_interview` | `vacancy_title?` | `build_interview_prep` → `adapt_resume_ats` → `osint_employer` (строго до интервью) |
+| `audit_hh_profile_8_readers` | `resume_id?` | `audit_unified_profile` → `simulate_hh_8_readers` → `compute_recourse` |
+
+## 5. Готовые конфигурации для агентов
+
+Команда генерации с абсолютными путями вашей машины:
+
+```powershell
+hh-agent mcp-config --client claude-desktop
+hh-agent mcp-config --client cursor
+hh-agent mcp-config --client vscode
+hh-agent mcp-config --client antigravity
+hh-agent mcp-config --client codex
+hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
+```
+
+Готовые шаблоны лежат в [`examples/mcp/`](../examples/mcp/claude_desktop_config.json):
+- `claude_desktop_config.json`
+- `cursor_mcp.json`
+- `vscode_mcp.json`
+- `antigravity_mcp.json`
+- [`streamable_http_client.py`](../examples/mcp/streamable_http_client.py) — запускаемый stdlib-клиент проверки Streamable HTTP.
+
+### Запуск Streamable HTTP локально и с токеном
+
+```powershell
+# Локально (loopback 127.0.0.1):
+hh-agent-mcp --transport http --host 127.0.0.1 --port 8765
+
+# С Bearer-токеном (обязательно для не-loopback хостов):
+$env:HH_AGENT_MCP_TOKEN="replace-with-strong-random-token"
+hh-agent-mcp --transport http --host 0.0.0.0 --port 8765 --auth-token-env HH_AGENT_MCP_TOKEN --allowed-origin https://your-host.example
+```
+
+Проверка:
+
+```powershell
+python examples/mcp/streamable_http_client.py --url http://127.0.0.1:8765/mcp
+```
+
+## 6. Тестирование
+
+- [`tests/test_mcp_agents.py`](../tests/test_mcp_agents.py) покрывает согласование версий, уведомления без ответа, `structuredContent`, строгие схемы и `readOnlyHint`, бинарный framing (`Content-Length` + NDJSON), Zero-PII ресурсы и шаблоны, 4 промпта, Streamable HTTP e2e + `/.well-known/agent.json`, Origin/Bearer защиту (fail-closed) и генератор `mcp-config`.

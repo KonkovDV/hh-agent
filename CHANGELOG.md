@@ -1,0 +1,76 @@
+# История изменений (`CHANGELOG.md`)
+
+Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
+
+## [0.10.0] — 2026-12-26
+
+### Добавлено
+- Полноценный MCP-сервер (`2025-11-25`, совместимость с `2025-06-18`, `2025-03-26`, `2024-11-05`) в `src/hh_agent/interfaces/mcp_server.py`: согласование версий, корректное молчание на уведомления (`notifications/initialized`, `notifications/cancelled`), `annotations.readOnlyHint=True`, строгие `inputSchema` (все массивы с `items`), `structuredContent`, ошибки инструментов через `isError=True`.
+- 6 статических Zero-PII ресурсов (`hh-agent://profile/summary`, `policy/current`, `a2a/agent-card`, `funnel/stats`, `kanban/board`, `governance/limits`), шаблон `hh-agent://slots/{resume_id}` и 4 готовых промпта (`triage_vacancy`, `plan_precision_day`, `prepare_for_interview`, `audit_hh_profile_8_readers`).
+- Бинарный framing (`Content-Length` + NDJSON), точка входа `hh-agent-mcp` и логирование строго в `stderr`.
+- Streamable HTTP транспорт (`src/hh_agent/interfaces/mcp_http.py`): `POST /mcp`, `DELETE /mcp`, `GET /health`, `GET /.well-known/agent.json`, `Mcp-Session-Id`, проверка `Origin` (anti-DNS-rebinding), fail-closed Bearer-аутентификация для не-loopback хостов и лимит тела 16 МиБ.
+- CLI `mcp-config --client {claude-desktop,cursor,vscode,antigravity,codex,http}` и шаблоны в `examples/mcp/` (включая `streamable_http_client.py`).
+- Документация [`docs/12_MCP_AGENT_INTEGRATION.md`](docs/12_MCP_AGENT_INTEGRATION.md) и тесты `tests/test_mcp_agents.py`.
+
+## [0.9.0] — 2026-12-26
+
+### Добавлено
+- Цифровой двойник всех 8 «читателей» движка `hh.ru` (`src/hh_agent/application/hh_engine_twin.py`): `CitationAtomicityAuditor`, `ReverseDeepSearchSimulator` (5 волн и 59% обрыв бюджета судьи), `ProfessionTenureEstimate`, `PreviewCardAudit`, антифрод Единого профиля и контрфактический рейтинг `highest_leverage_actions`.
+- CLI `hh-twin` и 21-й MCP-инструмент `simulate_hh_8_readers`.
+- Документация [`docs/11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md`](docs/11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) и тесты `tests/test_hh_engine_twin.py`.
+- Полная подготовка репозитория к публикации на GitHub (`LICENSE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `.github/` с SHA-pinned `ci.yml`, `codeql.yml`, `scorecard.yml`, `pages.yml`, `dependabot.yml`).
+- Генератор статического доказательного сайта GitHub Pages (`site/`, `scripts/build_site.py`, `scripts/verify_site.py`) с интерактивным симулятором 8 читателей, RU/EN и light/dark темами.
+- Проверка Markdown-ссылок (`scripts/check_markdown_links.py`), конфигурация `ruff` и `mypy` в `pyproject.toml`, трёхсторонняя синхронизация версий в `scripts/lint_claims.py`.
+
+### Исправлено
+- Исправлены 20 замечаний `mypy` и 98 замечаний `ruff`; синхронизированы `__version__`, `config/config.example.toml`, `SECURITY.md`, `LIMITS.md`.
+- Все 39 локальных ссылок (с префиксом локальной файловой системы) и абсолютных путей Windows в `docs/` переведены в относительные ссылки репозитория.
+
+## [0.8.0] — 2026-12-26
+
+### Добавлено
+- Модули по разбору «К Собесу!» и экосистемы Product Radar: `ZeroFabricationResumeAdapter` (ATS `/10` + одноколоночный Markdown/HTML), `InterviewPrepEngine` (Topic Map, STAR-банк, мок-вопросы, бриф по ЗП), `TelegramVacancyParser`, 8-факторный `VacancyRedFlagDetector`, `KanbanTrackerEngine` с XSS-безопасным HTML.
+- CLI `adapt-resume`, `prep-interview`, `parse-tg`, `kanban` и 4 MCP-инструмента (`adapt_resume_ats`, `build_interview_prep`, `parse_telegram_vacancy`, `get_kanban_board`).
+- Документация [`docs/10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md`](docs/10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md).
+
+## [0.7.0] — 2026-12-26
+
+### Добавлено
+- Закрыты 14 архитектурных швов: ACID `commit_transition_atomic`, `verify_state_event_consistency`, Zero-PII `state_events`, crypto-shredding `retention_hmac_key`, Discounted/Incremental `ThompsonSamplingRouter`, `wilson_interval` и `SplitConformalClassifier`, симметричный Dual Mirror Descent, `plan_shards_audited`, нормализация live `api.hh.ru`, `EmployerGroupResolver`, детектор сигналов ТК РФ и `OutputLeakGuard` в `AntiSlopLinter`.
+- CLI `verify-consistency`, `audit-seams` и MCP-инструмент `audit_system_seams`.
+- Документация [`docs/09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md`](docs/09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md).
+
+## [0.6.0] — 2026-12-26
+
+### Добавлено
+- Интеграция 8 SOTA-механизмов из `KonkovDV/*`: RFC 8785 JCS + RFC 6962/9162 Merkle-лог (`jcs_merkle.py`), `MandateAuthority` + Outbox (`mandate_outbox.py`), независимый нотариус `OFF == ON` (`notary.py`), Dual Mirror Descent + Prefix Guard + `ActionableRecourseEngine` + проверка монотонности (`online_quota.py`), `ClaimVerifier` + `OutputLeakGuard` + таблица `clarifications` (`claim_verifier.py`), OASIS SARIF 2.1.0 и in-toto Statement v1 (`attestation_export.py`), `scripts/lint_claims.py`, `BANNED_CLAIMS.txt` и `tests/test_compliance_ast.py`.
+- Документация [`docs/08_KONKOVDV_SOTA_INTEGRATION.md`](docs/08_KONKOVDV_SOTA_INTEGRATION.md).
+
+## [0.5.0] — 2026-12-26
+
+### Добавлено
+- Precision-First ядро теории решений (`precision_strategy.py`): `PrecisionPortfolioPlanner`, `StrategySimulator` (`blind_spam_200` vs `precision_first_18` vs `pure_sniper_3`), `FunnelDiagnosticsEngine`.
+- CLI `plan-day`, `simulate-strategy`, `diagnose-funnel` и MCP-инструменты `plan_daily_portfolio`, `diagnose_funnel`.
+- Документация [`docs/07_PRECISION_FIRST_STRATEGY_2026_2028.md`](docs/07_PRECISION_FIRST_STRATEGY_2026_2028.md).
+
+## [0.4.0] — 2026-12-26
+
+### Добавлено
+- OSINT-движок работодателя (`employer_osint.py`, `inn.py`), Okapi BM25 + 4-сигнальный RRF (`rrf_ranker.py`), изотоническая калибровка PAVA (`calibration.py`), `ThompsonSamplingRouter` (`bandit.py`), SHA-256 `llm_cache`, zero-PII A2A Agent Card и W3C VC 2.0 (`protocol_2027.py`).
+- Документация [`docs/06_OSINT_SOTA_2027_MASTERPLAN.md`](docs/06_OSINT_SOTA_2027_MASTERPLAN.md).
+
+## [0.3.0] — 2026-12-26
+
+### Добавлено
+- Результаты 6-ролевого Red-Team аудита и Murder Board: прогрессивный НДФЛ (НК РФ ст. 224), DNS-rebinding-safe SSRF и `ru_cloud_only`, защита от prompt injection (OWASP LLM01), `PalermoVetoGate`, NegEx и homoglyph folding, SHA-256 хэш-цепочка `state_events`, CSV formula injection guard, 95% Bootstrap CI и paired sign-flip test в `SandboxEvaluator`.
+- Документация [`docs/05_AUDIT_REDTEAM_MURDER_BOARD.md`](docs/05_AUDIT_REDTEAM_MURDER_BOARD.md).
+
+## [0.2.0] — 2026-12-26
+
+### Добавлено
+- SOTA safety harness (`dual_guard`, FSM `UNCERTAIN`, `CircuitBreaker`, `RollingDailyLimiter`, `WorkWindow`, `ChallengeCooldown`, `PacingController`, кроссплатформенный `instance_lock`, TOML-конфигурация, `manual_queue`).
+
+## [0.1.0] — 2026-12-26
+
+### Добавлено
+- Первоначальный гексагональный MVP-скелет на чистом Python 3.12 stdlib: `Tier 0 → Tier 1 → ResumeSlotSelector → MirrorHHJudge → AntiSlopLinter → ChatCoPilot → HITL`, SQLite WAL, CLI, реестр MCP и базовые документы `docs/01`–`docs/04`.

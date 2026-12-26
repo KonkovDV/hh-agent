@@ -1,0 +1,11 @@
+# Запрещённые маркетинговые и ложные формулировки (KonkovDV/Mandat, KonkovDV/Etalon).
+# Проверяем во всех .md, .py, .toml, .txt (кроме CLAIMS_REGISTRY.md, BANNED_CLAIMS.txt, scripts/lint_claims.py).
+100% гарантия оффера
+гарантированный оффер
+обход captcha реализован
+автообход антибота
+гарантия отсутствия бана
+production-ready
+полностью соответствует 152-ФЗ
+ИИ принимает финальное решение
+спуфинг User-Agent включён

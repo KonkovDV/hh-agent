@@ -1,0 +1,479 @@
+"""Инструменты из экосистемы Product Radar («Сопровод», «HHBro», «JobRemind»).
+
+1. `TelegramVacancyParser` — разбор сырых постов TG-каналов в доменную модель `Vacancy`
+   с извлечением прямых контактов HR.
+2. `VacancyRedFlagDetector` — 8-факторный детектор рисков/токсичности вакансии
+   и проверочные вопросы работодателю.
+3. `KanbanTrackerEngine` — группировка воронки в 5 колонок, просроченные follow-up
+   напоминания и автономный XSS-безопасный оффлайн HTML.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+from hh_agent.domain.models import (
+    ApplicationRecord,
+    ApplicationState,
+    SalaryRange,
+    Vacancy,
+    utc_now,
+)
+
+from .employer_osint import detect_tk_rf_risk_signals
+from .nlp_guard import extract_positive_tech_terms
+from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
+
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_TG_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{3,31}\b")
+_COMPANY_LINE_RE = re.compile(r"(?:компан\w*|работодатель)\s*[:\-—]\s*([^\n.;,]{2,60})", re.IGNORECASE)
+_IN_COMPANY_RE = re.compile(r"\bв\s+([A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9\- ]{1,35}?)(?=[.,;\n]|$)")
+
+_SALARY_RANGE_RUB_RE = re.compile(
+    r"(?:от\s+)?(\d{2,3}(?:[\s_]\d{3})?)\s*([кk])?\s*(?:[-–—]|до)\s*(\d{2,3}(?:[\s_]\d{3})?)\s*([кk])?\s*(?:₽|руб|rub|rur)?",
+    re.IGNORECASE,
+)
+_SALARY_FROM_RUB_RE = re.compile(
+    r"от\s+(\d{2,3}(?:[\s_]\d{3})?)\s*([кk])?\s*(?:₽|руб|rub|rur)?",
+    re.IGNORECASE,
+)
+_SALARY_USD_EUR_RE = re.compile(
+    r"(\$|€|usd|eur)\s*(\d{3,5})(?:\s*[-–—]\s*(\d{3,5}))?|(\d{3,5})(?:\s*[-–—]\s*(\d{3,5}))?\s*(\$|€|usd|eur)",
+    re.IGNORECASE,
+)
+
+_CITIES: tuple[str, ...] = ("Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Иннополис", "Нижний Новгород")
+
+
+@dataclass(frozen=True)
+class ParsedExternalVacancy:
+    vacancy: Vacancy
+    source: str
+    channel: str
+    direct_contacts: tuple[str, ...]
+    parsing_warnings: tuple[str, ...]
+
+
+class TelegramVacancyParser:
+    """Парсит неструктурированные посты вакансий из Telegram-каналов."""
+
+    @staticmethod
+    def _parse_amount(num_str: str, k_suffix: str | None) -> int:
+        val = int(re.sub(r"[\s_]", "", num_str))
+        if k_suffix or (val < 1000 and val >= 20):
+            return val * 1000
+        return val
+
+    def parse_raw_post(
+        self,
+        raw_text: str,
+        *,
+        source: str = "telegram",
+        channel: str = "tg_jobs",
+        post_id: str | None = None,
+        published_at: datetime | None = None,
+    ) -> ParsedExternalVacancy:
+        text = raw_text.strip()
+        warnings: list[str] = []
+        pub_dt = published_at or utc_now()
+
+        # Заголовок — первая непустая строка без хэштегов
+        title = "Вакансия из Telegram"
+        for line in text.splitlines():
+            clean = re.sub(r"#\S+", "", line).strip(" •-—\t*_:")
+            if len(clean) >= 5:
+                title = clean[:120]
+                break
+
+        # Компания
+        emp_name = channel.lstrip("@") or "Telegram Employer"
+        m_comp = _COMPANY_LINE_RE.search(text)
+        if m_comp:
+            emp_name = m_comp.group(1).strip()
+        else:
+            m_in = _IN_COMPANY_RE.search(title)
+            if m_in:
+                cand_name = m_in.group(1).strip()
+                if cand_name.lower() not in {"москве", "команду", "проект", "штат", "офис"}:
+                    emp_name = cand_name
+
+        # Формат и город
+        low = text.lower()
+        if any(w in low for w in ("удаленк", "удалёнк", "remote", "удаленный", "удалённый")):
+            work_format = "remote"
+        elif any(w in low for w in ("гибрид", "hybrid")):
+            work_format = "hybrid"
+        else:
+            work_format = "office"
+
+        area = "Москва"
+        found_city = False
+        for city in _CITIES:
+            if city.lower() in low or city.lower()[:5] in low:
+                area = city
+                found_city = True
+                break
+        if not found_city and work_format != "remote":
+            warnings.append("AREA_DEFAULTED_TO_MOSCOW")
+
+        # Зарплата
+        is_gross = any(w in low for w in ("gross", "до вычета", "гросс"))
+        salary: SalaryRange | None = None
+        m_fx = _SALARY_USD_EUR_RE.search(text)
+        m_rng = _SALARY_RANGE_RUB_RE.search(text)
+        m_from = _SALARY_FROM_RUB_RE.search(text)
+        if m_fx:
+            cur_raw = (m_fx.group(1) or m_fx.group(6) or "").upper()
+            cur = "EUR" if cur_raw in {"€", "EUR"} else "USD"
+            lo_raw = m_fx.group(2) or m_fx.group(4)
+            hi_raw = m_fx.group(3) or m_fx.group(5)
+            salary = SalaryRange(
+                from_amount=int(lo_raw) if lo_raw else None,
+                to_amount=int(hi_raw) if hi_raw else None,
+                currency=cur,
+                gross=is_gross,
+            )
+        elif m_rng:
+            salary = SalaryRange(
+                from_amount=self._parse_amount(m_rng.group(1), m_rng.group(2)),
+                to_amount=self._parse_amount(m_rng.group(3), m_rng.group(4)),
+                currency="RUR",
+                gross=is_gross,
+            )
+        elif m_from:
+            salary = SalaryRange(
+                from_amount=self._parse_amount(m_from.group(1), m_from.group(2)),
+                to_amount=None,
+                currency="RUR",
+                gross=is_gross,
+            )
+        else:
+            warnings.append("SALARY_NOT_FOUND")
+
+        # Стек и тест
+        skills = tuple(sorted(extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)))
+        has_test = bool(re.search(r"(тестов\w*\s+задан|нужно\s+выполнить\s+тест)", low))
+
+        # Прямые контакты HR (исключая имя самого канала)
+        contacts: list[str] = []
+        for em in _EMAIL_RE.findall(text):
+            if em not in contacts:
+                contacts.append(em)
+        for handle in _TG_HANDLE_RE.findall(text):
+            if handle.lower() != channel.lower() and handle not in contacts:
+                contacts.append(handle)
+        if not contacts:
+            warnings.append("NO_DIRECT_CONTACTS")
+
+        digest = hashlib.sha256(f"{source}|{channel}|{post_id or text}".encode()).hexdigest()[:8]
+        safe_src = re.sub(r"[^a-z0-9_]", "", source.lower()) or "ext"
+        emp_digest = hashlib.sha256(emp_name.lower().encode("utf-8")).hexdigest()[:8]
+        vacancy = Vacancy(
+            vacancy_id=f"ext_{safe_src}_{digest}",
+            employer_id=f"emp_{safe_src}_{emp_digest}",
+            employer_name=emp_name,
+            title=title,
+            area=area,
+            work_format=work_format,
+            professional_role="Программист, разработчик",
+            key_skills=skills,
+            description=text,
+            published_at=pub_dt,
+            salary=salary,
+            has_test=has_test,
+        )
+        return ParsedExternalVacancy(
+            vacancy=vacancy,
+            source=source,
+            channel=channel,
+            direct_contacts=tuple(contacts),
+            parsing_warnings=tuple(warnings),
+        )
+
+
+@dataclass(frozen=True)
+class RedFlagFinding:
+    code: str
+    severity: str  # "info" | "warning" | "high"
+    evidence: str
+    question_to_ask: str
+
+
+@dataclass(frozen=True)
+class VacancyRedFlagReport:
+    vacancy_id: str
+    risk_score: float
+    risk_level: str  # "LOW" | "MEDIUM" | "HIGH"
+    findings: list[RedFlagFinding]
+
+
+_RED_FLAG_RULES: tuple[tuple[str, str, float, re.Pattern[str], str], ...] = (
+    (
+        "UNPAID_OVERTIME_BURNOUT",
+        "high",
+        0.28,
+        re.compile(r"(переработк\w*|горящ\w*\s+дедлайн|24/7|ненормирован\w*\s+граф|стрессоустойчив\w*\s+к\s+аврал)", re.IGNORECASE),
+        "Как часто в команде случаются переработки и как они компенсируются?",
+    ),
+    (
+        "GREY_SALARY_RISK",
+        "high",
+        0.30,
+        re.compile(r"(зп\s+в\s+конверт|сер\w+\s+зарплат|выплат\w+\s+в\s+крипт|неофициальн\w+\s+оформлен)", re.IGNORECASE),
+        "Какой формат оформления предусмотрен и является ли доход полностью белым?",
+    ),
+    (
+        "MULTI_ROLE_HYDRA",
+        "warning",
+        0.18,
+        re.compile(r"(и\s+за\s+себя\s+и\s+за|человек[- ]оркестр|full[- ]?cycle\s+devops\s+qa|совмещение\s+ролей)", re.IGNORECASE),
+        "Как распределяются зоны ответственности между разработкой, QA и DevOps?",
+    ),
+    (
+        "UNPAID_HEAVY_TEST_TASK",
+        "warning",
+        0.16,
+        re.compile(r"(тестовое\s+на\s+(?:недел|3[- ]5\s+дн|20\+\s*час)|неоплачиваем\w*\s+пилот|боевую\s+задачу\s+как\s+тест)", re.IGNORECASE),
+        "Сколько часов заложено на тестовое задание и предусмотрена ли оплата при объёме > 4 часов?",
+    ),
+    (
+        "TOXIC_FAMILY_CULTURE",
+        "warning",
+        0.14,
+        re.compile(r"(мы\s+—?\s*семья|как\s+большая\s+семья|без\s+нытья|жесткий\s+прессинг|супер[- ]?геро\w*)", re.IGNORECASE),
+        "Как в команде устроена обратная связь, ревью и отношение к праву на отдых после рабочего дня?",
+    ),
+    (
+        "GHOST_RESERVE_POOL",
+        "warning",
+        0.20,
+        re.compile(r"(кадровый\s+резерв|в\s+базу\s+резюме|потенциальные\s+проекты|набор\s+в\s+пул)", re.IGNORECASE),
+        "Это открытая позиция с бюджетом и сроком выхода или сбор резерва на будущее?",
+    ),
+)
+
+
+class VacancyRedFlagDetector:
+    """8-факторный детектор скрытых рисков вакансии (паттерн HHBro + ТК РФ ст. 3/64)."""
+
+    def analyze(self, vacancy: Vacancy) -> VacancyRedFlagReport:
+        text = f"{vacancy.title}\n{vacancy.description}"
+        findings: list[RedFlagFinding] = []
+        raw_score = 0.0
+
+        for code, severity, weight, rx, question in _RED_FLAG_RULES:
+            m = rx.search(text)
+            if m:
+                raw_score += weight
+                findings.append(
+                    RedFlagFinding(
+                        code=code,
+                        severity=severity,
+                        evidence=m.group(0),
+                        question_to_ask=question,
+                    )
+                )
+
+        if vacancy.salary is None:
+            raw_score += 0.08
+            findings.append(
+                RedFlagFinding(
+                    code="VAGUE_COMPENSATION_NO_FORK",
+                    severity="info",
+                    evidence="salary=None",
+                    question_to_ask="Какой ориентировочный диапазон компенсации (net/gross) заложен в бюджет роли?",
+                )
+            )
+
+        for sig in detect_tk_rf_risk_signals(text):
+            if sig.startswith("TK_RF_ADVISORY:"):
+                raw_score += 0.22
+                findings.append(
+                    RedFlagFinding(
+                        code="TK_RF_DISCRIMINATORY_MARKER",
+                        severity="high",
+                        evidence=sig,
+                        question_to_ask="Уточните, связаны ли указанные критерии с законными требованиями профессии (ТК РФ ст. 3, 64)?",
+                    )
+                )
+
+        risk_score = round(min(1.0, raw_score), 4)
+        level = "HIGH" if risk_score >= 0.45 else ("MEDIUM" if risk_score >= 0.20 else "LOW")
+        return VacancyRedFlagReport(
+            vacancy_id=vacancy.vacancy_id,
+            risk_score=risk_score,
+            risk_level=level,
+            findings=findings,
+        )
+
+
+@dataclass(frozen=True)
+class KanbanCard:
+    vacancy_id: str
+    employer_id: str
+    state: str
+    resume_id: str | None
+    judge_score: float | None
+    age_hours: float
+
+
+@dataclass(frozen=True)
+class FollowUpReminder:
+    vacancy_id: str
+    code: str
+    urgency: str  # "HIGH" | "MEDIUM" | "LOW"
+    age_hours: float
+    message: str
+    suggested_reply: str
+
+
+@dataclass(frozen=True)
+class KanbanBoard:
+    columns: dict[str, list[KanbanCard]]
+    reminders: list[FollowUpReminder]
+    total_cards: int
+
+
+_COLUMN_MAP: dict[ApplicationState, str] = {
+    ApplicationState.DISCOVERED: "TO_REVIEW",
+    ApplicationState.DRAFTED: "TO_REVIEW",
+    ApplicationState.AWAITING_APPROVAL: "TO_REVIEW",
+    ApplicationState.PAUSED_HUMAN_ACTION: "TO_REVIEW",
+    ApplicationState.COOLDOWN_DEFERRED: "TO_REVIEW",
+    ApplicationState.APPROVED: "APPLIED",
+    ApplicationState.SUBMITTED: "APPLIED",
+    ApplicationState.UNCERTAIN: "APPLIED",
+    ApplicationState.VIEWED: "ENGAGED",
+    ApplicationState.CHAT_AI_FOLLOWUP: "ENGAGED",
+    ApplicationState.INVITED: "INVITED",
+    ApplicationState.HARD_FILTERED: "CLOSED",
+    ApplicationState.TIER1_REJECTED: "CLOSED",
+    ApplicationState.JUDGE_REJECTED: "CLOSED",
+    ApplicationState.REJECTED: "CLOSED",
+    ApplicationState.WITHDRAWN: "CLOSED",
+}
+
+
+class KanbanTrackerEngine:
+    """Канбан-трекер откликов с SLA-напоминаниями (паттерн «Сопровод» + JobRemind)."""
+
+    def build_board(
+        self,
+        records: Sequence[ApplicationRecord],
+        *,
+        now: datetime | None = None,
+    ) -> KanbanBoard:
+        ref = now or utc_now()
+        columns: dict[str, list[KanbanCard]] = {
+            "TO_REVIEW": [],
+            "APPLIED": [],
+            "ENGAGED": [],
+            "INVITED": [],
+            "CLOSED": [],
+        }
+        reminders: list[FollowUpReminder] = []
+
+        for rec in records:
+            col = _COLUMN_MAP.get(rec.state, "CLOSED")
+            age_h = max(0.0, (ref - rec.updated_at).total_seconds() / 3600.0)
+            columns[col].append(
+                KanbanCard(
+                    vacancy_id=rec.vacancy_id,
+                    employer_id=rec.employer_id,
+                    state=rec.state.value,
+                    resume_id=rec.resume_id,
+                    judge_score=rec.judge_score,
+                    age_hours=round(age_h, 1),
+                )
+            )
+            if rec.state is ApplicationState.CHAT_AI_FOLLOWUP and age_h > 0.25:
+                reminders.append(
+                    FollowUpReminder(
+                        vacancy_id=rec.vacancy_id,
+                        code="URGENT_CHAT_SLA",
+                        urgency="HIGH",
+                        age_hours=round(age_h, 1),
+                        message=f"Чат ждёт ответа {age_h * 60:.0f} мин (> 15 мин SLA).",
+                        suggested_reply="Подготовьте быстрый проверенный ответ через `hh-agent chat-draft`.",
+                    )
+                )
+            elif rec.state is ApplicationState.VIEWED and age_h >= 72.0:
+                reminders.append(
+                    FollowUpReminder(
+                        vacancy_id=rec.vacancy_id,
+                        code="FOLLOWUP_AFTER_VIEW",
+                        urgency="MEDIUM",
+                        age_hours=round(age_h, 1),
+                        message=f"Резюме просмотрено {age_h / 24.0:.1f} дн. назад без ответа.",
+                        suggested_reply="Здравствуйте! Вижу, что вы посмотрели мой отклик. Подскажите, пожалуйста, актуальна ли позиция и готов ли ответить на уточняющие вопросы?",
+                    )
+                )
+            elif rec.state is ApplicationState.SUBMITTED and age_h >= 168.0:
+                reminders.append(
+                    FollowUpReminder(
+                        vacancy_id=rec.vacancy_id,
+                        code="STALE_NO_RESPONSE_CHECK",
+                        urgency="LOW",
+                        age_hours=round(age_h, 1),
+                        message=f"Нет ответа {age_h / 24.0:.1f} дн. после отправки.",
+                        suggested_reply="Проверьте, не ушла ли вакансия в архив; используйте как right-censored исход.",
+                    )
+                )
+            elif rec.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION} and age_h >= 24.0:
+                reminders.append(
+                    FollowUpReminder(
+                        vacancy_id=rec.vacancy_id,
+                        code="PENDING_HITL_DECAY",
+                        urgency="MEDIUM",
+                        age_hours=round(age_h, 1),
+                        message=f"Карточка ожидает решения человека {age_h:.1f} ч (риск опоздания к первой волне).",
+                        suggested_reply="Проверьте карточку и подтвердите или снимите её с очереди.",
+                    )
+                )
+
+        return KanbanBoard(columns=columns, reminders=reminders, total_cards=len(records))
+
+    @staticmethod
+    def render_kanban_html(board: KanbanBoard) -> str:
+        """Автономная офлайн HTML-доска без внешних CDN/JS (полное экранирование XSS)."""
+        def esc(s: object) -> str:
+            return html.escape(str(s), quote=True)
+        col_html_parts: list[str] = []
+        for col_name, cards in board.columns.items():
+            items = "".join(
+                f"<div class=\"card\"><strong>{esc(c.vacancy_id)}</strong>"
+                f"<div class=\"meta\">{esc(c.employer_id)} · {esc(c.state)}</div>"
+                f"<div class=\"meta\">slot={esc(c.resume_id or '-')} · score={esc(c.judge_score if c.judge_score is not None else '-')} · {c.age_hours:.1f}ч</div></div>"
+                for c in cards
+            ) or "<div class=\"empty\">пусто</div>"
+            col_html_parts.append(
+                f"<section class=\"col\"><h2>{esc(col_name)} ({len(cards)})</h2>{items}</section>"
+            )
+
+        rem_html = "".join(
+            f"<li><strong>[{esc(r.urgency)}] {esc(r.code)}</strong> ({esc(r.vacancy_id)}): {esc(r.message)} — <em>{esc(r.suggested_reply)}</em></li>"
+            for r in board.reminders
+        ) or "<li>Просроченных напоминаний нет.</li>"
+
+        return (
+            "<!DOCTYPE html>\n<html lang=\"ru\"><head><meta charset=\"utf-8\">"
+            "<title>hh-agent Kanban Board</title>"
+            "<style>"
+            "body{font-family:system-ui,-apple-system,sans-serif;margin:16px;background:#f5f6f8;color:#111;}"
+            ".grid{display:grid;grid-template-columns:repeat(5,minmax(190px,1fr));gap:12px;overflow-x:auto;}"
+            ".col{background:#fff;border:1px solid #d9dde3;border-radius:8px;padding:10px;}"
+            "h2{font-size:0.95rem;margin:0 0 10px 0;}"
+            ".card{border:1px solid #e5e7eb;border-radius:6px;padding:8px;margin-bottom:8px;background:#fafbfc;}"
+            ".meta,.empty{font-size:0.8rem;color:#555;margin-top:4px;}"
+            ".rem{background:#fff;border:1px solid #d9dde3;border-radius:8px;padding:12px;margin-top:16px;}"
+            "</style></head><body>"
+            f"<h1>hh-agent Kanban ({board.total_cards})</h1>"
+            f"<div class=\"grid\">{''.join(col_html_parts)}</div>"
+            f"<div class=\"rem\"><h2>Напоминания ({len(board.reminders)})</h2><ul>{rem_html}</ul></div>"
+            "</body></html>\n"
+        )

@@ -1,0 +1,206 @@
+{
+  "candidate_id": "cand_demo_001",
+  "full_name": "Алексей Смирнов",
+  "email": "a.smirnov@example.ru",
+  "phone": "+7 (999) 123-45-67",
+  "telegram": "@alex_smirnov_dev",
+  "city": "Москва",
+  "metro": "Щукинская",
+  "education": "Высшее техническое образование (МГТУ, прикладная информатика)",
+  "total_years_experience": 4.5,
+  "gosuslugi_verified": true,
+  "verified_skills": [
+    {
+      "skill": "Python",
+      "source": "gosuslugi_skill"
+    },
+    {
+      "skill": "SQL",
+      "source": "hh_test"
+    },
+    {
+      "skill": "Linux",
+      "source": "gosuslugi_skill"
+    }
+  ],
+  "experience_variants": [
+    {
+      "variant_id": "exp_backend_py",
+      "company": "ООО ТехЛаб Решения",
+      "role_title": "Python Backend-разработчик",
+      "version_label": "backend_focus_v2",
+      "start_date": "2022-09-01",
+      "end_date": null,
+      "is_own_project": false
+    },
+    {
+      "variant_id": "exp_bioinfo_py",
+      "company": "Частная практика (R&D)",
+      "role_title": "Биоинформатик-программист (Python, Bash, C++)",
+      "version_label": "bioinfo_focus_v1",
+      "start_date": "2022-06-01",
+      "end_date": null,
+      "is_own_project": false
+    },
+    {
+      "variant_id": "exp_oss_etalon",
+      "company": "Etalon — собственный открытый проект (GitHub)",
+      "role_title": "Автор и разработчик WGS-пайплайна (Python, Bash, CWL, Docker, Slurm)",
+      "version_label": "oss_project_v1",
+      "start_date": "2025-11-01",
+      "end_date": null,
+      "is_own_project": true
+    }
+  ],
+  "resume_slots": [
+    {
+      "resume_id": "res_python_backend",
+      "title": "Python-разработчик",
+      "professional_role": "Программист, разработчик",
+      "visible_to_all": true,
+      "experience_variant_ids": ["exp_backend_py"],
+      "key_skills": [
+        "Python",
+        "FastAPI",
+        "PostgreSQL",
+        "SQL",
+        "Docker",
+        "Linux",
+        "Git",
+        "Redis",
+        "REST API",
+        "CI/CD",
+        "Asyncio"
+      ],
+      "work_format": "remote",
+      "desired_salary_rub": 230000,
+      "updated_at": "2026-12-20T10:00:00+03:00"
+    },
+    {
+      "resume_id": "res_bioinfo_dev",
+      "title": "Биоинформатик-программист",
+      "professional_role": "Биоинформатик",
+      "visible_to_all": false,
+      "experience_variant_ids": ["exp_bioinfo_py", "exp_oss_etalon"],
+      "key_skills": [
+        "Python",
+        "Bash",
+        "Docker",
+        "CWL",
+        "WGS",
+        "RNA-seq",
+        "Linux",
+        "GitLab",
+        "SQL",
+        "C++",
+        "Работа с базами данных",
+        "Сбор и анализ информации"
+      ],
+      "work_format": "office",
+      "desired_salary_rub": 180000,
+      "updated_at": "2026-11-18T09:00:00+03:00"
+    }
+  ],
+  "evidence_facts": [
+    {
+      "fact_id": "fact_py_fastapi",
+      "experience_variant_id": "exp_backend_py",
+      "category": "backend",
+      "exact_claim": "Спроектировал и запустил в прод 6 микросервисов на Python и FastAPI с асинхронным API, снизив p95 задержки с 420 мс до 95 мс при 1 800 RPS.",
+      "personal_role": "Сделал лично архитектуру сервисов, контракты OpenAPI и нагрузочное тестирование.",
+      "skills": ["Python", "FastAPI", "Asyncio", "REST API"],
+      "years_of_experience": 4.0,
+      "verification_status": "gosuslugi_skill"
+    },
+    {
+      "fact_id": "fact_postgres_sql",
+      "experience_variant_id": "exp_backend_py",
+      "category": "database",
+      "exact_claim": "Оптимизировал PostgreSQL и SQL-запросы для базы объёмом 120 млн строк: добавил партиционирование и составные индексы, сократив время отчётов с 18 с до 0.7 с.",
+      "personal_role": "В одиночку переработал схему индексов и миграции Alembic.",
+      "skills": ["PostgreSQL", "SQL", "Redis", "Работа с базами данных"],
+      "years_of_experience": 4.0,
+      "verification_status": "hh_test"
+    },
+    {
+      "fact_id": "fact_docker_linux_cicd",
+      "experience_variant_id": "exp_backend_py",
+      "category": "infra",
+      "exact_claim": "Настроил сборку Docker-образов и CI/CD-пайплайн в GitLab под Linux-серверы: уменьшил размер образов с 1.4 ГБ до 260 МБ и ускорил деплой с 14 мин до 3 мин.",
+      "personal_role": "Лично написал Dockerfile, Makefile и шаги тестирования в GitLab CI.",
+      "skills": ["Docker", "Linux", "Git", "GitLab", "CI/CD"],
+      "years_of_experience": 3.5,
+      "verification_status": "gosuslugi_skill"
+    },
+    {
+      "fact_id": "fact_redis_queues",
+      "experience_variant_id": "exp_backend_py",
+      "category": "backend",
+      "exact_claim": "Внедрил кэширование и очереди задач на Redis, снизив нагрузку на PostgreSQL на 54% в пиковые часы.",
+      "personal_role": "Реализовал клиентскую обёртку, TTL-стратегию и мониторинг промахов кэша.",
+      "skills": ["Redis", "Python", "PostgreSQL"],
+      "years_of_experience": 3.0,
+      "verification_status": "self_declared"
+    },
+    {
+      "fact_id": "fact_k8s_partial",
+      "experience_variant_id": "exp_backend_py",
+      "category": "infra",
+      "exact_claim": "Разворачивал тестовые сервисы в Kubernetes через готовые Helm-чарты и настраивал health-пробы, без самостоятельного администрирования прод-кластера.",
+      "personal_role": "Участвовал в настройке манифестов для стенда разработки.",
+      "skills": ["Kubernetes", "Docker"],
+      "years_of_experience": 0.5,
+      "verification_status": "self_declared"
+    },
+    {
+      "fact_id": "fact_edu_degree",
+      "experience_variant_id": "exp_backend_py",
+      "category": "education",
+      "exact_claim": "Имею высшее техническое образование по направлению прикладная информатика и 4.5 года коммерческой разработки на Python.",
+      "personal_role": "Подтверждённый диплом и опыт работы.",
+      "skills": ["Python"],
+      "years_of_experience": 4.5,
+      "verification_status": "etk_verified"
+    },
+    {
+      "fact_id": "fact_work_format_msk",
+      "experience_variant_id": "exp_backend_py",
+      "category": "conditions",
+      "exact_claim": "Нахожусь в Москве (м. Щукинская), готов работать удалённо, в гибриде или очно в офисе в Москве по графику 5/2.",
+      "personal_role": "Личные условия занятости.",
+      "skills": [],
+      "years_of_experience": 0.0,
+      "verification_status": "self_declared"
+    },
+    {
+      "fact_id": "fact_bio_wgs_cwl",
+      "experience_variant_id": "exp_oss_etalon",
+      "category": "bioinformatics",
+      "exact_claim": "Разработал воспроизводимый WGS-пайплайн на Python, Bash, CWL и Docker с запуском на вычислительном кластере Slurm и контролем версий в GitLab.",
+      "personal_role": "Автор открытого проекта Etalon, написал 100% CWL-шагов и тестов.",
+      "skills": ["Python", "Bash", "CWL", "WGS", "Docker", "Slurm", "GitLab"],
+      "years_of_experience": 2.0,
+      "verification_status": "github_public"
+    },
+    {
+      "fact_id": "fact_bio_compile_tools",
+      "experience_variant_id": "exp_bioinfo_py",
+      "category": "bioinformatics",
+      "exact_claim": "Собрал и протестировал htslib, samtools и bcftools из исходников на C++ под Linux, автоматизировал обработку RNA-seq и WGS данных скриптами на Bash и Python.",
+      "personal_role": "Лично подготовил сборочные скрипты и регрессионные тесты.",
+      "skills": ["Bash", "Python", "C++", "Linux", "RNA-seq", "WGS", "Сбор и анализ информации"],
+      "years_of_experience": 2.5,
+      "verification_status": "github_public"
+    },
+    {
+      "fact_id": "fact_bio_db",
+      "experience_variant_id": "exp_bioinfo_py",
+      "category": "database",
+      "exact_claim": "Организовал хранение метаданных образцов и результатов анализа в PostgreSQL и SQL-витринах с автоматической валидацией целостности.",
+      "personal_role": "Спроектировал схему таблиц и ETL-скрипты на Python.",
+      "skills": ["SQL", "PostgreSQL", "Python", "Работа с базами данных", "Сбор и анализ информации"],
+      "years_of_experience": 2.5,
+      "verification_status": "hh_test"
+    }
+  ]
+}

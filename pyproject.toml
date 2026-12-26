@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hh-agent"
+version = "0.10.0"
+description = "Архитектура и комплаентный MVP-скелет системы интеллектуальных автооткликов на hh.ru (модели 2026–2028)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "KonkovDV" }]
+keywords = ["hh", "headhunter", "ats", "job-search", "mcp", "hitl", "precision-first"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://konkovdv.github.io/hh-agent/"
+Repository = "https://github.com/KonkovDV/hh-agent"
+Documentation = "https://github.com/KonkovDV/hh-agent/tree/main/docs"
+Issues = "https://github.com/KonkovDV/hh-agent/issues"
+Changelog = "https://github.com/KonkovDV/hh-agent/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+api = ["httpx>=0.27"]
+llm = ["httpx>=0.27"]
+mcp = ["mcp>=1.0"]
+dev = ["pytest>=8.0", "ruff>=0.11", "mypy>=1.15"]
+
+[project.scripts]
+hh-agent = "hh_agent.interfaces.cli:main"
+hh-agent-mcp = "hh_agent.interfaces.mcp_server:main_cli"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "UP042"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true

@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement or compliance-safe capability
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What job-search, ATS, or hh.ru engine modeling gap should this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the expected CLI / MCP / library behavior.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety & compliance confirmation
+      options:
+        - label: The proposal does not rely on CAPTCHA bypass, anti-bot evasion, UA spoofing, live interview cheating, or fabricated experience.
+          required: true
+        - label: No real resumes, personal data, or OAuth tokens are attached.
+          required: true

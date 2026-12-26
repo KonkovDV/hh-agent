@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <title>hh-agent v{{version}} — комплаентный Co-Pilot и цифровой двойник 8 читателей hh.ru</title>
+    <meta
+      name="description"
+      content="Комплаентный Python 3.12+ stdlib Co-Pilot для hh.ru: цифровой двойник 8 читателей, precision-first стратегия, zero-fabrication ATS-адаптация, 21 MCP-инструмент, независимый нотариус OFF == ON."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://konkovdv.github.io/hh-agent/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="hh-agent" />
+    <meta property="og:title" content="hh-agent — compliant Co-Pilot &amp; 8-reader digital twin for hh.ru" />
+    <meta
+      property="og:description"
+      content="Zero runtime deps, precision-first portfolio, independent notary (OFF == ON), 21 MCP tools, SARIF 2.1.0, and in-toto v1 receipts."
+    />
+    <meta property="og:url" content="https://konkovdv.github.io/hh-agent/" />
+    <meta property="og:image" content="https://konkovdv.github.io/hh-agent/assets/og-card.svg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="hh-agent v{{version}} — hh.ru 8-reader digital twin" />
+    <meta
+      name="twitter:description"
+      content="Python 3.12 stdlib MVP with interactive 8-reader simulator, zero-fabrication ATS scoring, and HITL mandates."
+    />
+    <meta name="twitter:image" content="https://konkovdv.github.io/hh-agent/assets/og-card.svg" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main" data-i18n="skip">Перейти к содержимому</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top">
+          <img src="assets/icon.svg" alt="hh-agent" width="28" height="28" />
+          <span>hh-agent</span>
+        </a>
+        <nav class="nav-links" aria-label="Разделы">
+          <a href="#architecture" data-i18n="navArch">Архитектура</a>
+          <a href="#simulator" data-i18n="navSim">Симулятор</a>
+          <a href="#cases" data-i18n="navCases">Кейсы</a>
+          <a href="#strategy" data-i18n="navStrategy">Стратегия</a>
+          <a href="#demos" data-i18n="navDemos">Демо</a>
+          <a href="#pillars" data-i18n="navPillars">Ядро</a>
+          <a href="#quickstart" data-i18n="navStart">Запуск</a>
+          <a href="#scope" data-i18n="navScope">Границы</a>
+        </nav>
+        <div class="header-controls">
+          <button type="button" class="ctrl-btn" id="lang-toggle" aria-label="Switch language">EN</button>
+          <button type="button" class="ctrl-btn" id="theme-toggle" aria-label="Toggle theme">☀</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="container">
+          <div class="hero-grid">
+            <div>
+              <span class="eyebrow" data-i18n="eyebrow">Python 3.12+ stdlib · MIT · v{{version}}</span>
+              <h1 data-i18n="heroTitle">Комплаентный Co-Pilot для hh.ru и цифровой двойник 8 читателей</h1>
+              <p class="hero-lead" data-i18n="heroLead">
+                Моделирует двусторонний движок hh.ru (входящий Pull-поиск и исходящий Push-отклик), строит
+                precision-first портфель, переупаковывает резюме без фабрикации опыта и защищает каждое действие
+                независимым нотариусом OFF == ON и HITL-мандатом.
+              </p>
+              <div class="cta-row">
+                <a class="btn btn-primary" href="https://github.com/KonkovDV/hh-agent" data-i18n="ctaRepo">Репозиторий GitHub</a>
+                <a class="btn" href="#simulator" data-i18n="ctaSim">8-Reader симулятор</a>
+                <a class="btn" href="demo/resume-ats.html" data-i18n="ctaAts">Живой ATS-отчёт</a>
+                <a class="btn" href="demo/kanban-board.html" data-i18n="ctaKanban">Канбан-доска</a>
+                <a class="btn" href="https://github.com/KonkovDV/hh-agent/tree/main/docs" data-i18n="ctaDocs">Документация</a>
+              </div>
+            </div>
+            <div class="hero-card">
+              <img src="assets/og-card.svg" alt="hh-agent architecture overview" width="600" height="315" />
+              <div class="meta-strip">
+                <span class="meta-pill">v{{version}}</span>
+                <span class="meta-pill">0 runtime deps</span>
+                <span class="meta-pill">{{mcp_tools_count}} MCP tools</span>
+                <span class="meta-pill">{{claims_count}} claims</span>
+                <span class="meta-pill">OFF == ON</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-grid" aria-label="Сводные метрики коммита">
+            <div class="kpi-box">
+              <div class="kpi-val">{{tests_count}}</div>
+              <div class="kpi-lbl" data-i18n="kpiTests">автотестов в pytest (0 skips)</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val">{{mcp_tools_count}}</div>
+              <div class="kpi-lbl" data-i18n="kpiMcp">MCP-инструментов (JSON-RPC 2.0)</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val">{{docs_count}}</div>
+              <div class="kpi-lbl" data-i18n="kpiDocs">архитектурных документов в docs/</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val">{{sandbox_savings_pct}}%</div>
+              <div class="kpi-lbl" data-i18n="kpiSavings">экономия LLM-вызовов на фикстурах</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="architecture">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="archTitle">Двусторонний движок hh.ru и контуры безопасности</h2>
+            <p data-i18n="archLead">
+              5 механизмов читают резюме во входящем поиске (Pull), а отклик проходит собственный Push-путь.
+              Провал одного жёсткого условия обнуляет весь Pull-канал (Zero-Link Collapse).
+            </p>
+          </div>
+          <div class="card diagram-wrap">
+            <svg class="arch-svg" viewBox="0 0 880 250" role="img" aria-labelledby="arch-svg-title">
+              <title id="arch-svg-title">hh-agent two-sided hh.ru engine and safety contours</title>
+
+              <rect class="arch-box" x="14" y="24" width="160" height="72" rx="8" />
+              <text class="arch-title" x="28" y="50">Hard Conditions</text>
+              <text class="arch-sub" x="28" y="70">visible · &lt;=42d</text>
+              <text class="arch-sub" x="28" y="85">area · format</text>
+
+              <line class="arch-arrow" x1="174" y1="60" x2="210" y2="60" />
+              <polygon points="206,54 216,60 206,66" fill="var(--accent)" />
+
+              <rect class="arch-box" x="216" y="18" width="184" height="84" rx="8" />
+              <text class="arch-title" x="230" y="44">Pull: Search Layers</text>
+              <text class="arch-sub" x="230" y="64">#1 Base Boolean</text>
+              <text class="arch-sub" x="230" y="79">#2 Smart Search (42d)</text>
+              <text class="arch-sub" x="230" y="94">#5 Deep Search (5 waves)</text>
+
+              <rect class="arch-box" x="216" y="116" width="184" height="54" rx="8" />
+              <text class="arch-title" x="230" y="140">Push: Response</text>
+              <text class="arch-sub" x="230" y="158">#3 Response ML Sorting</text>
+
+              <line class="arch-arrow" x1="400" y1="60" x2="438" y2="88" />
+              <line class="arch-arrow" x1="400" y1="143" x2="438" y2="112" />
+
+              <rect class="arch-box-core" x="438" y="44" width="212" height="106" rx="8" />
+              <text class="arch-title" x="452" y="70">Shared Funnel Readers</text>
+              <text class="arch-sub" x="452" y="90">#4 LLM Neuro-Screening</text>
+              <text class="arch-sub" x="452" y="106">#6 ML Tenure in Role</text>
+              <text class="arch-sub" x="452" y="122">#7 6-8s Preview Card</text>
+              <text class="arch-sub" x="452" y="138">#8 Antifraud &amp; Profile</text>
+
+              <line class="arch-arrow" x1="650" y1="97" x2="686" y2="97" />
+              <polygon points="682,91 692,97 682,103" fill="var(--accent)" />
+
+              <rect class="arch-box-guard" x="692" y="44" width="172" height="106" rx="8" />
+              <text class="arch-title" x="706" y="70">Compliance Gate</text>
+              <text class="arch-sub" x="706" y="90">Notary OFF == ON</text>
+              <text class="arch-sub" x="706" y="106">HMAC Mandate+Nonce</text>
+              <text class="arch-sub" x="706" y="122">HITL Review Queue</text>
+              <text class="arch-sub" x="706" y="138">ACID + Merkle Log</text>
+
+              <rect class="arch-box" x="14" y="188" width="850" height="46" rx="8" />
+              <text class="arch-title" x="30" y="216">Fail-closed: 403 / CAPTCHA / has_test / external response_url -&gt; PAUSED_HUMAN_ACTION (no bypass, no stealth)</text>
+              <line class="arch-arrow-muted" x1="778" y1="150" x2="778" y2="188" />
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="simulator">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="simTitle">Интерактивный симулятор 8 читателей hh.ru</h2>
+            <p data-i18n="simLead">
+              Воспроизводит мультипликативную формулу P_push, P_pull и P_combined из hh_engine_twin.py.
+              Попробуйте скрыть резюме или включить cutoff-вето и посмотрите, какой рычаг даёт максимум прироста.
+            </p>
+          </div>
+          <div class="card">
+            <div class="preset-row">
+              <button type="button" class="btn btn-sm" id="preset-fintech">Fintech Fresh</button>
+              <button type="button" class="btn btn-sm" id="preset-hidden">Bioinfo Hidden Slot</button>
+              <button type="button" class="btn btn-sm" id="preset-stale">Stale &gt; 42d</button>
+              <button type="button" class="btn btn-sm" id="preset-cutoff">Cutoff Veto</button>
+            </div>
+            <div class="sim-grid">
+              <div>
+                <div class="sim-group">
+                  <div class="sim-group-title" data-i18n="simHard">Жёсткие условия (Conditions)</div>
+                  <div class="check-list">
+                    <label class="check-item"><input type="checkbox" id="sim-visible" checked /> <span data-i18n="lblVisible">visible_to_all</span></label>
+                    <label class="check-item"><input type="checkbox" id="sim-fresh" checked /> <span data-i18n="lblFresh">Возраст &lt;= 42 дн.</span></label>
+                    <label class="check-item"><input type="checkbox" id="sim-area" checked /> <span data-i18n="lblArea">Совпадает город</span></label>
+                    <label class="check-item"><input type="checkbox" id="sim-format" checked /> <span data-i18n="lblFormat">Совпадает формат</span></label>
+                    <label class="check-item"><input type="checkbox" id="sim-verified" checked /> <span data-i18n="lblVerified">Бейдж тестов/Госуслуг</span></label>
+                    <label class="check-item"><input type="checkbox" id="sim-cutoff" /> <span data-i18n="lblCutoff">Cutoff-вето судьи</span></label>
+                  </div>
+                </div>
+                <div class="sim-group">
+                  <div class="slider-row">
+                    <label for="sim-waves"><span data-i18n="lblWaves">Волны Deep Search</span><strong class="mono" id="val-waves">5/5</strong></label>
+                    <input type="range" id="sim-waves" min="0" max="5" step="1" value="5" />
+                  </div>
+                  <div class="slider-row">
+                    <label for="sim-dilution"><span data-i18n="lblDilution">Размытие навыков (dilution)</span><strong class="mono" id="val-dilution">25%</strong></label>
+                    <input type="range" id="sim-dilution" min="0" max="80" step="5" value="25" />
+                  </div>
+                  <div class="slider-row">
+                    <label for="sim-atom"><span data-i18n="lblAtom">Ошибки атомарности цитат</span><strong class="mono" id="val-atom">1</strong></label>
+                    <input type="range" id="sim-atom" min="0" max="5" step="1" value="1" />
+                  </div>
+                  <div class="slider-row">
+                    <label for="sim-tenure"><span data-i18n="lblTenure">Релевантный стаж (лет)</span><strong class="mono" id="val-tenure">4.0</strong></label>
+                    <input type="range" id="sim-tenure" min="0" max="6" step="0.5" value="4" />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="gauge-row">
+                  <div class="gauge">
+                    <div class="gauge-val" id="out-push">0%</div>
+                    <div class="gauge-lbl" data-i18n="gPush">Push survival</div>
+                  </div>
+                  <div class="gauge">
+                    <div class="gauge-val" id="out-pull">0%</div>
+                    <div class="gauge-lbl" data-i18n="gPull">Pull survival</div>
+                  </div>
+                  <div class="gauge">
+                    <div class="gauge-val" id="out-combined">0%</div>
+                    <div class="gauge-lbl" data-i18n="gCombined">Combined (OR)</div>
+                  </div>
+                </div>
+                <div class="reader-bars" id="reader-bars"></div>
+                <div class="leverage-box" id="leverage-box">
+                  <strong id="out-weakest">Слабое звено: —</strong><br />
+                  <span id="out-leverage">Рычаг #1: —</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="cases">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="casesTitle">Живые прогоны цифрового двойника на фикстурах</h2>
+            <p data-i18n="casesLead">
+              Числа ниже вычислены напрямую модулем HH8ReaderDigitalTwin во время сборки этого сайта (синтетические фикстуры).
+            </p>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <h3>osint_fintech_fresh → <span class="mono">{{fin_resume}}</span></h3>
+              <div class="case-stat"><span>Deep Search waves</span><strong class="mono">{{fin_waves}}/5 (cliff {{fin_cliff}})</strong></div>
+              <div class="case-stat"><span>Push / Pull / Combined</span><strong class="mono">{{fin_push}} / {{fin_pull}} / {{fin_combined}}</strong></div>
+              <div class="case-stat"><span>Weakest link</span><strong class="mono">{{fin_weakest}}</strong></div>
+              <div class="case-stat"><span>#1 Leverage action</span><strong class="mono">{{fin_top_action}} (+{{fin_top_delta}})</strong></div>
+              <div class="cta-row mt-sm"><a class="btn btn-sm" href="demo/hh-twin-fintech.json">JSON-отчёт</a></div>
+            </div>
+            <div class="card">
+              <h3>osint_csp_bio → <span class="mono">{{bio_resume}}</span></h3>
+              <div class="case-stat"><span>Deep Search waves</span><strong class="mono">{{bio_waves}}/5 (cliff {{bio_cliff}})</strong></div>
+              <div class="case-stat"><span>Hard blockers</span><strong class="mono">{{bio_blockers}}</strong></div>
+              <div class="case-stat"><span>Push / Pull / Combined</span><strong class="mono">{{bio_push}} / {{bio_pull}} / {{bio_combined}}</strong></div>
+              <div class="case-stat"><span>Weakest link</span><strong class="mono">{{bio_weakest}}</strong></div>
+              <div class="case-stat"><span>#1 Leverage action</span><strong class="mono">{{bio_top_action}} (+{{bio_top_delta}})</strong></div>
+              <div class="cta-row mt-sm"><a class="btn btn-sm" href="demo/hh-twin-bio.json">JSON-отчёт</a></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="strategy">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="stratTitle">Симуляция стратегий: precision-first против слепого спама</h2>
+            <p data-i18n="stratLead">
+              Таблица сгенерирована StrategySimulator (горизонт 60 дней, M_rel=18 релевантных вакансий/день).
+              Модельные параметры — не замеры живого найма.
+            </p>
+          </div>
+          <div class="card table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Стратегия</th>
+                  <th>N/день</th>
+                  <th>Откликов</th>
+                  <th>Inv Att.</th>
+                  <th>Rate</th>
+                  <th>Offers</th>
+                  <th>Survival</th>
+                  <th>Burned</th>
+                  <th>U(pi,N)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{strategy_rows}}
+              </tbody>
+            </table>
+            <p class="note-line">
+              SandboxEvaluator (n={{sandbox_n}}, K=5, фикстуры): baseline nDCG@5 = <span class="mono">{{sandbox_ndcg_base}}</span>,
+              tuned nDCG@5 = <span class="mono">{{sandbox_ndcg_tuned}}</span>, экономия LLM-вызовов = <span class="mono">{{sandbox_savings_pct}}%</span>.
+              <a href="demo/strategy-sim.json">strategy-sim.json</a>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="demos">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="demosTitle">Живые артефакты сборки коммита</h2>
+            <p data-i18n="demosLead">Каждый файл ниже создан реальным запуском модулей hh_agent при сборке GitHub Pages.</p>
+          </div>
+          <div class="grid-3">
+            <div class="card demo-card">
+              <h3>ATS-резюме (/10)</h3>
+              <p>ZeroFabricationResumeAdapter: одноколоночный print-ready HTML для osint_fintech_fresh ({{ats_score_10}}/10).</p>
+              <a class="btn btn-sm" href="demo/resume-ats.html">Открыть HTML</a>
+            </div>
+            <div class="card demo-card">
+              <h3>Канбан-доска</h3>
+              <p>KanbanTrackerEngine: оффлайн XSS-безопасная доска из реального прогона ApplicationPipeline ({{kanban_cards}} карт).</p>
+              <a class="btn btn-sm" href="demo/kanban-board.html">Открыть доску</a>
+            </div>
+            <div class="card demo-card">
+              <h3>A2A Agent Card + VC 2.0</h3>
+              <p>Zero-PII карточка агента 2027 года и W3C VC 2.0 бандл с проверкой отсутствия ФИО/контактов.</p>
+              <a class="btn btn-sm" href="demo/a2a-agent-card.json">Открыть JSON</a>
+            </div>
+            <div class="card demo-card">
+              <h3>OASIS SARIF 2.1.0</h3>
+              <p>Статический отчёт аудита Единого профиля и диагностики воронки (advisory → informational).</p>
+              <a class="btn btn-sm" href="demo/audit.sarif.json">Открыть SARIF</a>
+            </div>
+            <div class="card demo-card">
+              <h3>8-Reader Twin (Fintech)</h3>
+              <p>Полный отчёт по osint_fintech_fresh: все 8 читателей, 5 волн Deep Search и атомарность цитат.</p>
+              <a class="btn btn-sm" href="demo/hh-twin-fintech.json">Открыть JSON</a>
+            </div>
+            <div class="card demo-card">
+              <h3>Evidence Summary</h3>
+              <p>Машинно-читаемая сводка чисел, версий, ссылок и хэшей текущего билда сайта.</p>
+              <a class="btn btn-sm" href="evidence-summary.json">Открыть JSON</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="pillars">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="pillarsTitle">Восемь инженерных опор</h2>
+            <p data-i18n="pillarsLead">Ключевые механизмы безопасности, математики и комплаенса внутри hh-agent.</p>
+          </div>
+          <div class="grid-4">
+            <div class="card pillar"><h3>1. 16-State ACID FSM</h3><p>Атомарные транзакции SQLite, verify-consistency и защита от split-brain.</p></div>
+            <div class="card pillar"><h3>2. Notary OFF == ON</h3><p>Изолированный safety/notary.py: LLM-слой не влияет на вердикт прохода.</p></div>
+            <div class="card pillar"><h3>3. JCS + Merkle + Mandate</h3><p>RFC 8785/6962 хэш-доказательства и HMAC-SHA256 мандаты с одноразовым nonce.</p></div>
+            <div class="card pillar"><h3>4. Zero-Fabrication ATS</h3><p>Строго переупаковка реальных EvidenceFact без придумывания навыков и цифр.</p></div>
+            <div class="card pillar"><h3>5. Dual Mirror Descent</h3><p>Онлайн-квотирование тиров, Actionable Recourse и сертификат монотонности Tier 1.</p></div>
+            <div class="card pillar"><h3>6. Calibration &amp; Bandit</h3><p>PAVA, Wilson CI, Split Conformal Abstention и Discounted Thompson Sampling.</p></div>
+            <div class="card pillar"><h3>7. 152-FZ &amp; OWASP</h3><p>PIIRedactor, OutputLeakGuard, SSRF/ru_cloud_only, CSV guard и crypto-shredding.</p></div>
+            <div class="card pillar"><h3>8. Open Standards</h3><p>21 MCP tool (stdio + HTTP, Resources, Prompts), A2A Card, W3C VC 2.0, SARIF 2.1.0, in-toto v1.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="quickstart">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="qsTitle">Быстрый старт</h2>
+            <p data-i18n="qsLead">Нулевые обязательные runtime-зависимости. Работает на Windows, Linux и macOS.</p>
+          </div>
+          <div class="card">
+            <div class="tab-bar" role="tablist">
+              <button type="button" class="tab-btn active" data-tab="ps" role="tab">PowerShell</button>
+              <button type="button" class="tab-btn" data-tab="bash" role="tab">Bash</button>
+              <button type="button" class="tab-btn" data-tab="mcp" role="tab">MCP</button>
+              <button type="button" class="tab-btn" data-tab="docker" role="tab">Docker</button>
+            </div>
+            <div class="code-wrap">
+              <button type="button" class="copy-btn" id="copy-btn" data-i18n="copy">Копировать</button>
+              <pre id="code-ps"><code>python -m pip install -e ".[dev]"
+pytest -v
+$env:PYTHONPATH="src"; python -m hh_agent doctor --policy config/config.example.toml
+$env:PYTHONPATH="src"; python -m hh_agent demo --db outputs/demo.db --review-dir outputs/review_queue
+$env:PYTHONPATH="src"; python -m hh_agent hh-twin --vacancy-id osint_fintech_fresh --vacancies data/fixtures/sample_vacancies_osint.json --profile data/fixtures/candidate_profile.example.json</code></pre>
+              <pre id="code-bash" class="hidden"><code>python3.12 -m pip install -e ".[dev]"
+pytest -v
+hh-agent doctor --policy config/config.example.toml
+hh-agent demo --db outputs/demo.db --review-dir outputs/review_queue
+hh-agent hh-twin --vacancy-id osint_fintech_fresh --vacancies data/fixtures/sample_vacancies_osint.json --profile data/fixtures/candidate_profile.example.json</code></pre>
+              <pre id="code-mcp" class="hidden"><code>hh-agent-mcp --transport stdio
+hh-agent-mcp --transport http --host 127.0.0.1 --port 8765
+hh-agent mcp-config --client claude-desktop
+# MCP 2025-11-25: 21 read-only tools, 6 Zero-PII resources, 4 prompts</code></pre>
+              <pre id="code-docker" class="hidden"><code>docker compose -f deploy/docker-compose.yml build
+docker compose -f deploy/docker-compose.yml run --rm hh-agent doctor
+docker compose -f deploy/docker-compose.yml up -d</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="scope">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="scopeTitle">Границы доказательности и комплаенс</h2>
+            <p data-i18n="scopeLead">Проект фиксирует только проверяемое локально и в CI ({{claims_count}} утверждений в CLAIMS_REGISTRY.md).</p>
+          </div>
+          <div class="card table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Область</th>
+                  <th>Статус</th>
+                  <th>Комментарий</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>FSM, ACID, Merkle, Notary OFF == ON</td><td><span class="chip chip-pass">в коде</span></td><td>Покрыто pytest и AST-проверкой test_compliance_ast.py</td></tr>
+                <tr><td>8-Reader Twin &amp; Zero-Fabrication ATS</td><td><span class="chip chip-pass">в коде</span></td><td>Чистый stdlib, проверяемые выходы на фикстурах</td></tr>
+                <tr><td>Статистика живого найма на hh.ru</td><td><span class="chip chip-warn">не заявляется</span></td><td>Все метрики витрины относятся к фикстурам и симулятору</td></tr>
+                <tr><td>Скрытые boolean-фильтры / позиция в очереди судьи</td><td><span class="chip chip-warn">not_checked</span></td><td>Недоступно снаружи hh.ru без приватных данных</td></tr>
+                <tr><td>Обход CAPTCHA / антибота / спуфинг UA</td><td><span class="chip chip-block">вне охвата</span></td><td>Принципиально запрещено; при 403/CAPTCHA → PAUSED_HUMAN_ACTION</td></tr>
+                <tr><td>Live-подсказки на интервью / фабрикация опыта</td><td><span class="chip chip-block">вне охвата</span></td><td>Подготовка только до интервью и строго по EvidenceFact</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div><strong>hh-agent v{{version}}</strong> · MIT License · Copyright (c) 2026 KonkovDV</div>
+        <div class="footer-links">
+          <a href="https://github.com/KonkovDV/hh-agent/blob/main/CLAIMS_REGISTRY.md">CLAIMS_REGISTRY</a>
+          <a href="https://github.com/KonkovDV/hh-agent/blob/main/SECURITY.md">SECURITY</a>
+          <a href="https://github.com/KonkovDV/hh-agent/blob/main/LIMITS.md">LIMITS</a>
+          <a href="https://github.com/KonkovDV/hh-agent/blob/main/CHANGELOG.md">CHANGELOG</a>
+          <a href="https://github.com/KonkovDV/hh-agent/blob/main/CONTRIBUTING.md">CONTRIBUTING</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

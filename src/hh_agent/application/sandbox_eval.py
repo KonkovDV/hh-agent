@@ -1,0 +1,228 @@
+"""SandboxEvaluator: оффлайн-песочница (Q@K, nDCG@K, 95% Bootstrap CI, Paired Sign-Flip Test).
+
+Статистический протокол перенесён из `KonkovDV/fsp-talent` (`docs/PREREG_MATCHING_2026-10.md`)
+(Smucker, Allan & Carterette, CIKM 2007).
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass
+from datetime import datetime
+
+from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, Vacancy, utc_now
+
+from .filters import Tier0Filter
+from .mirror_judge import MirrorHHJudge
+from .scoring import ResumeSlotSelector, Tier1HybridScorer
+
+OUTCOME_UTILITY: dict[str, float] = {
+    "invited": 1.0,
+    "considered": 0.5,
+    "rejected": 0.1,
+    "irrelevant": 0.0,
+}
+
+OUTCOME_GAIN: dict[str, float] = {
+    "invited": 3.0,
+    "considered": 1.0,
+    "rejected": 0.0,
+    "irrelevant": 0.0,
+}
+
+
+@dataclass(frozen=True)
+class SandboxItem:
+    vacancy: Vacancy
+    ground_truth_outcome: str
+
+
+@dataclass(frozen=True)
+class SandboxConfig:
+    name: str
+    policy: ApplicationPolicy
+    use_tier1_gate: bool = True
+    use_mirror_judge: bool = True
+
+
+@dataclass(frozen=True)
+class SandboxMetrics:
+    config_name: str
+    k: int
+    q_at_k: float
+    ndcg_at_k: float
+    precision_at_k: float
+    recall_at_k: float
+    llm_calls: int
+    total_vacancies: int
+    token_savings_ratio: float
+    selected_ids: tuple[str, ...]
+    per_item_gains: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True)
+class SandboxComparison:
+    baseline: SandboxMetrics
+    tuned: SandboxMetrics
+    delta_q_at_k: float
+    delta_ndcg_at_k: float
+    delta_precision_at_k: float
+    delta_recall_at_k: float
+    delta_token_savings: float
+    ndcg_ci95: tuple[float, float] = (0.0, 0.0)
+    sign_flip_p_value: float = 1.0
+    promotion_approved: bool = False
+
+
+def _dcg(gains: list[float]) -> float:
+    return sum((gain / math.log2(idx + 2)) for idx, gain in enumerate(gains))
+
+
+def _bootstrap_ci95(diffs: list[float], n_boot: int = 2000, seed: int = 2026) -> tuple[float, float]:
+    if not diffs:
+        return (0.0, 0.0)
+    rng = random.Random(seed)
+    n = len(diffs)
+    means: list[float] = []
+    for _ in range(n_boot):
+        sample = [diffs[rng.randrange(n)] for _ in range(n)]
+        means.append(sum(sample) / n)
+    means.sort()
+    lo = means[int(0.025 * (n_boot - 1))]
+    hi = means[int(0.975 * (n_boot - 1))]
+    return (round(lo, 4), round(hi, 4))
+
+
+def _paired_sign_flip_p_value(diffs: list[float], n_perm: int = 2000, seed: int = 2026) -> float:
+    non_zero = [d for d in diffs if abs(d) > 1e-12]
+    if not non_zero:
+        return 1.0
+    observed = abs(sum(non_zero) / len(non_zero))
+    rng = random.Random(seed)
+    extreme = 0
+    for _ in range(n_perm):
+        perm_mean = abs(sum((d if rng.random() < 0.5 else -d) for d in non_zero) / len(non_zero))
+        if perm_mean >= observed - 1e-12:
+            extreme += 1
+    return round((extreme + 1) / (n_perm + 1), 4)
+
+
+class SandboxEvaluator:
+    """Попарно сравнивает две конфигурации агента на одном размеченном датасете."""
+
+    def __init__(self, llm_factory) -> None:
+        self.llm_factory = llm_factory
+
+    def evaluate_config(
+        self,
+        config: SandboxConfig,
+        items: list[SandboxItem],
+        profile: CandidateProfile,
+        k: int = 5,
+        now: datetime | None = None,
+    ) -> SandboxMetrics:
+        ref_now = now or utc_now()
+        tier0 = Tier0Filter(config.policy)
+        tier1 = Tier1HybridScorer()
+        selector = ResumeSlotSelector(config.policy.dilution_penalty_weight)
+        judge = MirrorHHJudge(self.llm_factory(), config.policy)
+
+        llm_calls = 0
+        scored_items: list[tuple[float, SandboxItem]] = []
+        pred_map: dict[str, float] = {}
+
+        for item in items:
+            t0 = tier0.evaluate(item.vacancy, profile, now=ref_now)
+            if not t0.passed:
+                continue
+
+            t1 = tier1.score(item.vacancy, profile, now=ref_now)
+            if config.use_tier1_gate and t1.score < config.policy.min_tier1_score:
+                continue
+
+            if config.use_mirror_judge:
+                llm_calls += 1
+                slot = selector.select(item.vacancy, profile, now=ref_now).selected_slot
+                report = judge.evaluate(item.vacancy, slot, profile)
+                if report.cutoff_failed:
+                    continue
+                pred_score = report.deterministic_score
+            else:
+                pred_score = t1.score
+
+            scored_items.append((pred_score, item))
+            pred_map[item.vacancy.vacancy_id] = pred_score
+
+        scored_items.sort(key=lambda pair: pair[0], reverse=True)
+        top_k = scored_items[:k]
+
+        utilities = [OUTCOME_UTILITY.get(it.ground_truth_outcome, 0.0) for _, it in top_k]
+        q_at_k = sum(utilities) / max(1, k)
+
+        gains_top_k = [OUTCOME_GAIN.get(it.ground_truth_outcome, 0.0) for _, it in top_k]
+        ideal_gains = sorted(
+            (OUTCOME_GAIN.get(it.ground_truth_outcome, 0.0) for it in items),
+            reverse=True,
+        )[:k]
+        idcg = _dcg(ideal_gains)
+        ndcg_at_k = _dcg(gains_top_k) / idcg if idcg > 0 else 0.0
+
+        relevant_total = sum(
+            1 for it in items if it.ground_truth_outcome in {"invited", "considered"}
+        )
+        relevant_in_top = sum(
+            1 for _, it in top_k if it.ground_truth_outcome in {"invited", "considered"}
+        )
+        precision_at_k = relevant_in_top / max(1, len(top_k)) if top_k else 0.0
+        recall_at_k = relevant_in_top / max(1, relevant_total) if relevant_total else 0.0
+        token_savings = 1.0 - (llm_calls / max(1, len(items)))
+
+        # По-вакансионный вклад в качество (для парного sign-flip теста и bootstrap CI)
+        per_item = tuple(
+            pred_map.get(it.vacancy.vacancy_id, 0.0) * OUTCOME_GAIN.get(it.ground_truth_outcome, -1.0)
+            for it in items
+        )
+
+        return SandboxMetrics(
+            config_name=config.name,
+            k=k,
+            q_at_k=round(q_at_k, 4),
+            ndcg_at_k=round(ndcg_at_k, 4),
+            precision_at_k=round(precision_at_k, 4),
+            recall_at_k=round(recall_at_k, 4),
+            llm_calls=llm_calls,
+            total_vacancies=len(items),
+            token_savings_ratio=round(max(0.0, token_savings), 4),
+            selected_ids=tuple(it.vacancy.vacancy_id for _, it in top_k),
+            per_item_gains=per_item,
+        )
+
+    def compare(
+        self,
+        baseline: SandboxConfig,
+        tuned: SandboxConfig,
+        items: list[SandboxItem],
+        profile: CandidateProfile,
+        k: int = 5,
+        now: datetime | None = None,
+    ) -> SandboxComparison:
+        b = self.evaluate_config(baseline, items, profile, k=k, now=now)
+        t = self.evaluate_config(tuned, items, profile, k=k, now=now)
+        diffs = [tg - bg for tg, bg in zip(t.per_item_gains, b.per_item_gains, strict=True)]
+        ci95 = _bootstrap_ci95(diffs)
+        p_val = _paired_sign_flip_p_value(diffs)
+        promoted = (t.ndcg_at_k >= b.ndcg_at_k) and (ci95[0] > 0.0) and (p_val < 0.05)
+
+        return SandboxComparison(
+            baseline=b,
+            tuned=t,
+            delta_q_at_k=round(t.q_at_k - b.q_at_k, 4),
+            delta_ndcg_at_k=round(t.ndcg_at_k - b.ndcg_at_k, 4),
+            delta_precision_at_k=round(t.precision_at_k - b.precision_at_k, 4),
+            delta_recall_at_k=round(t.recall_at_k - b.recall_at_k, 4),
+            delta_token_savings=round(t.token_savings_ratio - b.token_savings_ratio, 4),
+            ndcg_ci95=ci95,
+            sign_flip_p_value=p_val,
+            promotion_approved=promoted,
+        )

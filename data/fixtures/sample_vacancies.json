@@ -1,0 +1,178 @@
+[
+  {
+    "vacancy_id": "vac_001",
+    "employer_id": "emp_fintech_01",
+    "employer_name": "ФинТех Платформа",
+    "title": "Python Backend-разработчик (FastAPI, PostgreSQL)",
+    "area": "Москва",
+    "work_format": "remote",
+    "professional_role": "Программист, разработчик",
+    "key_skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Linux", "Redis", "Git"],
+    "salary": {
+      "from_amount": 200000,
+      "to_amount": 280000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": false,
+    "response_url": null,
+    "response_letter_required": true,
+    "archived": false,
+    "published_at": "2026-12-25T11:00:00+03:00",
+    "description": "Ищем Python Backend-разработчика для развития высоконагруженного платёжного API. Обязательно: опыт работы на Python от 3 лет, FastAPI и асинхронный API, уверенное владение PostgreSQL и оптимизация SQL-запросов, Docker и Linux в проде, высшее техническое образование. Желательно: опыт с Redis и настройкой CI/CD в GitLab."
+  },
+  {
+    "vacancy_id": "vac_002",
+    "employer_id": "emp_cloud_02",
+    "employer_name": "Облачные Сервисы РУ",
+    "title": "Senior/Middle+ Python-разработчик",
+    "area": "Москва",
+    "work_format": "remote",
+    "professional_role": "Программист, разработчик",
+    "key_skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Linux"],
+    "salary": {
+      "from_amount": 220000,
+      "to_amount": 320000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": true,
+    "response_url": null,
+    "response_letter_required": false,
+    "archived": false,
+    "published_at": "2026-12-25T15:00:00+03:00",
+    "description": "Разработка API для облачной платформы. Требуется Python, FastAPI, PostgreSQL, Docker и Linux. При отклике необходимо пройти короткое тестовое задание работодателя."
+  },
+  {
+    "vacancy_id": "vac_003",
+    "employer_id": "emp_csp_fmba_03",
+    "employer_name": "ФГБУ ЦСП ФМБА России",
+    "title": "Биоинформатик-программист",
+    "area": "Москва",
+    "work_format": "office",
+    "professional_role": "Биоинформатик",
+    "key_skills": ["Работа с базами данных", "Bash", "Python", "Docker", "Сбор и анализ информации"],
+    "salary": {
+      "from_amount": 160000,
+      "to_amount": 220000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": false,
+    "response_url": null,
+    "response_letter_required": true,
+    "archived": false,
+    "published_at": "2026-12-24T10:00:00+03:00",
+    "description": "В команду вычислительной геномики требуется биоинформатик-программист. Обязательно: уверенный Python и Bash, опыт с Docker и CWL-пайплайнами, обработка WGS и RNA-seq данных, работа с базами данных SQL и PostgreSQL, очный формат в Москве. Желательно: опыт с Kubernetes и GitLab CI."
+  },
+  {
+    "vacancy_id": "vac_004",
+    "employer_id": "emp_fintech_01",
+    "employer_name": "ФинТех Платформа",
+    "title": "Python-разработчик (Интеграционный контур)",
+    "area": "Москва",
+    "work_format": "remote",
+    "professional_role": "Программист, разработчик",
+    "key_skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Redis"],
+    "salary": {
+      "from_amount": 190000,
+      "to_amount": 260000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": false,
+    "response_url": null,
+    "response_letter_required": false,
+    "archived": false,
+    "published_at": "2026-12-26T09:00:00+03:00",
+    "description": "Вторая открытая роль в той же компании ФинТех Платформа. Требуются Python, FastAPI, PostgreSQL, Docker, Redis, опыт от 3 лет."
+  },
+  {
+    "vacancy_id": "vac_005",
+    "employer_id": "emp_small_05",
+    "employer_name": "Малая Студия",
+    "title": "Junior Python разработчик",
+    "area": "Москва",
+    "work_format": "remote",
+    "professional_role": "Программист, разработчик",
+    "key_skills": ["Python", "SQL", "Git"],
+    "salary": {
+      "from_amount": 90000,
+      "to_amount": 120000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": false,
+    "response_url": null,
+    "response_letter_required": false,
+    "archived": false,
+    "published_at": "2026-12-25T12:00:00+03:00",
+    "description": "Поддержка внутренних скриптов на Python и SQL. Удалённый формат работы, обучение внутри команды."
+  },
+  {
+    "vacancy_id": "vac_006",
+    "employer_id": "emp_spam_999",
+    "employer_name": "SpamAgency LLC",
+    "title": "Python Backend Developer (Urgent)",
+    "area": "Москва",
+    "work_format": "remote",
+    "professional_role": "Программист, разработчик",
+    "key_skills": ["Python", "FastAPI", "PostgreSQL", "Docker"],
+    "salary": {
+      "from_amount": 200000,
+      "to_amount": 300000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": false,
+    "response_url": null,
+    "response_letter_required": false,
+    "archived": false,
+    "published_at": "2026-12-26T08:00:00+03:00",
+    "description": "Срочный набор Python-разработчиков через кадровое агентство из чёрного списка."
+  },
+  {
+    "vacancy_id": "vac_007",
+    "employer_id": "emp_corp_07",
+    "employer_name": "КорпТех Банк",
+    "title": "Backend Engineer (Python / Linux)",
+    "area": "Москва",
+    "work_format": "hybrid",
+    "professional_role": "Программист, разработчик",
+    "key_skills": ["Python", "PostgreSQL", "Docker", "Linux", "GitLab"],
+    "salary": {
+      "from_amount": 210000,
+      "to_amount": 290000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": false,
+    "response_url": "https://careers.corptech-example.ru/apply/vac_007",
+    "response_letter_required": false,
+    "archived": false,
+    "published_at": "2026-12-25T09:30:00+03:00",
+    "description": "Развитие корпоративной платформы. Обязательно: Python, PostgreSQL, Docker, Linux, GitLab. Отклик оформляется на внешнем портале работодателя."
+  },
+  {
+    "vacancy_id": "vac_008",
+    "employer_id": "emp_legacy_08",
+    "employer_name": "ВебПортал Интегратор",
+    "title": "Разработчик PHP / 1С-Битрикс",
+    "area": "Москва",
+    "work_format": "remote",
+    "professional_role": "Программист, разработчик",
+    "key_skills": ["PHP", "1С-Битрикс", "MySQL", "jQuery", "HTML", "CSS"],
+    "salary": {
+      "from_amount": 180000,
+      "to_amount": 240000,
+      "currency": "RUR",
+      "gross": false
+    },
+    "has_test": false,
+    "response_url": null,
+    "response_letter_required": false,
+    "archived": false,
+    "published_at": "2026-12-25T16:00:00+03:00",
+    "description": "Доработка интернет-магазинов на PHP 8 и 1С-Битрикс, вёрстка шаблонов, интеграции с МойСклад и Битрикс24."
+  }
+]

@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local runtime & generated site artifacts
+outputs/
+_site/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sarif
+*.sarif.json
+
+# Secrets & local overrides
+.env
+.env.local
+config/policy.local.json
+data/private/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

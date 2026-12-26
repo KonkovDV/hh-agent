@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "hh-agent": {
+      "type": "stdio",
+      "command": "hh-agent-mcp",
+      "args": ["--transport", "stdio"],
+      "env": {
+        "HH_AGENT_POLICY": "config/config.example.toml",
+        "HH_AGENT_PROFILE": "data/fixtures/candidate_profile.example.json",
+        "HH_AGENT_DB": "outputs/demo.db"
+      }
+    }
+  }
+}

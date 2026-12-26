@@ -1,0 +1,19 @@
+[Unit]
+Description=hh-agent compliant Co-Pilot daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hh-agent
+WorkingDirectory=/opt/hh-agent
+EnvironmentFile=/opt/hh-agent/.env
+ExecStart=/opt/hh-agent/.venv/bin/hh-agent run --policy /opt/hh-agent/config/config.toml --db /var/lib/hh-agent/state.db
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hh-agent
+
+[Install]
+WantedBy=multi-user.target

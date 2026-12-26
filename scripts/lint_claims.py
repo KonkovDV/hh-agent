@@ -1,0 +1,138 @@
+"""Governance-линтер hh-agent (паттерн KonkovDV/Mandat + KonkovDV/OMEGA-MATH + KonkovDV/Provero).
+
+Проверяет без сторонних зависимостей:
+1. Отсутствие запрещённых формулировок из `BANNED_CLAIMS.txt` в `.md/.py/.toml/.txt`
+   (а при передаче путей аргументами, например `_site`, также `.html/.json/.js/.css`).
+2. Трёхстороннюю синхронность версии: `pyproject.toml == src/hh_agent/__init__.py == mcp_server.py`.
+3. Отсутствие пропущенных тестов (`@pytest.mark.skip`, `pytest.skip(`) в `tests/`.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SKIP_FILES = {"CLAIMS_REGISTRY.md", "BANNED_CLAIMS.txt", "lint_claims.py"}
+SKIP_DIRS = {".git", ".pytest_cache", "__pycache__", "outputs", ".venv", "venv", "build", "dist", "_site"}
+SUFFIXES = {".md", ".py", ".toml", ".txt"}
+TARGET_SUFFIXES = {".md", ".py", ".toml", ".txt", ".html", ".json", ".js", ".css", ".xml", ".svg"}
+
+
+def _load_banned_phrases() -> list[str]:
+    banned_path = ROOT / "BANNED_CLAIMS.txt"
+    return [
+        line.strip()
+        for line in banned_path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+
+
+def _iter_repo_files(subdirs: tuple[str, ...]) -> list[Path]:
+    files: list[Path] = []
+    for child in sorted(ROOT.iterdir()):
+        if child.is_file() and child.suffix in SUFFIXES and child.name not in SKIP_FILES:
+            files.append(child)
+    for name in subdirs:
+        base = ROOT / name
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in SUFFIXES or path.name in SKIP_FILES:
+                continue
+            if any(part in SKIP_DIRS or part.endswith(".egg-info") for part in path.relative_to(ROOT).parts):
+                continue
+            files.append(path)
+    return files
+
+
+def check_banned_claims(targets: list[Path] | None = None) -> tuple[int, list[str]]:
+    phrases = _load_banned_phrases()
+    hits: list[str] = []
+    if targets:
+        files: list[Path] = []
+        for target in targets:
+            resolved = target.resolve()
+            if resolved.is_file() and resolved.suffix in TARGET_SUFFIXES:
+                files.append(resolved)
+            elif resolved.is_dir():
+                for path in sorted(resolved.rglob("*")):
+                    if path.is_file() and path.suffix in TARGET_SUFFIXES and path.name not in SKIP_FILES:
+                        files.append(path)
+        for path in files:
+            text = path.read_text(encoding="utf-8", errors="ignore").casefold()
+            for phrase in phrases:
+                if phrase.casefold() in text:
+                    hits.append(f"{path.as_posix()}: найдена запрещённая формулировка «{phrase}»")
+        return len(phrases), hits
+
+    for path in _iter_repo_files(("docs", "src", "site", "scripts")):
+        text = path.read_text(encoding="utf-8", errors="ignore").casefold()
+        rel = path.relative_to(ROOT).as_posix()
+        for phrase in phrases:
+            if phrase.casefold() in text:
+                hits.append(f"{rel}: найдена запрещённая формулировка «{phrase}»")
+    return len(phrases), hits
+
+
+def check_version_sync() -> list[str]:
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    init_py = (ROOT / "src" / "hh_agent" / "__init__.py").read_text(encoding="utf-8")
+    mcp = (ROOT / "src" / "hh_agent" / "interfaces" / "mcp_server.py").read_text(encoding="utf-8")
+    m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+    m_init = re.search(r'^__version__\s*=\s*"([^"]+)"', init_py, re.MULTILINE)
+    m_mcp = re.search(r'"serverInfo":\s*\{"name":\s*"hh-agent",\s*"version":\s*"([^"]+)"\}', mcp)
+    if not m_py or not m_init or not m_mcp:
+        return ["Не удалось извлечь версию из pyproject.toml, __init__.py или mcp_server.py"]
+    versions = {
+        "pyproject.toml": m_py.group(1),
+        "src/hh_agent/__init__.py": m_init.group(1),
+        "mcp_server.py": m_mcp.group(1),
+    }
+    if len(set(versions.values())) != 1:
+        return [f"Рассинхрон версий: {versions}"]
+    return []
+
+
+def check_no_skipped_tests() -> list[str]:
+    hits: list[str] = []
+    skip_rx = re.compile(r"@pytest\.mark\.skip|\bpytest\.skip\(")
+    tests_dir = ROOT / "tests"
+    if not tests_dir.exists():
+        return hits
+    for path in sorted(tests_dir.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            if skip_rx.search(line):
+                hits.append(f"{path.relative_to(ROOT).as_posix()}:{line_no}: найден skip в тесте")
+    return hits
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        n_phrases, claim_hits = check_banned_claims([Path(a) for a in args])
+        if claim_hits:
+            sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in claim_hits) + "\n")
+            return 1
+        print(f"LINT_CLAIMS OK (targets={len(args)}, шаблонов={n_phrases})")
+        return 0
+
+    n_phrases, claim_hits = check_banned_claims()
+    ver_hits = check_version_sync()
+    skip_hits = check_no_skipped_tests()
+    errors = [*claim_hits, *ver_hits, *skip_hits]
+    if errors:
+        sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in errors) + "\n")
+        return 1
+    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, пропущенных тестов=0")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

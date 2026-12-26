@@ -1,0 +1,1265 @@
+"""CLI-интерфейс hh-agent: doctor, demo, queue, run, check-profile, eval-sandbox, chat-draft, stats, approve, mcp-tools."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import os
+import sys
+import time
+from datetime import timedelta
+from pathlib import Path
+
+from hh_agent.application.bandit import DEFAULT_LETTER_STYLES, ThompsonSamplingRouter
+from hh_agent.application.chat_copilot import EmployerChatCoPilot
+from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
+from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
+from hh_agent.application.employer_osint import (
+    EmployerGroupResolver,
+    EmployerOSINTEngine,
+    detect_tk_rf_risk_signals,
+)
+from hh_agent.application.filters import Tier0Filter
+from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
+from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
+from hh_agent.application.interview_prep import InterviewPrepEngine
+from hh_agent.application.mirror_judge import MirrorHHJudge
+from hh_agent.application.online_quota import ActionableRecourseEngine, verify_tier1_monotonicity
+from hh_agent.application.pipeline import ApplicationPipeline
+from hh_agent.application.precision_strategy import (
+    FunnelDiagnosticsEngine,
+    PrecisionPortfolioPlanner,
+    SearchRegime,
+    StrategySimulator,
+)
+from hh_agent.application.query_sharding import QueryShardingPlanner
+from hh_agent.application.radar_tools import (
+    KanbanTrackerEngine,
+    TelegramVacancyParser,
+    VacancyRedFlagDetector,
+)
+from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
+from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
+from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem
+from hh_agent.application.scheduler import CycleRunner
+from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.domain.errors import HHAgentError
+from hh_agent.domain.models import (
+    ApplicationPolicy,
+    BanditArmStats,
+    ChatQuestion,
+    ExecutionMode,
+    SearchQuerySpec,
+    parse_iso_dt,
+    utc_now,
+)
+from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource
+from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
+from hh_agent.infrastructure.loaders import (
+    load_candidate_profile,
+    load_json,
+    load_policy,
+    vacancy_from_dict,
+    validate_policy,
+)
+from hh_agent.infrastructure.logging_setup import setup_logging
+from hh_agent.infrastructure.notifiers import ConsoleNotifier
+from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
+from hh_agent.infrastructure.submitter_hitl import HITLAssistedSubmitter
+from hh_agent.safety import (
+    BatchLimiter,
+    ChallengeCooldown,
+    CircuitBreaker,
+    PacingController,
+    PacingProfile,
+    RollingDailyLimiter,
+    WorkWindow,
+    instance_lock,
+    verify_application_package,
+)
+
+from .attestation_export import build_in_toto_statement, render_sarif_json
+from .mcp_server import MCPToolRegistry
+from .protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle
+
+
+def _build_pipeline(
+    policy: ApplicationPolicy,
+    repo: SQLiteStateRepository,
+    review_dir: str | Path,
+) -> tuple[ApplicationPipeline, PacingController, BatchLimiter]:
+    llm = LocalHeuristicLLMProvider()
+    linter = AntiSlopLinter(policy)
+    cooldown = ChallengeCooldown()
+    pacer = PacingController(
+        PacingProfile(
+            base_delay=policy.pacing_base_delay,
+            long_pause_chance=policy.pacing_long_pause_chance,
+            long_pause=policy.pacing_long_pause,
+            micro_rest_every=policy.pacing_micro_rest_every,
+            micro_rest=policy.pacing_micro_rest,
+            rest_after_applies=policy.pacing_rest_after_applies,
+            rest_seconds=policy.pacing_rest_seconds,
+        ),
+        cooldown=cooldown,
+    )
+    batch = BatchLimiter(policy.batch_size)
+    initial_stamps = repo.counted_timestamps_since(utc_now() - timedelta(days=1))
+    pipeline = ApplicationPipeline(
+        policy=policy,
+        repository=repo,
+        submitter=HITLAssistedSubmitter(review_dir),
+        tier0_filter=Tier0Filter(policy),
+        tier1_scorer=Tier1HybridScorer(),
+        slot_selector=ResumeSlotSelector(policy.dilution_penalty_weight),
+        judge=MirrorHHJudge(llm, policy),
+        cover_letter_gen=CoverLetterGenerator(llm, linter),
+        circuit_breaker=CircuitBreaker(
+            failure_threshold=policy.breaker_failure_threshold,
+            reset_after_sec=policy.breaker_reset_after_sec,
+        ),
+        challenge_cooldown=cooldown,
+        daily_limiter=RollingDailyLimiter(policy.max_daily_applications, initial=initial_stamps),
+        batch_limiter=batch,
+        work_window=WorkWindow(policy.work_window_start_hour, policy.work_window_end_hour),
+        pacer=pacer,
+        notifier=ConsoleNotifier(),
+    )
+    return pipeline, pacer, batch
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy)
+    validate_policy(policy)
+    profile_ok = Path(args.profile).exists()
+    print("=== hh-agent doctor: конфигурация валидна ===")
+    print(f"  policy: {args.policy}")
+    print(f"  mode: {policy.mode.value}")
+    print(f"  guard enable_real_apply: {policy.enable_real_apply}")
+    print(f"  guard auto_apply_enabled: {policy.auto_apply_enabled}")
+    print(f"  auto_min_score: {policy.auto_min_score:.2f}")
+    print(f"  скользящий 24ч лимит: {policy.max_daily_applications}")
+    print(f"  пачка за цикл: {policy.batch_size}")
+    print(f"  рабочее окно: {policy.work_window_start_hour:02d}:00–{policy.work_window_end_hour:02d}:00")
+    print(f"  employer_cooldown_days: {policy.employer_cooldown_days}")
+    print(f"  seen TTL (applied/filtered): {policy.seen_applied_ttl_days}д / {policy.seen_filtered_ttl_days}д")
+    print(f"  профиль существует ({args.profile}): {profile_ok}")
+    if policy.mode is ExecutionMode.AUTO and not (policy.enable_real_apply and policy.auto_apply_enabled):
+        print("  ВНИМАНИЕ: mode=auto без обоих guard-флагов работает как approval.")
+    return 0
+
+
+def _cmd_demo(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy)
+    if args.mode:
+        policy = dataclasses.replace(policy, mode=ExecutionMode(args.mode))
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(policy, repo, args.review_dir)
+        results = pipeline.run_batch(vacancies, profile, now=ref_now)
+        stats = repo.get_funnel_stats()
+
+    print(f"=== Результаты прогона hh-agent demo (mode={policy.mode.value}) ===")
+    for r in results:
+        t1 = f"{r.tier1_score:.2f}" if r.tier1_score is not None else "-"
+        js = f"{r.judge_score:.2f}" if r.judge_score is not None else "-"
+        res = r.resume_id or "-"
+        print(
+            f"[{r.vacancy_id}] {r.state.value:<20} | resume={res:<18} | "
+            f"T1={t1:<4} | Judge={js:<4} | {r.reason}"
+        )
+    print("\n=== Воронка SQLite ===")
+    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    print(f"\nКарточки HITL-ревью сохранены в: {Path(args.review_dir).resolve()}")
+    return 0
+
+
+def _cmd_queue(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        if args.mark_viewed:
+            repo.mark_manual_viewed(args.mark_viewed)
+            print(f"Помечено просмотренным: {args.mark_viewed}")
+        items = repo.list_manual_queue()
+    if not items:
+        print("Ручная очередь пуста.")
+        return 0
+    print(f"=== Ручная очередь ({len(items)}) ===")
+    for item in items:
+        mark = " (просмотрено)" if item.viewed else ""
+        url = f" | {item.action_url}" if item.action_url else ""
+        print(f"- [{item.vacancy_id}] {item.reason}: {item.preview}{url}{mark}")
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy)
+    if args.mode:
+        policy = dataclasses.replace(policy, mode=ExecutionMode(args.mode))
+    profile = load_candidate_profile(args.profile)
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    source = FixtureVacancySource(args.vacancies)
+
+    with instance_lock(args.lock_file), SQLiteStateRepository(args.db) as repo:
+        pipeline, pacer, batch = _build_pipeline(policy, repo, args.review_dir)
+        runner = CycleRunner(
+            source=source,
+            pipeline=pipeline,
+            pacer=pacer,
+            batch_limiter=batch,
+            sleeper=(lambda s: None) if args.fixture else time.sleep,
+        )
+        summaries = runner.run_forever(
+            profile,
+            interval_sec=args.interval_sec,
+            max_cycles=args.max_cycles,
+            now=ref_now,
+        )
+    for idx, summary in enumerate(summaries, start=1):
+        print(f"Цикл {idx}: processed={summary.processed}, counts={summary.counts}, stopped={summary.stopped_reason}")
+    return 0
+
+
+def _cmd_check_profile(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    scheduler = ResumeFreshnessScheduler()
+    auditor = UnifiedProfileAuditor(scheduler)
+    findings = auditor.audit(profile, now=ref_now)
+
+    print(f"=== Аудит Единого профиля: {profile.full_name} ({profile.candidate_id}) ===")
+    print(f"Госуслуги: {'подтверждено' if profile.gosuslugi_verified else 'нет'}")
+    print("\nСвежесть и расписание поднятий (4 ч / окно 42 дня):")
+    for slot in profile.resume_slots:
+        age = scheduler.age_days(slot, now=ref_now)
+        nxt = scheduler.next_bump_time(slot, now=ref_now).isoformat()
+        vis = "всем работодателям" if slot.visible_to_all else "ограничена"
+        print(f"- {slot.resume_id} ({slot.title}): возраст={age:.1f} дн., видимость={vis}, след. поднятие={nxt}")
+
+    print(f"\nНайдено замечаний: {len(findings)}")
+    for f in findings:
+        print(f"- [{f.severity.upper()}] {f.code} ({f.target_id}): {f.message}\n  Совет: {f.recommendation}")
+    return 0
+
+
+def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    raw_dataset = load_json(args.dataset)
+    items = [
+        SandboxItem(
+            vacancy=vacancy_from_dict(row["vacancy"]),
+            ground_truth_outcome=row["ground_truth_outcome"],
+        )
+        for row in raw_dataset
+    ]
+    ref_now = parse_iso_dt(args.now) if args.now else None
+
+    baseline_cfg = SandboxConfig(
+        name="baseline_tier1_only",
+        policy=ApplicationPolicy(min_salary_rub=0, min_tier1_score=0.10),
+        use_tier1_gate=False,
+        use_mirror_judge=False,
+    )
+    tuned_cfg = SandboxConfig(
+        name="tuned_cascade_judge",
+        policy=ApplicationPolicy(min_salary_rub=160000, min_tier1_score=0.35),
+        use_tier1_gate=True,
+        use_mirror_judge=True,
+    )
+
+    evaluator = SandboxEvaluator(llm_factory=LocalHeuristicLLMProvider)
+    cmp = evaluator.compare(baseline_cfg, tuned_cfg, items, profile, k=args.k, now=ref_now)
+
+    print(f"=== Оффлайн-песочница hh-agent (K={args.k}, вакансий={len(items)}) ===")
+    print(
+        f"{'Конфигурация':<24} | {'nDCG@K':<6} | {'Q@K':<6} | {'P@K':<6} | {'R@K':<6} | {'LLM':<4} | {'Экономия':<8}"
+    )
+    for m in (cmp.baseline, cmp.tuned):
+        print(
+            f"{m.config_name:<24} | {m.ndcg_at_k:<6.3f} | {m.q_at_k:<6.3f} | {m.precision_at_k:<6.3f} | "
+            f"{m.recall_at_k:<6.3f} | {m.llm_calls:<4} | {m.token_savings_ratio * 100:<7.1f}%"
+        )
+    print(
+        f"\nДельта (tuned - baseline): dnDCG={cmp.delta_ndcg_at_k:+.3f}, dQ={cmp.delta_q_at_k:+.3f}, "
+        f"dP={cmp.delta_precision_at_k:+.3f}, dR={cmp.delta_recall_at_k:+.3f}, "
+        f"dSavings={cmp.delta_token_savings * 100:+.1f}%"
+    )
+    print(
+        f"Статистика (CIKM 2007): 95% Bootstrap CI={cmp.ndcg_ci95}, "
+        f"paired sign-flip p={cmp.sign_flip_p_value:.4f}, promotion_approved={cmp.promotion_approved}"
+    )
+    return 0
+
+
+def _cmd_chat_draft(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    question = ChatQuestion(vacancy_id=args.vacancy_id, text=args.question)
+    verifier = ClaimVerifier()
+    guard = OutputLeakGuard()
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            copilot = EmployerChatCoPilot(
+                LocalHeuristicLLMProvider(),
+                clarification_repo=repo,
+                claim_verifier=verifier,
+                leak_guard=guard,
+            )
+            reply = copilot.draft_reply(question, profile)
+    else:
+        copilot = EmployerChatCoPilot(
+            LocalHeuristicLLMProvider(),
+            claim_verifier=verifier,
+            leak_guard=guard,
+        )
+        reply = copilot.draft_reply(question, profile)
+    print(json.dumps(
+        {
+            "needs_human_escalation": reply.needs_human_escalation,
+            "escalation_reason": reply.escalation_reason,
+            "sla_minutes": reply.sla_minutes,
+            "cited_fact_ids": reply.cited_fact_ids,
+            "reply_text": reply.reply_text,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_stats(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        print(json.dumps(repo.get_funnel_stats(), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_approve(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy)
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(policy, repo, args.review_dir)
+        record = pipeline.approve_and_submit(args.vacancy_id)
+        print(
+            f"Отклик {record.vacancy_id} переведён в {record.state.value} "
+            f"(submitted_at={record.submitted_at.isoformat() if record.submitted_at else None})"
+        )
+    return 0
+
+
+def _cmd_mcp_tools(args: argparse.Namespace) -> int:
+    _ = args
+    registry = MCPToolRegistry()
+    print(json.dumps(registry.list_tools(), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_verify_audit(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        ok, count_or_id, reason = repo.verify_audit_chain()
+    if ok:
+        print(f"AUDIT CHAIN OK: проверено событий = {count_or_id}")
+        return 0
+    print(f"AUDIT CHAIN TAMPERED: id={count_or_id}, reason={reason}", file=sys.stderr)
+    return 2
+
+
+def _cmd_purge(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        result = repo.purge_expired_data(retention_days=args.retention_days)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_export_csv(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        count = repo.export_funnel_csv(args.out)
+    print(f"Экспортировано строк (CSV-safe): {count} -> {Path(args.out).resolve()}")
+    return 0
+
+
+def _cmd_mcp_serve(args: argparse.Namespace) -> int:
+    from .mcp_server import build_registry_from_env
+
+    registry = build_registry_from_env(
+        policy_path=args.policy,
+        profile_path=args.profile,
+        db_path=args.db,
+    )
+    if args.transport == "stdio":
+        registry.serve_stdio_binary()
+        return 0
+
+    from .mcp_http import serve_mcp_http
+
+    token = os.environ.get(args.auth_token_env) or None
+    serve_mcp_http(
+        registry,
+        host=args.host,
+        port=args.port,
+        auth_token=token,
+        allowed_origins=tuple(args.allowed_origin),
+    )
+    return 0
+
+
+def _cmd_mcp_config(args: argparse.Namespace) -> int:
+    policy_abs = str(Path(args.policy).resolve())
+    profile_abs = str(Path(args.profile).resolve())
+    db_abs = str(Path(args.db).resolve())
+    http_url = f"http://{args.host}:{args.port}/mcp"
+
+    if args.client == "codex":
+        rendered = (
+            "[mcp_servers.hh-agent]\n"
+            'command = "hh-agent-mcp"\n'
+            'args = ["--transport", "stdio"]\n'
+            f'env = {{ HH_AGENT_POLICY = "{policy_abs}", HH_AGENT_PROFILE = "{profile_abs}", HH_AGENT_DB = "{db_abs}" }}\n'
+        ).replace("\\", "/")
+    elif args.client == "http":
+        payload: dict[str, object] = {
+            "mcpServers": {
+                "hh-agent": {
+                    "type": "http",
+                    "url": http_url,
+                    "headers": {
+                        "Authorization": f"Bearer ${{{args.auth_token_env}}}",
+                    },
+                }
+            }
+        }
+        rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    elif args.client == "vscode":
+        payload = {
+            "servers": {
+                "hh-agent": {
+                    "type": "stdio",
+                    "command": "hh-agent-mcp",
+                    "args": ["--transport", "stdio"],
+                    "env": {
+                        "HH_AGENT_POLICY": policy_abs,
+                        "HH_AGENT_PROFILE": profile_abs,
+                        "HH_AGENT_DB": db_abs,
+                    },
+                }
+            }
+        }
+        rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    elif args.client == "antigravity":
+        payload = {
+            "mcpServers": {
+                "hh-agent": {
+                    "command": "hh-agent-mcp",
+                    "args": ["--transport", "stdio"],
+                    "env": {
+                        "HH_AGENT_POLICY": policy_abs,
+                        "HH_AGENT_PROFILE": profile_abs,
+                        "HH_AGENT_DB": db_abs,
+                    },
+                }
+            }
+        }
+        rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    else:
+        # claude-desktop / cursor
+        payload = {
+            "mcpServers": {
+                "hh-agent": {
+                    "command": "hh-agent-mcp",
+                    "args": ["--transport", "stdio"],
+                    "env": {
+                        "HH_AGENT_POLICY": policy_abs,
+                        "HH_AGENT_PROFILE": profile_abs,
+                        "HH_AGENT_DB": db_abs,
+                    },
+                }
+            }
+        }
+        rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+    sys.stdout.write(rendered)
+    return 0
+
+
+def _cmd_osint(args: argparse.Namespace) -> int:
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    target = next(
+        (v for v in vacancies if v.employer_id == args.employer_id and (not args.vacancy_id or v.vacancy_id == args.vacancy_id)),
+        None,
+    )
+    if target is None:
+        print(f"Вакансия для работодателя {args.employer_id} не найдена", file=sys.stderr)
+        return 1
+    dossier = EmployerOSINTEngine().analyze(target, vacancies, inn=args.inn, now=ref_now)
+    print(json.dumps(
+        {
+            "employer_id": dossier.employer_id,
+            "employer_name": dossier.employer_name,
+            "target_vacancy_id": dossier.target_vacancy_id,
+            "open_vacancies_count": dossier.open_vacancies_count,
+            "sibling_titles": list(dossier.sibling_titles),
+            "inferred_infra_stack": list(dossier.inferred_infra_stack),
+            "hidden_constraints": list(dossier.hidden_constraints),
+            "salary_transparency_ratio": dossier.salary_transparency_ratio,
+            "ghost_status": dossier.ghost_status.value,
+            "ghost_reasons": list(dossier.ghost_reasons),
+            "inn_valid": dossier.inn_valid,
+            "employer_health_score": dossier.employer_health_score,
+            "recommended_tier": dossier.recommended_tier.value,
+            "expected_value_score": dossier.expected_value_score,
+            "sniper_brief": dossier.sniper_brief,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_rank_rrf(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    ranked = ReciprocalRankFusionRanker().rank(vacancies, profile, now=ref_now)
+    print("=== Приоритизация BM25 + 4-сигнальный RRF (k=60) ===")
+    print(f"{'#':<3} | {'ID':<12} | {'RRF':<8} | {'BM25':<6} | {'T1':<5} | {'Ранги (B/S/F/C)':<18} | Заголовок")
+    for idx, r in enumerate(ranked, start=1):
+        rk = f"{r.ranks['bm25']}/{r.ranks['skill_role']}/{r.ranks['first_wave']}/{r.ranks['comp_health']}"
+        print(f"{idx:<3} | {r.vacancy_id:<12} | {r.rrf_score:<8.5f} | {r.bm25_score:<6.2f} | {r.tier1_score:<5.2f} | {rk:<18} | {r.title}")
+    return 0
+
+
+def _cmd_agent_card(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy) if args.policy and Path(args.policy).exists() else ApplicationPolicy()
+    profile = load_candidate_profile(args.profile)
+    print(json.dumps(
+        {
+            "agentCard": build_a2a_agent_card(profile, policy),
+            "verifiableCredentials": build_vc_claim_bundle(profile),
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_bandit_status(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    with SQLiteStateRepository(args.db) as repo:
+        arms = repo.bandit_get_arms()
+        if not arms:
+            for slot in profile.resume_slots:
+                for style in DEFAULT_LETTER_STYLES:
+                    arm_id = ThompsonSamplingRouter.make_arm_id(slot.resume_id, style)
+                    arm = BanditArmStats(arm_id, slot.resume_id, style, 1.0, 1.0, 0.5, 0)
+                    repo.bandit_upsert_arm(arm)
+            arms = repo.bandit_get_arms()
+    print(f"=== Thompson Sampling Arms ({len(arms)}) ===")
+    for arm in arms:
+        print(f"- {arm.arm_id:<42} | Beta({arm.alpha:.2f}, {arm.beta:.2f}) | mean={arm.posterior_mean:.3f} | pulls={arm.pulls}")
+    return 0
+
+
+def _cmd_plan_day(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    regime = SearchRegime(args.regime)
+    plan = PrecisionPortfolioPlanner().build_daily_plan(
+        vacancies,
+        profile,
+        regime=regime,
+        active_interviews_week=args.active_interviews,
+        active_pending_reviews=args.pending_reviews,
+        now=ref_now,
+    )
+    print(f"=== План портфеля на день (regime={plan.regime.value}, cap={plan.effective_daily_cap}) ===")
+    print(f"Остановлен: {plan.stopped_reason or 'нет (пул обработан)'}")
+    print(f"Распределение по тирам: {json.dumps(plan.allocated_by_tier, ensure_ascii=False)}")
+    print(
+        f"Ожидаемые приглашения/день: {plan.expected_daily_invites:.3f} | "
+        f"Оценка времени ревью: {plan.estimated_human_minutes:.1f} мин"
+    )
+    for idx, item in enumerate(plan.selected, start=1):
+        print(
+            f"{idx:<2}. [{item.vacancy_id}] {item.tier.value:<16} | EV={item.marginal_ev:<6.4f} | "
+            f"T1={item.tier1_score:<5.2f} | P(inv)={item.expected_invite_prob:<6.4f} | {item.title}"
+        )
+    if plan.skipped_reasons:
+        print("\nПропущенные вакансии:")
+        for vid, reason in plan.skipped_reasons.items():
+            print(f"  - {vid}: {reason}")
+    return 0
+
+
+def _cmd_simulate_strategy(args: argparse.Namespace) -> int:
+    sim = StrategySimulator()
+    results = sim.compare_strategies(
+        horizon_days=args.days,
+        daily_relevant_supply=args.supply,
+        base_top_p=args.base_top_p,
+    )
+    print(
+        f"=== Симуляция стратегий (horizon={args.days} дн., M_rel={args.supply}/день, p_max={args.base_top_p:.2f}) ==="
+    )
+    print(
+        f"{'Стратегия':<20} | {'N/д':<4} | {'Откл':<5} | {'InvRaw':<6} | {'InvAtt':<6} | "
+        f"{'Rate':<5} | {'Offers':<6} | {'Surv':<6} | {'Burn':<5} | {'Hours':<5} | {'U(pi,N)':<7}"
+    )
+    for r in results:
+        print(
+            f"{r.strategy_name:<20} | {r.daily_volume:<4} | {r.total_applications:<5} | "
+            f"{r.expected_invites_raw:<6.1f} | {r.expected_invites_attended:<6.1f} | "
+            f"{r.avg_invite_rate * 100:<4.1f}% | {r.expected_quality_offers:<6.3f} | "
+            f"{r.survival_probability * 100:<5.1f}% | {r.burned_employers:<5.1f} | "
+            f"{r.human_hours_total:<5.1f} | {r.net_career_utility:<7.2f}"
+        )
+    return 0
+
+
+def _cmd_diagnose_funnel(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        stats = repo.get_funnel_stats()
+    by_state = stats.get("by_state", {})
+    recs = FunnelDiagnosticsEngine().diagnose(by_state, avg_chat_sla_min=args.chat_sla_min)
+    print(f"=== Диагностика воронки ({args.db}) ===")
+    print(f"Состояния: {json.dumps(by_state, ensure_ascii=False)}")
+    if not recs:
+        print("Отклонений не выявлено: воронка в пределах нормы.")
+        return 0
+    for rec in recs:
+        stop_flag = " [PAUSE_SENDING]" if rec.pause_sending else ""
+        print(
+            f"- [{rec.severity.upper()}]{stop_flag} {rec.code} "
+            f"({rec.metric_name}={rec.metric_value}): {rec.message}\n  Действие: {rec.action}"
+        )
+    return 0
+
+
+def _cmd_audit_merkle(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        root_hex, count = repo.get_audit_merkle_root()
+        out: dict[str, object] = {
+            "db": args.db,
+            "tree_size": count,
+            "merkle_root_sha256": root_hex,
+        }
+        if args.event_id is not None:
+            out["inclusion_proof"] = repo.get_event_inclusion_proof(args.event_id)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_recourse(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    target = next((v for v in vacancies if v.vacancy_id == args.vacancy_id), None)
+    if target is None:
+        print(f"Вакансия {args.vacancy_id} не найдена", file=sys.stderr)
+        return 1
+    res = ActionableRecourseEngine().find_recourse(
+        target,
+        profile,
+        target_score=args.target_score,
+        now=ref_now,
+    )
+    print(json.dumps(
+        {
+            "vacancy_id": res.vacancy_id,
+            "initial_score": res.initial_score,
+            "target_score": res.target_score,
+            "feasible": res.feasible,
+            "min_cost": res.min_cost,
+            "projected_score": res.projected_score,
+            "actions": res.actions,
+            "immutable_blockers": res.immutable_blockers,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_notary_check(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    report = verify_application_package(vacancies, policy, now=ref_now)
+    print(json.dumps(
+        {
+            "outcome": report.outcome.value,
+            "passed": report.passed,
+            "checked_items": report.checked_items,
+            "advisory_ignored_for_verdict": report.advisory_ignored_for_verdict,
+            "violations": [
+                {
+                    "code": v.code,
+                    "severity": v.severity,
+                    "target_id": v.target_id,
+                    "message": v.message,
+                    "suggested_relaxation": v.suggested_relaxation,
+                    "advisory": v.advisory,
+                }
+                for v in report.violations
+            ],
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0 if report.passed else 2
+
+
+def _cmd_export_sarif(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    findings = UnifiedProfileAuditor().audit(profile)
+    diagnostics = []
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            by_state = repo.get_funnel_stats().get("by_state", {})
+        diagnostics = FunnelDiagnosticsEngine().diagnose(by_state)
+    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="0.10.0")
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(sarif_text, encoding="utf-8")
+    print(f"SARIF 2.1.0 экспортирован: {out_path.resolve()} (findings={len(findings)}, diagnostics={len(diagnostics)})")
+    return 0
+
+
+def _cmd_attest_bundle(args: argparse.Namespace) -> int:
+    bundle_dir = Path(args.dir)
+    if not bundle_dir.is_dir():
+        print(f"Каталог не найден: {bundle_dir}", file=sys.stderr)
+        return 1
+    files = sorted(p.name for p in bundle_dir.iterdir() if p.is_file())
+    if not files:
+        print(f"В каталоге {bundle_dir} нет файлов для аттестации", file=sys.stderr)
+        return 1
+    merkle_hex = None
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            merkle_hex, _ = repo.get_audit_merkle_root()
+    stmt = build_in_toto_statement(
+        bundle_dir=bundle_dir,
+        subject_files=files,
+        run_id=args.run_id,
+        code_version="0.10.0",
+        merkle_root_hex=merkle_hex,
+    )
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(stmt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"in-toto Statement v1 сохранён: {out_path.resolve()} (subjects={len(files)})")
+    return 0
+
+
+def _cmd_clarify(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        cid = repo.add_clarification(args.question, args.answer)
+    print(json.dumps({"clarification_id": cid, "question_pattern": args.question, "active": True}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_verify_consistency(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        chain_ok, chain_cnt_or_id, chain_reason = repo.verify_audit_chain()
+        cons_ok, mismatches = repo.verify_state_event_consistency()
+        merkle_hex, tree_size = repo.get_audit_merkle_root()
+    overall_ok = chain_ok and cons_ok
+    print(json.dumps(
+        {
+            "db": args.db,
+            "ok": overall_ok,
+            "audit_chain_ok": chain_ok,
+            "audit_chain_detail": chain_cnt_or_id if chain_ok else f"id={chain_cnt_or_id}:{chain_reason}",
+            "state_event_consistency_ok": cons_ok,
+            "mismatches": mismatches,
+            "merkle_root_sha256": merkle_hex,
+            "merkle_tree_size": tree_size,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0 if overall_ok else 2
+
+
+def _cmd_audit_seams(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    mono = verify_tier1_monotonicity(profile, vacancies, now=ref_now)
+    profile_findings = UnifiedProfileAuditor().audit(profile, now=ref_now)
+    resolver = EmployerGroupResolver()
+    holdings = {
+        v.vacancy_id: resolver.resolve_holding(v.employer_id, v.employer_name)
+        for v in vacancies
+    }
+    tk_signals = {
+        v.vacancy_id: sigs
+        for v in vacancies
+        if (sigs := detect_tk_rf_risk_signals(f"{v.title}\n{v.description}"))
+    }
+    shard_report = QueryShardingPlanner().plan_shards_audited(
+        SearchQuerySpec(text="Python"),
+        total_found=args.sharding_total,
+    )
+    db_check: dict[str, object] = {"checked": False}
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            chain_ok, chain_cnt, _ = repo.verify_audit_chain()
+            cons_ok, mismatches = repo.verify_state_event_consistency()
+            merkle_hex, tree_size = repo.get_audit_merkle_root()
+        db_check = {
+            "checked": True,
+            "audit_chain_ok": chain_ok,
+            "events": chain_cnt if chain_ok else None,
+            "state_event_consistency_ok": cons_ok,
+            "mismatches": mismatches,
+            "merkle_root_sha256": merkle_hex,
+            "merkle_tree_size": tree_size,
+        }
+    print(json.dumps(
+        {
+            "version": "0.10.0",
+            "monotonicity_certified": mono.certified,
+            "monotonicity_checked_pairs": mono.checked_pairs,
+            "monotonicity_counterexamples": mono.counterexamples,
+            "profile_finding_codes": [f.code for f in profile_findings],
+            "holdings_resolved": holdings,
+            "tk_rf_advisory_signals": tk_signals,
+            "sharding_audit": {
+                "shards": len(shard_report.shards),
+                "estimated_total": shard_report.estimated_total,
+                "worst_case_truncated": shard_report.worst_case_truncated,
+                "coverage_lower_bound": shard_report.coverage_lower_bound,
+                "warnings": shard_report.warnings,
+            },
+            "db_integrity": db_check,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0 if (mono.certified and db_check.get("state_event_consistency_ok", True)) else 2
+
+
+def _cmd_adapt_resume(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    target = next((v for v in vacancies if v.vacancy_id == args.vacancy_id), None)
+    if target is None:
+        print(f"Вакансия {args.vacancy_id} не найдена", file=sys.stderr)
+        return 1
+    pkg = ZeroFabricationResumeAdapter().adapt(target, profile, now=ref_now)
+    if args.out_html:
+        out = Path(args.out_html)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(pkg.single_column_html, encoding="utf-8")
+    print(json.dumps(
+        {
+            "vacancy_id": pkg.vacancy_id,
+            "base_resume_id": pkg.base_resume_id,
+            "target_title": pkg.target_title,
+            "truth_grounded": pkg.truth_grounded,
+            "ungrounded_rejected": list(pkg.ungrounded_rejected),
+            "prioritized_skills": list(pkg.prioritized_skills),
+            "ats_score": {
+                "total_score_10": pkg.ats_score.total_score_10,
+                "keyword_coverage_10": pkg.ats_score.keyword_coverage_10,
+                "metrics_xyz_10": pkg.ats_score.metrics_xyz_10,
+                "action_verbs_10": pkg.ats_score.action_verbs_10,
+                "ats_structure_10": pkg.ats_score.ats_structure_10,
+                "human_naturalness_10": pkg.ats_score.human_naturalness_10,
+                "matched_keywords": list(pkg.ats_score.matched_keywords),
+                "missing_keywords": list(pkg.ats_score.missing_keywords),
+                "warnings": list(pkg.ats_score.warnings),
+            },
+            "out_html": str(Path(args.out_html).resolve()) if args.out_html else None,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_prep_interview(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    target = next((v for v in vacancies if v.vacancy_id == args.vacancy_id), None)
+    if target is None:
+        print(f"Вакансия {args.vacancy_id} не найдена", file=sys.stderr)
+        return 1
+    dossier = EmployerOSINTEngine().analyze(target, vacancies, now=ref_now)
+    red_flags = VacancyRedFlagDetector().analyze(target)
+    pack = InterviewPrepEngine(LocalHeuristicLLMProvider()).build_prep_pack(
+        target,
+        profile,
+        osint_dossier=dossier,
+        red_flag_report=red_flags,
+    )
+    payload = {
+        "vacancy_id": pack.vacancy_id,
+        "vacancy_title": pack.vacancy_title,
+        "employer_name": pack.employer_name,
+        "topic_map": [dataclasses.asdict(t) for t in pack.topic_map],
+        "star_stories": [dataclasses.asdict(s) for s in pack.star_stories],
+        "mock_questions": [dataclasses.asdict(q) for q in pack.mock_questions],
+        "five_minute_traps": pack.five_minute_traps,
+        "salary_brief": dataclasses.asdict(pack.salary_brief),
+        "questions_for_employer": pack.questions_for_employer,
+    }
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(
+        {
+            "vacancy_id": pack.vacancy_id,
+            "topics": len(pack.topic_map),
+            "star_stories": len(pack.star_stories),
+            "mock_questions": len(pack.mock_questions),
+            "five_minute_traps": pack.five_minute_traps,
+            "salary_brief": dataclasses.asdict(pack.salary_brief),
+            "questions_for_employer": pack.questions_for_employer,
+            "out": str(Path(args.out).resolve()) if args.out else None,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_parse_tg(args: argparse.Namespace) -> int:
+    raw_text = Path(args.file).read_text(encoding="utf-8") if args.file else args.text
+    parsed = TelegramVacancyParser().parse_raw_post(raw_text, channel=args.channel)
+    rf = VacancyRedFlagDetector().analyze(parsed.vacancy)
+    sal = parsed.vacancy.salary
+    print(json.dumps(
+        {
+            "vacancy_id": parsed.vacancy.vacancy_id,
+            "employer_name": parsed.vacancy.employer_name,
+            "title": parsed.vacancy.title,
+            "area": parsed.vacancy.area,
+            "work_format": parsed.vacancy.work_format,
+            "salary": dataclasses.asdict(sal) if sal else None,
+            "key_skills": list(parsed.vacancy.key_skills),
+            "direct_contacts": list(parsed.direct_contacts),
+            "parsing_warnings": list(parsed.parsing_warnings),
+            "red_flags": {
+                "risk_score": rf.risk_score,
+                "risk_level": rf.risk_level,
+                "findings": [dataclasses.asdict(f) for f in rf.findings],
+            },
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_kanban(args: argparse.Namespace) -> int:
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    with SQLiteStateRepository(args.db) as repo:
+        records = repo.list_applications()
+    engine = KanbanTrackerEngine()
+    board = engine.build_board(records, now=ref_now)
+    if args.out_html:
+        out = Path(args.out_html)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(engine.render_kanban_html(board), encoding="utf-8")
+    print(json.dumps(
+        {
+            "db": args.db,
+            "total_cards": board.total_cards,
+            "counts_by_column": {k: len(v) for k, v in board.columns.items()},
+            "reminders": [dataclasses.asdict(r) for r in board.reminders],
+            "out_html": str(Path(args.out_html).resolve()) if args.out_html else None,
+        },
+        ensure_ascii=False,
+        indent=2,
+    ))
+    return 0
+
+
+def _cmd_hh_twin(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    target = next((v for v in vacancies if v.vacancy_id == args.vacancy_id), None)
+    if target is None:
+        print(f"Вакансия {args.vacancy_id} не найдена", file=sys.stderr)
+        return 1
+    slot = profile.get_slot(args.resume_id) if args.resume_id else None
+    report = HH8ReaderDigitalTwin().evaluate(target, profile, slot=slot, now=ref_now)
+    payload = dataclasses.asdict(report)
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="hh-agent", description="Комплаентный Co-Pilot откликов на hh.ru")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_doc = sub.add_parser("doctor", help="Проверить конфигурацию (JSON/TOML) и guard-флаги")
+    p_doc.add_argument("--policy", default="config/config.example.toml")
+    p_doc.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_doc.set_defaults(func=_cmd_doctor)
+
+    p_demo = sub.add_parser("demo", help="Запустить полный цикл на фикстурах")
+    p_demo.add_argument("--policy", default="config/policy.example.json")
+    p_demo.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_demo.add_argument("--vacancies", default="data/fixtures/sample_vacancies.json")
+    p_demo.add_argument("--mode", choices=[m.value for m in ExecutionMode])
+    p_demo.add_argument("--db", default="outputs/demo.db")
+    p_demo.add_argument("--review-dir", default="outputs/review_queue")
+    p_demo.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_demo.set_defaults(func=_cmd_demo)
+
+    p_queue = sub.add_parser("queue", help="Показать ручную очередь (has_test, response_url, CAPTCHA)")
+    p_queue.add_argument("--db", default="outputs/demo.db")
+    p_queue.add_argument("--mark-viewed", help="Пометить вакансию просмотренной")
+    p_queue.set_defaults(func=_cmd_queue)
+
+    p_run = sub.add_parser("run", help="Запустить цикл CycleRunner под instance_lock")
+    p_run.add_argument("--policy", default="config/config.example.toml")
+    p_run.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_run.add_argument("--vacancies", default="data/fixtures/sample_vacancies.json")
+    p_run.add_argument("--mode", choices=[m.value for m in ExecutionMode])
+    p_run.add_argument("--fixture", action="store_true", help="Оффлайн-режим без пауз сна")
+    p_run.add_argument("--db", default="outputs/run.db")
+    p_run.add_argument("--review-dir", default="outputs/review_queue")
+    p_run.add_argument("--lock-file", default="outputs/.hh-agent.lock")
+    p_run.add_argument("--interval-sec", type=float, default=300.0)
+    p_run.add_argument("--max-cycles", type=int, default=1)
+    p_run.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_run.set_defaults(func=_cmd_run)
+
+    p_check = sub.add_parser("check-profile", help="Аудит Единого профиля hh.ru")
+    p_check.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_check.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_check.set_defaults(func=_cmd_check_profile)
+
+    p_eval = sub.add_parser("eval-sandbox", help="Сравнение конфигураций в оффлайн-песочнице")
+    p_eval.add_argument("--dataset", default="data/fixtures/sandbox_dataset.json")
+    p_eval.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_eval.add_argument("--k", type=int, default=5)
+    p_eval.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_eval.set_defaults(func=_cmd_eval_sandbox)
+
+    p_chat = sub.add_parser("chat-draft", help="Черновик ответа для ИИ-чата работодателя hh.ru")
+    p_chat.add_argument("--question", required=True)
+    p_chat.add_argument("--vacancy-id", default="vac_chat")
+    p_chat.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_chat.add_argument("--db", help="SQLite БД для базы разъяснений (Svod loop)")
+    p_chat.set_defaults(func=_cmd_chat_draft)
+
+    p_stats = sub.add_parser("stats", help="Статистика воронки из SQLite БД")
+    p_stats.add_argument("--db", default="outputs/demo.db")
+    p_stats.set_defaults(func=_cmd_stats)
+
+    p_approve = sub.add_parser("approve", help="Подтвердить и зафиксировать отклик в HITL-режиме")
+    p_approve.add_argument("--vacancy-id", required=True)
+    p_approve.add_argument("--policy", default="config/policy.example.json")
+    p_approve.add_argument("--db", default="outputs/demo.db")
+    p_approve.add_argument("--review-dir", default="outputs/review_queue")
+    p_approve.set_defaults(func=_cmd_approve)
+
+    p_mcp = sub.add_parser("mcp-tools", help="Показать JSON-манифест MCP-инструментов")
+    p_mcp.set_defaults(func=_cmd_mcp_tools)
+
+    p_va = sub.add_parser("verify-audit", help="Проверить SHA-256 хэш-цепочку state_events")
+    p_va.add_argument("--db", default="outputs/demo.db")
+    p_va.set_defaults(func=_cmd_verify_audit)
+
+    p_purge = sub.add_parser("purge", help="Очистить устаревшие raw_json/cover_letter (152-ФЗ / ГК РФ)")
+    p_purge.add_argument("--db", default="outputs/demo.db")
+    p_purge.add_argument("--retention-days", type=int, default=14)
+    p_purge.set_defaults(func=_cmd_purge)
+
+    p_csv = sub.add_parser("export-csv", help="Экспортировать воронку в безопасный CSV (OWASP CSV injection guard)")
+    p_csv.add_argument("--db", default="outputs/demo.db")
+    p_csv.add_argument("--out", default="outputs/funnel.csv")
+    p_csv.set_defaults(func=_cmd_export_csv)
+
+    p_ms = sub.add_parser("mcp-serve", help="Запустить JSON-RPC 2.0 MCP-сервер (stdio или Streamable HTTP)")
+    p_ms.add_argument("--transport", choices=("stdio", "http"), default="stdio")
+    p_ms.add_argument("--host", default="127.0.0.1")
+    p_ms.add_argument("--port", type=int, default=8765)
+    p_ms.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
+    p_ms.add_argument("--allowed-origin", action="append", default=[])
+    p_ms.add_argument("--policy")
+    p_ms.add_argument("--profile")
+    p_ms.add_argument("--db")
+    p_ms.set_defaults(func=_cmd_mcp_serve)
+
+    p_mc = sub.add_parser("mcp-config", help="Сгенерировать готовый конфиг подключения MCP-клиента")
+    p_mc.add_argument(
+        "--client",
+        choices=("claude-desktop", "cursor", "vscode", "antigravity", "codex", "http"),
+        required=True,
+    )
+    p_mc.add_argument("--policy", default="config/config.example.toml")
+    p_mc.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_mc.add_argument("--db", default="outputs/demo.db")
+    p_mc.add_argument("--host", default="127.0.0.1")
+    p_mc.add_argument("--port", type=int, default=8765)
+    p_mc.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
+    p_mc.add_argument("--out")
+    p_mc.set_defaults(func=_cmd_mcp_config)
+
+    p_osint = sub.add_parser("osint", help="OSINT-досье работодателя по соседним вакансиям и ИНН ФНС")
+    p_osint.add_argument("--employer-id", required=True)
+    p_osint.add_argument("--vacancy-id")
+    p_osint.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_osint.add_argument("--inn")
+    p_osint.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_osint.set_defaults(func=_cmd_osint)
+
+    p_rrf = sub.add_parser("rank-rrf", help="Приоритизация вакансий через BM25 + 4-сигнальный RRF")
+    p_rrf.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_rrf.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_rrf.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_rrf.set_defaults(func=_cmd_rank_rrf)
+
+    p_card = sub.add_parser("agent-card", help="Экспорт zero-PII 2027 A2A Agent Card + W3C VC 2.0")
+    p_card.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_card.add_argument("--policy", default="config/config.example.toml")
+    p_card.set_defaults(func=_cmd_agent_card)
+
+    p_bandit = sub.add_parser("bandit-status", help="Показать или инициализировать руки Thompson Sampling")
+    p_bandit.add_argument("--db", default="outputs/demo.db")
+    p_bandit.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_bandit.set_defaults(func=_cmd_bandit_status)
+
+    p_plan = sub.add_parser("plan-day", help="Сформировать суточный precision-first портфель откликов")
+    p_plan.add_argument("--regime", choices=[r.value for r in SearchRegime], default=SearchRegime.CORE_PRECISION.value)
+    p_plan.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_plan.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_plan.add_argument("--active-interviews", type=int, default=0)
+    p_plan.add_argument("--pending-reviews", type=int, default=0)
+    p_plan.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_plan.set_defaults(func=_cmd_plan_day)
+
+    p_sim = sub.add_parser("simulate-strategy", help="Сравнить стратегии (blind 200 vs precision 18 vs sniper 3)")
+    p_sim.add_argument("--days", type=int, default=60)
+    p_sim.add_argument("--supply", type=int, default=18)
+    p_sim.add_argument("--base-top-p", type=float, default=0.14)
+    p_sim.set_defaults(func=_cmd_simulate_strategy)
+
+    p_diag = sub.add_parser("diagnose-funnel", help="Диагностика утечек воронки по 8 читателям hh.ru")
+    p_diag.add_argument("--db", default="outputs/demo.db")
+    p_diag.add_argument("--chat-sla-min", type=float, default=None)
+    p_diag.set_defaults(func=_cmd_diagnose_funnel)
+
+    p_merkle = sub.add_parser("audit-merkle", help="Корень дерева Меркла RFC 6962 и proof включения")
+    p_merkle.add_argument("--db", default="outputs/demo.db")
+    p_merkle.add_argument("--event-id", type=int)
+    p_merkle.set_defaults(func=_cmd_audit_merkle)
+
+    p_rec = sub.add_parser("recourse", help="Поиск оптимального пути к целевому Tier1-скору (mutable-only)")
+    p_rec.add_argument("--vacancy-id", required=True)
+    p_rec.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_rec.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_rec.add_argument("--target-score", type=float, default=0.75)
+    p_rec.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_rec.set_defaults(func=_cmd_recourse)
+
+    p_not = sub.add_parser("notary-check", help="Независимая fail-closed проверка пакета (Notary)")
+    p_not.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_not.add_argument("--policy", default="config/config.example.toml")
+    p_not.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_not.set_defaults(func=_cmd_notary_check)
+
+    p_sarif = sub.add_parser("export-sarif", help="Экспорт OASIS SARIF 2.1.0 отчёта")
+    p_sarif.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_sarif.add_argument("--db", default="outputs/demo.db")
+    p_sarif.add_argument("--out", default="outputs/audit.sarif.json")
+    p_sarif.set_defaults(func=_cmd_export_sarif)
+
+    p_att = sub.add_parser("attest-bundle", help="Выпуск квитанции целостности in-toto Statement v1")
+    p_att.add_argument("--dir", required=True)
+    p_att.add_argument("--db")
+    p_att.add_argument("--run-id", default="local-run")
+    p_att.add_argument("--out", default="outputs/attestation.intoto.json")
+    p_att.set_defaults(func=_cmd_attest_bundle)
+
+    p_clr = sub.add_parser("clarify", help="Сохранить разъяснение кандидата для чата (Svod loop)")
+    p_clr.add_argument("--db", default="outputs/demo.db")
+    p_clr.add_argument("--question", required=True)
+    p_clr.add_argument("--answer", required=True)
+    p_clr.set_defaults(func=_cmd_clarify)
+
+    p_vc = sub.add_parser("verify-consistency", help="Кросс-табличная проверка applications == state_events + Merkle")
+    p_vc.add_argument("--db", default="outputs/demo.db")
+    p_vc.set_defaults(func=_cmd_verify_consistency)
+
+    p_seams = sub.add_parser("audit-seams", help="5-линзовый самоаудит швов системы (монотонность, БД, профиль, шардинг, ТК РФ)")
+    p_seams.add_argument("--db", default="outputs/demo.db")
+    p_seams.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_seams.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_seams.add_argument("--sharding-total", type=int, default=4500)
+    p_seams.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_seams.set_defaults(func=_cmd_audit_seams)
+
+    p_adapt = sub.add_parser("adapt-resume", help="Zero-fabrication адаптация резюме под ATS и оценка /10 («К Собесу!»)")
+    p_adapt.add_argument("--vacancy-id", required=True)
+    p_adapt.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_adapt.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_adapt.add_argument("--out-html")
+    p_adapt.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_adapt.set_defaults(func=_cmd_adapt_resume)
+
+    p_prep = sub.add_parser("prep-interview", help="Пакет подготовки к собеседованию: Topic Map, STAR, мок-вопросы, ЗП («Предсобес»)")
+    p_prep.add_argument("--vacancy-id", required=True)
+    p_prep.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_prep.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_prep.add_argument("--out")
+    p_prep.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_prep.set_defaults(func=_cmd_prep_interview)
+
+    p_tg = sub.add_parser("parse-tg", help="Парсинг вакансии из Telegram-поста + 8-факторный Red-Flag анализ")
+    tg_grp = p_tg.add_mutually_exclusive_group(required=True)
+    tg_grp.add_argument("--text")
+    tg_grp.add_argument("--file")
+    p_tg.add_argument("--channel", default="@tg_jobs")
+    p_tg.set_defaults(func=_cmd_parse_tg)
+
+    p_kb = sub.add_parser("kanban", help="Канбан-трекер откликов и SLA-напоминания («Сопровод» + JobRemind)")
+    p_kb.add_argument("--db", default="outputs/demo.db")
+    p_kb.add_argument("--out-html")
+    p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_kb.set_defaults(func=_cmd_kanban)
+
+    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v0.9.0)")
+    p_twin.add_argument("--vacancy-id", required=True)
+    p_twin.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_twin.add_argument("--resume-id")
+    p_twin.add_argument("--out")
+    p_twin.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_twin.set_defaults(func=_cmd_hh_twin)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    setup_logging("DEBUG" if args.verbose else "INFO")
+    try:
+        return int(args.func(args))
+    except HHAgentError as exc:
+        print(f"Ошибка: {exc}", file=sys.stderr)
+        return 1

@@ -1,0 +1,87 @@
+"""PIIRedactor: обезличивание персональных данных до отправки во внешние LLM (152-ФЗ)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+7|8|7)[\s\-\(\)]*(?:\d[\s\-\(\)]*){10}(?!\d)"
+)
+INTL_PHONE_RE = re.compile(r"(?<!\w)\+\d{1,3}(?:[\s().\-]*\d){8,14}(?!\d)")
+TELEGRAM_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}\b")
+TG_LINK_RE = re.compile(r"https?://(?:www\.)?(?:t\.me|telegram\.me|github\.com|gitlab\.com|linkedin\.com)/\S+", re.IGNORECASE)
+CALLED_NAME_RE = re.compile(
+    r"(?iu)\b(меня\s+зовут|моё\s+имя|мое\s+имя|my\s+name\s+is)\s+"
+    r"([A-ZА-ЯЁ][a-zа-яё]{1,19}(?:\s+[A-ZА-ЯЁ][a-zа-яё]{1,19}){1,2})"
+)
+
+ANONYMIZATION_DISCLAIMER = (
+    "Удаление контактов и имён снижает риск утечки ПДн, но не доказывает отсутствие "
+    "косвенных квазиидентификаторов в тексте опыта (152-ФЗ ст. 5 ч. 5)."
+)
+
+
+@dataclass
+class RedactionResult:
+    text: str
+    mapping: dict[str, str] = field(default_factory=dict)
+
+
+class PIIRedactor:
+    """Маскирует ФИО, email, телефон, Telegram-хэндлы и t.me ссылки в токены [PII_*]."""
+
+    def __init__(self, extra_names: list[str] | tuple[str, ...] = ()) -> None:
+        self.extra_names = [name.strip() for name in extra_names if name and name.strip()]
+
+    def redact(self, text: str, known_names: list[str] | tuple[str, ...] = ()) -> RedactionResult:
+        mapping: dict[str, str] = {}
+        reverse: dict[str, str] = {}
+        counters: dict[str, int] = {}
+
+        def _replace_with_token(kind: str, value: str) -> str:
+            if value in reverse:
+                return reverse[value]
+            counters[kind] = counters.get(kind, 0) + 1
+            token = f"[PII_{kind}_{counters[kind]}]"
+            mapping[token] = value
+            reverse[value] = token
+            return token
+
+        redacted = text
+
+        # 1. Явно переданные ФИО (и отдельные имя/фамилия длиной >= 3)
+        all_names = list(self.extra_names) + [n.strip() for n in known_names if n and n.strip()]
+        candidates: list[str] = []
+        for full_name in all_names:
+            candidates.append(full_name)
+            parts = full_name.split()
+            if len(parts) >= 2:
+                candidates.extend(p for p in parts if len(p) >= 3)
+        # Сортируем от длинных к коротким, чтобы сначала заменить полное ФИО.
+        for name in sorted(set(candidates), key=len, reverse=True):
+            pattern = re.compile(re.escape(name), re.IGNORECASE)
+            def _sub_name(match: re.Match[str]) -> str:
+                return _replace_with_token("NAME", match.group(0))
+            redacted = pattern.sub(_sub_name, redacted)
+
+        # 2. Фраза самопредставления, ссылки профилей, email, Telegram и телефоны
+        redacted = CALLED_NAME_RE.sub(
+            lambda m: f"{m.group(1)} {_replace_with_token('NAME', m.group(2))}",
+            redacted,
+        )
+        redacted = TG_LINK_RE.sub(lambda m: _replace_with_token("URL", m.group(0)), redacted)
+        redacted = EMAIL_RE.sub(lambda m: _replace_with_token("EMAIL", m.group(0)), redacted)
+        redacted = TELEGRAM_RE.sub(lambda m: _replace_with_token("TG", m.group(0)), redacted)
+        redacted = PHONE_RE.sub(lambda m: _replace_with_token("PHONE", m.group(0)), redacted)
+        redacted = INTL_PHONE_RE.sub(lambda m: _replace_with_token("PHONE", m.group(0)), redacted)
+
+        return RedactionResult(text=redacted, mapping=mapping)
+
+    @staticmethod
+    def restore(text: str, mapping: dict[str, str]) -> str:
+        restored = text
+        for token, original in mapping.items():
+            restored = restored.replace(token, original)
+        return restored

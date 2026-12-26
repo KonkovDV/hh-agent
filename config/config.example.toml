@@ -1,0 +1,81 @@
+# Конфигурация hh-agent v0.10.0 (безопасные дефолты)
+# Реальная отправка выключена, пока явно не включены оба guard-флага в [app].
+
+[app]
+mode = "approval"               # dry_run | approval | auto
+enable_real_apply = false       # Guard 1: без него реальная отправка запрещена
+auto_apply_enabled = false      # Guard 2: автоподача только при обоих флагах
+require_hitl_approval = true
+pause_on_test = true
+pause_on_external_url = true
+
+[limits]
+max_daily_applications = 25     # строгий precision-first бюджет (лимит hh ~200/24ч)
+max_hourly_applications = 5
+batch_size = 12                 # размер пачки за один цикл
+work_window = [9, 21]           # рабочие часы (локальное время)
+employer_cooldown_days = 14     # защита от склейки откликов в Talantix/Huntflow
+seen_applied_ttl_days = 30
+seen_filtered_ttl_days = 7
+
+[auto]
+min_score = 0.85                # автоотклик только при deterministic_score >= 0.85
+
+[scoring]
+min_tier1_score = 0.35
+strong_fit_threshold = 0.75
+consider_threshold = 0.55
+dilution_penalty_weight = 0.20
+
+[filters]
+min_salary_rub = 160000
+allowed_work_formats = ["remote", "hybrid", "office"]
+require_city_match_for_onsite = true
+blacklisted_employers = ["SpamAgency LLC", "emp_spam_999"]
+exclude_regexes = ["курьер", "такси", "оператор колл"]
+include_regexes = []
+
+[cover_letter]
+cover_letter_min_chars = 250
+cover_letter_max_chars = 1100
+max_jd_ngram_overlap = 0.28
+
+[safety]
+breaker_failure_threshold = 3
+breaker_reset_after_sec = 1800.0
+enable_palermo_veto = true
+ru_cloud_only = true            # 152-ФЗ ст. 12: только российские облачные LLM (или локальная Ollama)
+allow_private_llm_url = true    # разрешение localhost/private для локальной Ollama
+data_retention_days = 14        # TTL очистки raw_json/cover_letter (152-ФЗ ст. 5 ч. 7, ГК РФ ст. 1334)
+ghost_job_max_age_days = 30
+timezone_offset_hours = 3       # МСК для WorkWindow
+
+[pacing]
+base_delay = [3.5, 6.5]
+long_pause_chance = 0.059       # ~1 из 17
+long_pause = [14.0, 36.0]
+micro_rest_every = [25, 40]
+micro_rest = [40.0, 100.0]
+rest_after_applies = [10, 12]
+rest_seconds = [180.0, 300.0]
+
+[llm]
+base_url = "http://localhost:11434/v1"
+model = "llama3"
+api_key_env = "LLM_API_KEY"
+timeout_sec = 60
+max_retries = 2
+
+[telegram]
+enabled = false
+bot_token_env = "TG_BOT_TOKEN"
+admin_chat_id_env = "TG_ADMIN_CHAT_ID"
+
+[hh]
+# Только честный документированный HH-User-Agent (без спуфинга мобильных приложений)
+user_agent = "hh-agent/0.10.0 (contact: local-user@example.invalid)"
+token_file = "~/.config/hh-agent/token.json"
+db_path = "outputs/demo.db"
+
+[resume]
+bump_interval_hours = 4

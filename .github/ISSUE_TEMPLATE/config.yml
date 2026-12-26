@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Advisories
+    url: https://github.com/KonkovDV/hh-agent/security/advisories/new
+    about: Report vulnerabilities or privacy issues privately.
+  - name: GitHub Pages Showcase
+    url: https://konkovdv.github.io/hh-agent/
+    about: Interactive 8-reader simulator, live demo reports, and documentation index.

@@ -1,0 +1,66 @@
+# 05. Аудит, Триаж, Red Team и Murder Board (6 ролей) — `hh-agent v0.3.0`
+
+> Проведено по результатам аудита архитектуры `hh-agent`, а также лучших практик открытых репозиториев (`KonkovDV/fsp-talent`, `KonkovDV/Provero`, `KonkovDV/Mandat`, `KonkovDV/RailBreak`, `KonkovDV/SynAPS`) и открытых ATS/job-search решений (`diktator06-fsp-scout`, `Digital-platform-aggregator-of-IT-vacancies-FSP-`, `hh-but-it-works`, `andercat2-fsp-career`, `invite-match`).
+
+---
+
+## 1. Исполнительное резюме триажа (P0 / P1 / P2)
+
+| ID | Уровень | Роль | Найденный дефект / риск | Внесённое исправление в `v0.3.0` | Доказательство (файл / тест) |
+|---|---|---|---|---|---|
+| **SEC-01** | **P0** | Безопасник | Path Traversal в `HITLAssistedSubmitter`: `vacancy_id` / `resume_id` подставлялись в путь файла напрямую (`../../evil`). | `safe_slug()` + `safe_artifact_path()` с проверкой `is_relative_to`. | [prompt_guard.py](../src/hh_agent/safety/prompt_guard.py), [submitter_hitl.py](../src/hh_agent/infrastructure/submitter_hitl.py), `test_red_team.py` |
+| **SEC-02** | **P0** | Безопасник / Юрист | Отсутствие SSRF-защиты и ограничения юрисдикции LLM (`OpenAICompatibleLLMProvider` принимал любой URL, включая `http://169.254.169.254` и зарубежные API — риск **152-ФЗ ст. 12**). | DNS-rebinding-safe `ensure_safe_url()` + allowlist 5 хостов РФ-облаков (`GigaChat`, `YandexGPT`, `Cloud.ru`, `MWS GPT`) + явный `allow_private_llm_url` для локальной Ollama. | [url_guard.py](../src/hh_agent/safety/url_guard.py), [llm_providers.py](../src/hh_agent/infrastructure/llm_providers.py), `test_red_team.py` |
+| **SEC-03** | **P0** | Безопасник / ML | OWASP LLM01 Indirect Prompt Injection в `description` вакансии + отсутствие проверки `quote_names_skill` (модель могла привязать `"Kubernetes"` к цитате `"опыт"`). | `detect_prompt_injection()` + независимый `PalermoVetoGate` + `quote_names_criterion()` в `MirrorHHJudge`. | [prompt_guard.py](../src/hh_agent/safety/prompt_guard.py), [veto_gate.py](../src/hh_agent/safety/veto_gate.py), [nlp_guard.py](../src/hh_agent/application/nlp_guard.py), `test_red_team.py` |
+| **SEC-04** | **P1** | Безопасник | Потенциальный ReDoS в пользовательских `exclude_regexes` / `include_regexes` (напр., `(a+)+$`). | `validate_safe_regex()` с лимитом длины и детектором вложенных квантификаторов. | [prompt_guard.py](../src/hh_agent/safety/prompt_guard.py), [filters.py](../src/hh_agent/application/filters.py), [loaders.py](../src/hh_agent/infrastructure/loaders.py) |
+| **SEC-05** | **P1** | Безопасник | Журнал `state_events` не защищён от тихой подмены/удаления записей. | SHA-256 hash-chain (`prev_hash` + `event_hash`, `GENESIS`), `verify_audit_chain()`, CLI `verify-audit` (паттерн `KonkovDV/Provero`). | [storage_sqlite.py](../src/hh_agent/infrastructure/storage_sqlite.py), `test_red_team.py` |
+| **SEC-06** | **P1** | Безопасник | Потенциальная OWASP CSV Formula Injection при экспорте воронки в Excel/LibreOffice. | `csv_safe_cell()` / `csv_safe_row()` (из `KonkovDV/fsp-talent/services/csv_safe.py`) + CLI `export-csv`. | [prompt_guard.py](../src/hh_agent/safety/prompt_guard.py), [storage_sqlite.py](../src/hh_agent/infrastructure/storage_sqlite.py) |
+| **LAW-01** | **P1** | Юрист / Правовед | Плоский расчёт НДФЛ `gross * 0.87` устарел с 2025 года (**НК РФ ст. 224**). | Точная 5-ступенчатая прогрессивная шкала 13/15/18/20/22% (`net_monthly`, `gross_for_net`) в [salary_tax.py](../src/hh_agent/domain/salary_tax.py) (из `KonkovDV/fsp-talent`). | [salary_tax.py](../src/hh_agent/domain/salary_tax.py), [models.py](../src/hh_agent/domain/models.py) |
+| **LAW-02** | **P1** | Юрист | Бессрочное хранение `raw_json` описаний вакансий (риск **ГК РФ ст. 1334** и **152-ФЗ ст. 5 ч. 7**). | `purge_expired_data(retention_days=14)` + CLI `purge` (не ломает хэш-цепочку `state_events`). | [storage_sqlite.py](../src/hh_agent/infrastructure/storage_sqlite.py) |
+| **ML-01** | **P1** | ML-инженер | Отсутствие детекции отрицаний (`"не используем PHP"`, `"без Java"`) и кириллических омоглифов (`"Рython"`, `"С++"`). | NegEx RU/EN (`Chapman et al., 2001`) + 1:1 lookalike folding (из `KonkovDV/fsp-talent/services/skills.py`). | [nlp_guard.py](../src/hh_agent/application/nlp_guard.py), [scoring.py](../src/hh_agent/application/scoring.py), [llm_providers.py](../src/hh_agent/infrastructure/llm_providers.py) |
+| **ML-02** | **P1** | ML-инженер | Нет аддитивной объяснимости `Tier 1`, нет `nDCG@K` и статзначимости в `SandboxEvaluator`. | `contributions` с инвариантом `sum == score`; `nDCG@K`, 95% Bootstrap CI, Paired Sign-Flip Permutation p-value (`CIKM 2007`, из `KonkovDV/fsp-talent/docs/PREREG_MATCHING_2026-10.md`). | [scoring.py](../src/hh_agent/application/scoring.py), [sandbox_eval.py](../src/hh_agent/application/sandbox_eval.py) |
+| **HR-01** | **P1** | HR | Сплошной абзац в письме, отсутствие штрафа за несоответствие грейда (`Principal` при 4.5 г.) и нет детекции «вакансий-призраков». | 3-абзацный буллитный формат письма, `seniority_mismatch_penalty`, `detect_ghost_job_signals`, `verification_lift` (ADR 0003). | [llm_providers.py](../src/hh_agent/infrastructure/llm_providers.py), [nlp_guard.py](../src/hh_agent/application/nlp_guard.py), [mirror_judge.py](../src/hh_agent/application/mirror_judge.py) |
+| **DEV-01** | **P2** | Разработчик | `WorkWindow` зависел от системной TZ хоста; `MCPToolRegistry` не умел JSON-RPC 2.0 stdio; не было `NotChecked`. | `timezone_offset_hours=3` (МСК); `serve_stdio()` + CLI `mcp-serve`; секция `not_checked` в `JudgeReport` и карточках. | [pipeline.py](../src/hh_agent/application/pipeline.py), [mcp_server.py](../src/hh_agent/interfaces/mcp_server.py), [submitter_hitl.py](../src/hh_agent/infrastructure/submitter_hitl.py) |
+
+---
+
+## 2. Правовой и регуляторный анализ (Юрист + Правовед)
+
+| Норма / источник | Риск для систем автооткликов | Статус защиты в `hh-agent v0.3.0` |
+|---|---|---|
+| **152-ФЗ (ПДн), ст. 5, 9, 12, 16, 21** | Трансграничная передача ФИО/контактов в зарубежные LLM (ст. 12); избыточное хранение (ст. 5 ч. 7); отсутствие контроля человека при автоматизированных решениях (ст. 16). | `PIIRedactor` (расширен intl-телефонами, profile URLs, `"меня зовут ..."` + честный дисклеймер о квазиидентификаторах); `ru_cloud_only=True` по умолчанию; `purge_expired_data()`; обязательный HITL (`AWAITING_APPROVAL`). |
+| **242-ФЗ (локализация баз ПДн РФ)** | Хранение и обработка баз ПДн граждан РФ за рубежом. | Локальный SQLite WAL по умолчанию; allowlist исключительно российских облаков + локальная Ollama. |
+| **КоАП РФ ст. 13.11** | Оборотные/крупные штрафы за незаконную обработку или утечку ПДн. | Секреты и тексты писем не логируются (`logging_setup.py`), `PII_TOKEN_LEAK` блокируется в Check #5 линтера. |
+| **ГК РФ ст. 1334** | Исключительное право изготовителя базы данных (защита каталога hh.ru от выкачивания). | Запрет несанкционированного скрапинга; шардирование только для документированного OAuth-доступа; автоочистка `raw_json` по TTL `data_retention_days`. |
+| **УК РФ ст. 272** | Неправомерный доступ к компьютерной информации (обход авторизации/антифрода/403/приватных API). | Принципиальный запрет stealth, прокси-ротации, обхода CAPTCHA и реверса мобильных API. Немедленная остановка на `403`/`captcha_required` → `PAUSED_HUMAN_ACTION`. |
+| **НК РФ ст. 224 (ред. с 2025)** | Ошибочная оценка зарплатных вилок `gross -> net` при доходе > 2.4 млн руб./год. | Реализована полная 5-ступенчатая шкала 13/15/18/20/22% (`salary_tax.py`). |
+| **ТК РФ ст. 3, 64, 66.1** | Недопустимость дискриминации и подлога трудовой книжки/ЭТК. | Дискриминационные признаки не входят в модель скоринга; Truth Grounding и `VerificationLevel` (`etk_verified`, `gosuslugi_skill`, `hh_test`). |
+| **EU AI Act Annex III (бенчмарк 2027–2028)** | Системы найма относятся к категории *High-Risk AI* (требуются логируемость, HITL, объяснимость). | Аддитивные `contributions`, SHA-256 `state_events`, `NotChecked`, `PalermoVetoGate`, обязательный человек в контуре. |
+
+---
+
+## 3. Murder Board: самые жёсткие вопросы и честные ответы
+
+1. **«А разве `OpenAICompatibleLLMProvider` не уязвим к prompt injection внутри `exact_claim`?»**
+   - Частично закрыто: `PalermoVetoGate` сканирует `vacancy.title + description`, а `MirrorHHJudge` детерминированно проверяет (а) дословную подстроку в `EvidenceFact.exact_claim`, (б) `quote_names_criterion()` (OWASP LLM01/LLM05), (в) детерминированный расчёт скора в коде и `cutoff`-вето. Вектор через собственное резюме пользователя считается доверенным источником (сам кандидат).
+2. **«Достаточно ли `PIIRedactor` для полной анонимизации по 152-ФЗ?»**
+   - **Нет** (прямо зафиксировано в `ANONYMIZATION_DISCLAIMER` и `LIMITS.md`, как в `KonkovDV/fsp-talent`): сочетание редких навыков, дат и названия проекта может быть квазиидентификатором. Поэтому `ru_cloud_only=True` и локальная `Ollama` остаются базовым режимом.
+3. **«Почему `purge_expired_data` не стирает `state_events`?»**
+   - В `state_events` не пишутся ПДн, телефоны или тексты резюме — только ID, коды состояний, причины и временные метки. Хэш-цепочка остаётся неизменной для юридической доказуемости соблюдения политик.
+4. **«Можно ли считать `LocalHeuristicLLMProvider` заменой настоящей LLM для продакшена?»**
+   - Нет: он предназначен для нулевой стоимости тестирования, детерминированного CI и безопасного fallback (ADR 0005). В Phase 1 подключается GigaChat / YandexGPT / Cloud.ru / MWS GPT или локальная Ollama.
+5. **«Почему мобильный UA из `hh-pilot` не был перенесён?»**
+   - Спуфинг чужого приложения и реверс приватного auth-флоу создают неприемлемый риск по ToS, блокировке верифицированного профиля (привязанного к Госуслугам) и ст. 272 УК РФ.
+
+---
+
+## 4. Каталог SOTA-решений, заимствованных из репозиториев пользователя
+
+| Репозиторий | Что взято | Куда интегрировано |
+|---|---|---|
+| `KonkovDV/fsp-talent` | NegEx RU/EN, 1:1 lookalike folding, `quote_names_skill` (OWASP LLM01/05), 5-ступенчатый НДФЛ (НК РФ ст. 224), ADR 0003 monotonic verification lift, ADR 0005 RU-cloud allowlist + rules fallback, `csv_safe`, `PREREG` (nDCG@K, 95% Bootstrap CI, sign-flip test), аддитивная объяснимость | `domain/salary_tax.py`, `application/nlp_guard.py`, `application/scoring.py`, `application/mirror_judge.py`, `application/sandbox_eval.py`, `safety/url_guard.py`, `safety/prompt_guard.py`, `infrastructure/llm_providers.py` |
+| `KonkovDV/Provero` | Tamper-evident SHA-256 hash-chain журнал, паттерн `NotChecked`, структура `tests/test_red_team.py` | `infrastructure/storage_sqlite.py`, `domain/models.py`, `infrastructure/submitter_hitl.py`, `tests/test_red_team.py` |
+| Паттерн Palermo Red-Team Veto Gate | Независимый Red-Team Veto Gate (`Palermo`) | `safety/veto_gate.py`, `application/pipeline.py` |
+| `KonkovDV/Mandat` / `KonkovDV/RailBreak` | Инженерная честность: `SECURITY.md`, `LIMITS.md`, `CLAIMS_REGISTRY.md` | Корень репозитория |
+| `diktator06-fsp-scout` / `Digital-platform-...` | DNS-rebinding-safe SSRF Guard (`url_guard.py` / `ai/guard.py`) | `safety/url_guard.py` |
+| Паттерны safety-harness (`hh-apply-assistant` / `hh-ai-agent`) | Dual-guard `dry_run/approval/auto`, `UNCERTAIN` + `CircuitBreaker`, скользящие 24ч, `ChallengeCooldown`, инъектируемый `PacingController`, TTL `seen` 30д/7д, `manual_queue`, TOML + `deploy/` | `safety/*`, `application/pipeline.py`, `application/scheduler.py`, `infrastructure/storage_sqlite.py`, `deploy/` |
+| `hh-but-it-works` | Offline LTR Training pattern (`train_ltr.py`) — заложено как Phase 2 опция поверх `SandboxEvaluator` | [04_MVP_ROADMAP_2027_2028.md](./04_MVP_ROADMAP_2027_2028.md) |

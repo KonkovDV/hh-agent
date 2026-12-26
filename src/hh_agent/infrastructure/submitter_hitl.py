@@ -1,0 +1,155 @@
+"""Адаптеры отправки: HITLAssistedSubmitter (режим MVP по умолчанию) и OfficialApiSubmitter."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+from pathlib import Path
+
+from hh_agent.domain.errors import HumanInterventionRequired
+from hh_agent.domain.models import ApplicationDraft, JudgeReport, Vacancy
+from hh_agent.safety.prompt_guard import safe_artifact_path, safe_slug
+from hh_agent.safety.url_guard import sanitize_external_action_url
+
+_MD_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+
+def _sanitize_md_inline(text: str) -> str:
+    """Нейтрализует управляющие символы, переводы строк и сырые HTML-теги в Markdown-карточке."""
+    cleaned = _MD_CTRL_RE.sub(" ", text)
+    return cleaned.replace("<", "&lt;").replace(">", "&gt;").strip()
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Атомарная запись через временный файл + fsync + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class HITLAssistedSubmitter:
+    """Формирует пакет отклика (Markdown + JSON) в outputs/review_queue/ для ревью человеком."""
+
+    def __init__(self, review_dir: str | Path) -> None:
+        self.review_dir = Path(review_dir)
+        self.review_dir.mkdir(parents=True, exist_ok=True)
+
+    def prepare_or_submit(
+        self,
+        vacancy: Vacancy,
+        draft: ApplicationDraft,
+        judge_report: JudgeReport,
+        approve: bool = False,
+    ) -> tuple[bool, str | None]:
+        vid = safe_slug(vacancy.vacancy_id, "vacancy_id")
+        rid = safe_slug(draft.resume_id, "resume_id")
+        md_path = safe_artifact_path(self.review_dir, f"{vid}_{rid}.md")
+        json_path = safe_artifact_path(self.review_dir, f"{vid}_{rid}.json")
+        safe_ext_url = sanitize_external_action_url(vacancy.response_url)
+
+        criteria_lines = []
+        for ev in judge_report.evaluations:
+            quote = f' — цитата: «{ev.verbatim_quote}»' if ev.verbatim_quote else ""
+            flags = f" [флаги: {', '.join(ev.rubric_flags)}]" if ev.rubric_flags else ""
+            criteria_lines.append(
+                f"- **{ev.verdict.value.upper()}** (`{'обяз.' if ev.is_mandatory else 'желат.'}`): {ev.criterion_text}{quote}{flags}"
+            )
+
+        gap_lines = [
+            f"- **{g['criterion_text']}** → вероятный вопрос ИИ-чата: _{g['likely_question']}_ (факты: `{g['suggested_fact_ids']}`)"
+            for g in draft.proactive_chat_qa
+        ]
+
+        not_checked_lines = [f"- `{item}`" for item in judge_report.not_checked]
+
+        md_content = "\n".join(
+            [
+                f"# Карточка отклика: {_sanitize_md_inline(vacancy.title)}",
+                "",
+                f"- **Вакансия:** [{vacancy.hh_url}]({vacancy.hh_url})",
+                f"- **Компания:** {_sanitize_md_inline(vacancy.employer_name)} (`{_sanitize_md_inline(vacancy.employer_id)}`)",
+                f"- **Локация / формат:** {_sanitize_md_inline(vacancy.area)} / `{_sanitize_md_inline(vacancy.work_format)}`",
+                f"- **Выбранное резюме:** `{draft.resume_id}`",
+                f"- **Итоговый балл Mirror Judge:** `{judge_report.deterministic_score:.2f}` (`{judge_report.bucket.value}`, verification_lift=`+{judge_report.verification_lift:.2f}`)",
+                f"- **Саммари (≤50 слов):** {judge_report.summary_50_words}",
+                f"- **Anti-Slop проверка:** `{'PASSED' if draft.lint_result.passed else 'FAILED'}` (длина={draft.lint_result.char_count}, overlap4={draft.lint_result.jd_overlap_ratio:.2f})",
+                *( [f"- **Внешняя ссылка:** {safe_ext_url}"] if safe_ext_url else [] ),
+                "",
+                "## Разбор критериев (10 рубрик hh.ru)",
+                *criteria_lines,
+                "",
+                "## Сопроводительное письмо (проверено на Truth Grounding)",
+                "",
+                draft.cover_letter,
+                "",
+                "## Подготовка к ИИ-чату работодателя (Proactive Chat Kit)",
+                *(gap_lines if gap_lines else ["- Явных пробелов уровня `partially` не обнаружено."]),
+                "",
+                "## Что НЕ проверялось (NotChecked)",
+                *(not_checked_lines if not_checked_lines else ["- Все заявленные поля проверены."]),
+                "",
+                "## Следующий шаг",
+                f"1. Откройте {vacancy.hh_url} и отправьте отклик вручную с резюме `{draft.resume_id}`.",
+                f"2. Зафиксируйте отправку: `python -m hh_agent approve --vacancy-id {vid}`",
+                "",
+            ]
+        )
+
+        json_payload = {
+            "vacancy_id": vacancy.vacancy_id,
+            "hh_url": vacancy.hh_url,
+            "employer_id": vacancy.employer_id,
+            "employer_name": vacancy.employer_name,
+            "resume_id": draft.resume_id,
+            "judge_score": judge_report.deterministic_score,
+            "verification_lift": judge_report.verification_lift,
+            "bucket": judge_report.bucket.value,
+            "cutoff_failed": judge_report.cutoff_failed,
+            "rubric_warnings": judge_report.rubric_warnings,
+            "not_checked": judge_report.not_checked,
+            "cover_letter": draft.cover_letter,
+            "cited_fact_ids": draft.cited_fact_ids,
+            "lint_passed": draft.lint_result.passed,
+            "lint_issues": draft.lint_result.issues,
+            "proactive_chat_qa": draft.proactive_chat_qa,
+            "submitted_by_human": approve,
+        }
+
+        _atomic_write_text(md_path, md_content)
+        _atomic_write_text(json_path, json.dumps(json_payload, ensure_ascii=False, indent=2))
+        return approve, str(md_path)
+
+
+class OfficialApiSubmitter:
+    """Адаптер для аккредитованных OAuth 2.0 интеграций.
+
+    Публичный applicant POST /negotiations ограничен hh.ru с декабря 2025 года.
+    При отсутствии официальных прав немедленно просит переключиться в HITL-режим.
+    """
+
+    def __init__(self, access_token: str | None = None) -> None:
+        self.access_token = access_token
+
+    def prepare_or_submit(
+        self,
+        vacancy: Vacancy,
+        draft: ApplicationDraft,
+        judge_report: JudgeReport,
+        approve: bool = False,
+    ) -> tuple[bool, str | None]:
+        _ = (draft, judge_report, approve)
+        raise HumanInterventionRequired(
+            reason="APPLICANT_API_RESTRICTED_USE_HITL_MODE",
+            vacancy_id=vacancy.vacancy_id,
+            action_url=vacancy.hh_url,
+            details={"has_token": bool(self.access_token)},
+        )

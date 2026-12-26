@@ -1,0 +1,19 @@
+{
+  "min_tier1_score": 0.35,
+  "strong_fit_threshold": 0.75,
+  "consider_threshold": 0.55,
+  "max_daily_applications": 25,
+  "max_hourly_applications": 5,
+  "employer_cooldown_days": 14,
+  "min_salary_rub": 160000,
+  "allowed_work_formats": ["remote", "hybrid", "office"],
+  "require_city_match_for_onsite": true,
+  "blacklisted_employers": ["SpamAgency LLC", "emp_spam_999"],
+  "require_hitl_approval": true,
+  "pause_on_test": true,
+  "pause_on_external_url": true,
+  "cover_letter_min_chars": 250,
+  "cover_letter_max_chars": 1100,
+  "max_jd_ngram_overlap": 0.28,
+  "dilution_penalty_weight": 0.2
+}
