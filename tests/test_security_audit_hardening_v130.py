@@ -1,4 +1,4 @@
-"""Регрессионные оффлайн-тесты закрытия внешнего аудита безопасности hh-agent v1.3.0."""
+"""Регрессионные оффлайн-тесты закрытия внешнего аудита безопасности hh-agent v1.3.1."""
 
 from __future__ import annotations
 
@@ -18,13 +18,14 @@ from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.application.pipeline import ApplicationPipeline
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
-from hh_agent.domain.errors import AlreadyRunningError, MandateError
+from hh_agent.domain.errors import AlreadyRunningError, MandateError, RateLimitExceededError
 from hh_agent.domain.models import (
     ApplicationDraft,
     ApplicationPolicy,
     ApplicationState,
     ExecutionMode,
     LintResult,
+    Vacancy,
 )
 from hh_agent.infrastructure.hh_api_adapter import (
     TokenBucketRateLimiter,
@@ -206,6 +207,18 @@ def test_mcp_http_spec_2025_11_25_405_session_404_and_no_batches(tmp_path: Path)
             assert st_batch == 400
             assert json.loads(body_batch)["error"]["code"] == -32600
 
+            st_no_sid, _, body_no_sid = _raw_http(
+                port,
+                "POST",
+                "/mcp",
+                body=b'{"jsonrpc":"2.0","id":1,"method":"ping"}',
+            )
+            assert st_no_sid == 404
+            assert json.loads(body_no_sid)["error"]["code"] == -32001
+
+            st_del_no_sid, _, _ = _raw_http(port, "DELETE", "/mcp")
+            assert st_del_no_sid == 404
+
             st_bad_sid, _, _ = _raw_http(
                 port,
                 "POST",
@@ -222,8 +235,17 @@ def test_mcp_http_spec_2025_11_25_405_session_404_and_no_batches(tmp_path: Path)
                 body=b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}',
             )
             assert st_init == 200
-            assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.3.0"
+            assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.3.1"
             sid = hdrs_init["mcp-session-id"]
+
+            st_missing_after_init, _, body_missing_after_init = _raw_http(
+                port,
+                "POST",
+                "/mcp",
+                body=b'{"jsonrpc":"2.0","id":20,"method":"ping"}',
+            )
+            assert st_missing_after_init == 404
+            assert json.loads(body_missing_after_init)["error"]["code"] == -32001
 
             st_ping, _, _ = _raw_http(
                 port,
@@ -490,8 +512,70 @@ def test_web_error_sanitization_and_fictitious_fixture_hygiene(tmp_path: Path, m
         web_srv.server_close()
 
     for fx in ("sample_vacancies.json", "sample_vacancies_osint.json"):
-        txt = (ROOT / "data" / "fixtures" / fx).read_text(encoding="utf-8")
-        assert "ФМБА" not in txt and "ЦСП" not in txt
+        low = (ROOT / "data" / "fixtures" / fx).read_text(encoding="utf-8").casefold()
+        for forbidden in ("фмба", "цсп", "fmba", "emp_csp"):
+            assert forbidden not in low, f"{fx}: найдена запрещённая подстрока {forbidden!r}"
 
     dockerfile = (ROOT / "deploy" / "Dockerfile").read_text(encoding="utf-8")
     assert "FROM python:3.12-slim@sha256:" in dockerfile
+
+
+def test_confirm_submitted_syncs_in_memory_daily_limiter_and_enforces_cap(tmp_path: Path) -> None:
+    profile = load_candidate_profile(ROOT / "data" / "fixtures" / "candidate_profile.example.json")
+    ref_now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    policy = ApplicationPolicy(
+        mode=ExecutionMode.APPROVAL,
+        min_tier1_score=0.1,
+        consider_threshold=0.1,
+        strong_fit_threshold=0.2,
+        max_daily_applications=2,
+        max_hourly_applications=10,
+    )
+    vacs = [
+        Vacancy(
+            vacancy_id=f"vac_lim_{i}",
+            employer_id=f"emp_lim_{i}",
+            employer_name=f"Компания Пример {i}",
+            title="Python Backend Developer",
+            area="Москва",
+            work_format="remote",
+            professional_role="Программист, разработчик",
+            key_skills=["Python", "FastAPI", "PostgreSQL", "Docker"],
+            description="Разработка backend-сервисов на Python, FastAPI, PostgreSQL и Docker.",
+            published_at=ref_now - timedelta(hours=2),
+        )
+        for i in (1, 2, 3)
+    ]
+
+    with SQLiteStateRepository(tmp_path / "lim_sync.db") as repo:
+        pipe = _make_pipeline(repo, tmp_path / "rlim", policy)
+        pipe.run_batch(vacs, profile, now=ref_now)
+        for v in vacs:
+            approved = pipe.approve_draft(v.vacancy_id, now=ref_now)
+            assert approved.state is ApplicationState.APPROVED
+        assert pipe.daily_limiter.count(ref_now.timestamp()) == 0
+        assert pipe.daily_limiter.remaining(ref_now.timestamp()) == 2
+
+        s1 = pipe.confirm_submitted("vac_lim_1", now=ref_now + timedelta(minutes=1))
+        assert s1.state is ApplicationState.SUBMITTED
+        assert pipe.daily_limiter.count(ref_now.timestamp()) == 1
+        assert pipe.daily_limiter.remaining(ref_now.timestamp()) == 1
+
+        s2 = pipe.confirm_submitted("vac_lim_2", now=ref_now + timedelta(minutes=2))
+        assert s2.state is ApplicationState.SUBMITTED
+        assert pipe.daily_limiter.count(ref_now.timestamp()) == 2
+        assert pipe.daily_limiter.remaining(ref_now.timestamp()) == 0
+        assert pipe.daily_limiter.can_apply(ref_now.timestamp()) is False
+
+        with pytest.raises(RateLimitExceededError):
+            pipe.confirm_submitted("vac_lim_3", now=ref_now + timedelta(minutes=3))
+
+    # Даже при пустой БД заполненный in-memory лимитер блокирует подтверждение fail-closed
+    with SQLiteStateRepository(tmp_path / "lim_mem_only.db") as repo:
+        pipe_mem = _make_pipeline(repo, tmp_path / "rlim2", policy)
+        pipe_mem.run_batch(vacs[:1], profile, now=ref_now)
+        pipe_mem.approve_draft("vac_lim_1", now=ref_now)
+        pipe_mem.daily_limiter.record(ref_now.timestamp())
+        pipe_mem.daily_limiter.record((ref_now + timedelta(seconds=10)).timestamp())
+        with pytest.raises(RateLimitExceededError):
+            pipe_mem.confirm_submitted("vac_lim_1", now=ref_now + timedelta(minutes=1))

@@ -194,6 +194,11 @@ class ApplicationPipeline:
             raise RateLimitExceededError(
                 f"Достигнут дневной лимит откликов: {day_count}/{self.policy.max_daily_applications}"
             )
+        if not self.daily_limiter.can_apply(now.timestamp()):
+            raise RateLimitExceededError(
+                f"Достигнут дневной лимит откликов (in-memory): "
+                f"{self.daily_limiter.count(now.timestamp())}/{self.policy.max_daily_applications}"
+            )
         hour_count = self.repository.count_submitted_since(now - timedelta(hours=1))
         if hour_count >= self.policy.max_hourly_applications:
             raise RateLimitExceededError(
@@ -910,6 +915,7 @@ class ApplicationPipeline:
                     ref_now,
                 ),
             )
+        self.daily_limiter.record(ref_now.timestamp())
         return record
 
     def approve_and_submit(

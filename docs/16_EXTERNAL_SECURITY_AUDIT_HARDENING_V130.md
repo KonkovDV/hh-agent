@@ -40,3 +40,16 @@ last_updated: "2026-12-26"
 ## 2. Проверка регрессионным набором
 
 Все 8 новых тестов сосредоточены в [`tests/test_security_audit_hardening_v130.py`](../tests/test_security_audit_hardening_v130.py) (итого `112` тестов, `0` пропусков, `83` проверяемых утверждения).
+
+## 3. Верификационный патч `v1.3.1`
+
+По результатам повторного независимого аудита тега `v1.3.0` закрыты 6 остаточных замечаний:
+
+- **`#1`:** диапазон в шапке [`CLAIMS_REGISTRY.md`](../CLAIMS_REGISTRY.md) обновлён на `C-01`–`C-85`, в [`scripts/lint_claims.py`](../scripts/lint_claims.py) добавлена проверка `check_claims_registry_range()` (непрерывность `C-01..C-NN` и совпадение с шапкой).
+- **`#2`:** About-описание репозитория на GitHub обновлено с `21` до `24 read-only MCP tools`.
+- **`#3`:** `employer_id` в фикстурах заменён с `emp_csp_fmba_03` на `emp_biomed_demo_03`, hygiene-тест расширен на кириллицу и латиницу (`фмба`, `цсп`, `fmba`, `emp_csp`).
+- **`#4`:** `POST /mcp` (кроме `initialize`) и `DELETE /mcp` без заголовка `Mcp-Session-Id` возвращают `HTTP 404` (`-32001` на `POST`) (`C-84`).
+- **`#5`:** `ApplicationPipeline.confirm_submitted()` синхронно вызывает `self.daily_limiter.record(...)`, а `_check_budgets()` проверяет и SQLite, и in-memory `RollingDailyLimiter` (`C-85`).
+- **`#6`:** базовый образ в [`deploy/Dockerfile`](../deploy/Dockerfile) обновлён до проверенного multi-arch OCI digest `sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76`; неподписанный статус git-тегов (`verified: false`) явно указан в [`LIMITS.md`](../LIMITS.md) и [`SECURITY.md`](../SECURITY.md).
+
+Итого в `v1.3.1`: `113` тестов (`0` пропусков), `85` проверяемых утверждений.

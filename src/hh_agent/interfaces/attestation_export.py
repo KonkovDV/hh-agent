@@ -71,7 +71,7 @@ def build_sarif_report(
     profile_findings: Sequence[ProfileAuditFinding] = (),
     notary_report: NotaryReport | None = None,
     diagnostics: Sequence[DiagnosticRecommendation] = (),
-    tool_version: str = "1.3.0",
+    tool_version: str = "1.3.1",
     reproducibility_hash: str | None = None,
 ) -> dict[str, Any]:
     """Строит канонический OASIS SARIF 2.1.0 отчёт из аудита профиля, нотариуса и диагностики."""
@@ -193,7 +193,7 @@ def render_sarif_json(
     profile_findings: Sequence[ProfileAuditFinding] = (),
     notary_report: NotaryReport | None = None,
     diagnostics: Sequence[DiagnosticRecommendation] = (),
-    tool_version: str = "1.3.0",
+    tool_version: str = "1.3.1",
     reproducibility_hash: str | None = None,
 ) -> str:
     payload = build_sarif_report(
@@ -211,7 +211,7 @@ def build_in_toto_statement(
     bundle_dir: Path,
     subject_files: Sequence[str],
     run_id: str,
-    code_version: str = "1.3.0",
+    code_version: str = "1.3.1",
     outcome: str = "PASS",
     summary_passed: bool = True,
     merkle_root_hex: str | None = None,

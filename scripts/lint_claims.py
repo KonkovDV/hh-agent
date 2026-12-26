@@ -5,6 +5,7 @@
    (а при передаче путей аргументами, например `_site`, также `.html/.json/.js/.css`).
 2. Четырёхсторонняя синхронность версии: `pyproject.toml == src/hh_agent/__init__.py == mcp_server.py == CITATION.cff`.
 3. Отсутствие пропущенных тестов (`@pytest.mark.skip`, `pytest.skip(`) в `tests/`.
+4. Актуальность диапазона `C-01`–`C-NN` в шапке `CLAIMS_REGISTRY.md` и непрерывность нумерации строк.
 """
 
 from __future__ import annotations
@@ -114,6 +115,28 @@ def check_no_skipped_tests() -> list[str]:
     return hits
 
 
+def check_claims_registry_range() -> list[str]:
+    registry_path = ROOT / "CLAIMS_REGISTRY.md"
+    if not registry_path.is_file():
+        return ["CLAIMS_REGISTRY.md не найден"]
+    text = registry_path.read_text(encoding="utf-8")
+    nums = [int(m.group(1)) for m in re.finditer(r"^\|\s*\*\*C-(\d+)\*\*\s*\|", text, re.MULTILINE)]
+    if not nums:
+        return ["CLAIMS_REGISTRY.md: не найдено ни одной строки | **C-NN** |"]
+    expected = list(range(1, len(nums) + 1))
+    if nums != expected:
+        return [f"CLAIMS_REGISTRY.md: нарушена нумерация утверждений (ожидалось C-01..C-{len(nums):02d}, получено {nums[:5]}..{nums[-3:]})"]
+    header_match = re.search(r"`C-01`[–-]`C-(\d+)`", text)
+    if not header_match:
+        return ["CLAIMS_REGISTRY.md: в шапке отсутствует диапазон `C-01`–`C-NN`"]
+    declared_max = int(header_match.group(1))
+    if declared_max != len(nums):
+        return [
+            f"CLAIMS_REGISTRY.md: рассинхрон диапазона в шапке (`C-01`–`C-{declared_max:02d}`) и фактического числа строк ({len(nums)})"
+        ]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -129,11 +152,12 @@ def main(argv: list[str] | None = None) -> int:
     n_phrases, claim_hits = check_banned_claims()
     ver_hits = check_version_sync()
     skip_hits = check_no_skipped_tests()
-    errors = [*claim_hits, *ver_hits, *skip_hits]
+    range_hits = check_claims_registry_range()
+    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits]
     if errors:
         sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in errors) + "\n")
         return 1
-    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, пропущенных тестов=0")
+    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, реестр C-01..C-NN актуален, пропущенных тестов=0")
     return 0
 
 

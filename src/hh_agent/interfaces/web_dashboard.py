@@ -1,4 +1,4 @@
-"""Локальный Web Control Center для hh-agent v1.3.0 (Career OS, чистый Python 3.12+ stdlib).
+"""Локальный Web Control Center для hh-agent v1.3.1 (Career OS, чистый Python 3.12+ stdlib).
 
 Объединяет в одном процессе и одной SQLite WAL БД:
 - защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
@@ -1428,11 +1428,10 @@ def _make_handler(
                 if not self._check_origin() or not self._check_auth():
                     return
                 sid = self.headers.get("Mcp-Session-Id")
-                if sid is not None:
-                    if sid not in mcp_sessions:
-                        self._send_json(404, {"error": "Unknown or expired Mcp-Session-Id"})
-                        return
-                    mcp_sessions.discard(sid)
+                if not sid or sid not in mcp_sessions:
+                    self._send_json(404, {"error": "Missing, unknown, or expired Mcp-Session-Id"})
+                    return
+                mcp_sessions.discard(sid)
                 self._send_bytes(204, b"", "application/json")
                 return
             self._send_json(404, {"error": "Not found"})
@@ -1481,13 +1480,13 @@ def _make_handler(
                     return
                 if parsed.get("method") != "initialize":
                     sid = self.headers.get("Mcp-Session-Id")
-                    if sid is not None and sid not in mcp_sessions:
+                    if not sid or sid not in mcp_sessions:
                         self._send_json(
                             404,
                             {
                                 "jsonrpc": "2.0",
                                 "id": parsed.get("id"),
-                                "error": {"code": -32001, "message": "Unknown or expired Mcp-Session-Id"},
+                                "error": {"code": -32001, "message": "Missing, unknown, or expired Mcp-Session-Id"},
                             },
                             headers,
                         )

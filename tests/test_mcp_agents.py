@@ -1,4 +1,4 @@
-"""Тесты подключения внешних ИИ-агентов через MCP (v1.3.0)."""
+"""Тесты подключения внешних ИИ-агентов через MCP (v1.3.1)."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def test_mcp_protocol_negotiation_notifications_and_structured_content() -> None
         )
         assert resp is not None
         assert resp["result"]["protocolVersion"] == ver
-        assert resp["result"]["serverInfo"]["version"] == "1.3.0"
+        assert resp["result"]["serverInfo"]["version"] == "1.3.1"
 
     fallback = registry.handle_message(
         {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}
@@ -241,7 +241,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         st_h, _, body_h = _http_request(f"{base}/health")
         assert st_h == 200
         health = json.loads(body_h)
-        assert health["version"] == "1.3.0"
+        assert health["version"] == "1.3.1"
         assert health["tools_count"] == 24
         assert health["read_only"] is True
 
@@ -261,7 +261,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         assert st_init == 200
         sid = hdrs.get("Mcp-Session-Id")
         assert sid
-        assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.3.0"
+        assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.3.1"
 
         st_n, _, body_n = _http_request(
             f"{base}/mcp",
@@ -330,13 +330,21 @@ def test_mcp_http_security_origin_guard_and_bearer_auth() -> None:
         )
         assert st_evil_origin == 403
 
-        st_ok, _, _ = _http_request(
+        init_msg = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-11-25"},
+        }
+        st_ok, hdrs_ok, body_ok = _http_request(
             url,
             method="POST",
-            body=ping,
+            body=init_msg,
             headers={"Authorization": "Bearer secret-test-token", "Origin": "https://trusted.example"},
         )
         assert st_ok == 200
+        assert hdrs_ok.get("Mcp-Session-Id")
+        assert json.loads(body_ok)["result"]["serverInfo"]["version"] == "1.3.1"
     finally:
         server.shutdown()
         server.server_close()

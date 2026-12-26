@@ -1,4 +1,4 @@
-# Security Policy (`hh-agent v1.3.0`)
+# Security Policy (`hh-agent v1.3.1`)
 
 [README](README.md) · [English](README.en.md) · [Границы](LIMITS.md) · [Поддержка](SUPPORT.md) · [AGENTS](AGENTS.md) · [ADR](docs/adr/README.md)
 
@@ -18,9 +18,9 @@
 | 8 | OWASP CSV Formula Injection и XSS в HTML-отчётах | `csv_safe_cell()`, полное `html.escape(..., quote=True)` в резюме и канбан-доске, строгий CSP на GitHub Pages | `tests/test_red_team.py`, `tests/test_ksobesu_and_radar_sota.py`, `scripts/verify_site.py` |
 | 9 | Утечка ПДн, секретов и служебных кодов | `PIIRedactor`, `OutputLeakGuard` (письма и чат), Zero-PII `state_events`, `purge_expired_data` и crypto-shredding `retention_hmac_key` | `tests/test_cover_letter_and_chat.py`, `tests/test_deep_seams.py` |
 | 10 | Нежелательные импорты / антибот в `src/` | AST-тест `tests/test_compliance_ast.py` и `scripts/lint_claims.py` | `tests/test_compliance_ast.py` |
-| 11 | DNS-rebinding и неавторизованный доступ к MCP HTTP | Проверка `Origin`, fail-closed Bearer-токен для не-loopback хостов, `hmac.compare_digest`, лимит тела 16 МиБ, Zero-PII ресурсы, `readOnlyHint=true` | `tests/test_mcp_agents.py` |
-| 12 | CSRF / XSS / неавторизованный доступ в Web Control Center | Строгий CSP без inline `<script>`, безопасные DOM API без `innerHTML`, `X-HH-Agent-CSRF` (`hmac.compare_digest`), проверка `Origin`, fail-closed Bearer-токен для не-loopback хостов (включая Docker `--host 0.0.0.0`) | `tests/test_live_operations_v100.py` |
-| 13 | Подделка одобрений и утечка токена в Telegram HITL | Изоляция строго по `TG_ADMIN_CHAT_ID`, одноразовые callback nonce (`ok:<nonce>`/`no:<nonce>`) через `hmac.compare_digest`, маскирование `bot_token` в текстах ошибок | `tests/test_live_operations_v100.py` |
+| 11 | DNS-rebinding и неавторизованный доступ к MCP HTTP | Проверка `Host` (`421` против DNS-rebinding), проверка `Origin`, обязательный `Mcp-Session-Id` (`404` при отсутствии/невалидности), отклонение JSON-RPC batch (`400`), `GET /mcp -> 405`, fail-closed Bearer-токен для не-loopback хостов, Unicode-safe `safe_equal_str`, таймаут `15.0s`, лимит тела 16 МиБ, Zero-PII ресурсы, `readOnlyHint=true` | `tests/test_mcp_agents.py`, `tests/test_security_audit_hardening_v130.py` |
+| 12 | CSRF / XSS / неавторизованный доступ в Web Control Center | Строгий CSP без inline `<script>`, безопасные DOM API без `innerHTML`, проверка `Host` (`421`), `Origin`, `X-HH-Agent-CSRF` (`safe_equal_str`), таймаут `15.0s`, fail-closed Bearer-токен для не-loopback хостов (включая Docker `--host 0.0.0.0`), безопасный `500 Internal server error` | `tests/test_live_operations_v100.py`, `tests/test_security_audit_hardening_v130.py` |
+| 13 | Подделка одобрений и утечка токена в Telegram HITL | Изоляция по `TG_ADMIN_CHAT_ID` и `TG_ADMIN_USER_ID` (`from.id`), запрет approval-кнопок и `/approve` в группах, одноразовые callback nonce (`ok:<nonce>`/`no:<nonce>`) через `safe_equal_str`, `_poll_lock` (`AlreadyRunningError`), маскирование `bot_token` в текстах ошибок | `tests/test_live_operations_v100.py`, `tests/test_security_audit_hardening_v130.py` |
 
 ## Проверка целостности и приватности (152-ФЗ)
 
@@ -33,6 +33,8 @@ python -m hh_agent purge --db outputs/hh_agent.db --retention-days 14
 ```
 
 `PIIRedactor` редактирует ФИО, email, телефон и ссылки до обращения к внешним LLM и до записи в Merkle-лог; `purge_expired_data` поддерживает crypto-shredding ключа `retention_hmac_key` без нарушения хэш-цепочки.
+
+> **Статус подписи релизов:** git-теги ветки `v1.3.x` в настоящее время не подписаны (`verified: false`); GPG/sigstore `gitsign`-подпись и SLSA-провенанс артефактов запланированы как усиление release-контура (см. [`LIMITS.md`](LIMITS.md)).
 
 ## Сообщение об уязвимостях
 

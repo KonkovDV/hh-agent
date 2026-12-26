@@ -172,11 +172,10 @@ def _make_handler(
             if not self._check_origin() or not self._check_auth():
                 return
             session_id = self.headers.get("Mcp-Session-Id")
-            if session_id is not None:
-                if session_id not in sessions:
-                    self._send_json(404, {"error": "Unknown or expired Mcp-Session-Id"})
-                    return
-                sessions.discard(session_id)
+            if not session_id or session_id not in sessions:
+                self._send_json(404, {"error": "Missing, unknown, or expired Mcp-Session-Id"})
+                return
+            sessions.discard(session_id)
             self._send_empty(204)
 
         def do_POST(self) -> None:  # noqa: N802
@@ -235,13 +234,13 @@ def _make_handler(
 
             if parsed.get("method") != "initialize":
                 session_id = self.headers.get("Mcp-Session-Id")
-                if session_id is not None and session_id not in sessions:
+                if not session_id or session_id not in sessions:
                     self._send_json(
                         404,
                         {
                             "jsonrpc": "2.0",
                             "id": parsed.get("id"),
-                            "error": {"code": -32001, "message": "Unknown or expired Mcp-Session-Id"},
+                            "error": {"code": -32001, "message": "Missing, unknown, or expired Mcp-Session-Id"},
                         },
                         extra_headers,
                     )

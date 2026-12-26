@@ -2,6 +2,23 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.3.1] — 2026-12-27
+
+### Безопасность и исправления (остаточные замечания верификации `v1.3.0`)
+- **MCP `2025-11-25` (`#4`):** `POST /mcp` (кроме `initialize`) и `DELETE /mcp` без заголовка `Mcp-Session-Id` теперь строго возвращают `HTTP 404` (`-32001` на `POST`) на обоих HTTP-серверах (`mcp_http.py`, `web_dashboard.py`).
+- **Синхронизация квоты (`#5`):** `ApplicationPipeline.confirm_submitted()` обновляет in-memory `RollingDailyLimiter`, а `_check_budgets()` проверяет его вместе с SQLite, исключая дрейф суточного лимита в долгоживущем процессе.
+- **Гигиена фикстур (`#3`):** `employer_id` в `sample_vacancies.json` и `sample_vacancies_osint.json` переименован из `emp_csp_fmba_03` в `emp_biomed_demo_03`; hygiene-тест расширен на регистронезависимую проверку `фмба`, `цсп`, `fmba`, `emp_csp`.
+- **Реестр утверждений (`#1`):** шапка `CLAIMS_REGISTRY.md` актуализирована до `C-01`–`C-85`, в `scripts/lint_claims.py` добавлена автоматическая проверка `check_claims_registry_range()`.
+- **Docker digest и статус подписи тегов (`#6`):** базовый образ в `deploy/Dockerfile` обновлён на проверенный multi-arch OCI digest `python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76`; статус неподписанных git-тегов (`verified: false`) честно зафиксирован в `LIMITS.md` и `SECURITY.md`.
+- **Описание GitHub-репозитория (`#2`):** обновлено с `21` до `24 read-only MCP tools`.
+
+### Добавлено
+- Регрессионный тест `test_confirm_submitted_syncs_in_memory_daily_limiter_and_enforces_cap` в `tests/test_security_audit_hardening_v130.py` (всего `113` тестов, `0` пропусков).
+- Утверждения `C-84` и `C-85` в `CLAIMS_REGISTRY.md` (всего `85`).
+
+### Изменено
+- Версия синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `mcp_server.py`, `CITATION.cff`) на `1.3.1`.
+
 ## [1.3.0] — 2026-12-26
 
 ### Безопасность и исправления (закрытие внешнего аудита P0/P1/P2)
