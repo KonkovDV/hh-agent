@@ -2,7 +2,7 @@
 title: "ADR-004 — Граница read-only MCP, Zero-PII и защита Web UI / Telegram"
 status: accepted
 date: "2026-12-26"
-last_updated: "2026-12-26"
+last_updated: "2026-12-27"
 ---
 
 # ADR-004: Граница read-only MCP, Zero-PII и защита Web UI / Telegram
@@ -15,12 +15,13 @@ last_updated: "2026-12-26"
 
 ## Решение
 
-1. **Строго read-only MCP.** Все 21 инструмент в [`mcp_server.py`](../../src/hh_agent/interfaces/mcp_server.py) помечены `annotations.readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`. Ни один MCP-инструмент не отправляет отклики и не меняет внешнее состояние.
+1. **Строго read-only MCP.** Все **24 инструмента** (с `v1.2.0`; изначально `21` в `v0.10.0`) в [`mcp_server.py`](../../src/hh_agent/interfaces/mcp_server.py) помечены `annotations.readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`. Ни один MCP-инструмент не отправляет отклики и не меняет внешнее состояние.
 2. **Zero-PII ресурсы и A2A.** Все 6 статических ресурсов `hh-agent://...`, шаблон `hh-agent://slots/{resume_id}` и `GET /.well-known/agent.json` не содержат ФИО, email, телефонов или Telegram-хэндлов (`C-50`, `C-18`).
-3. **Защита HTTP/Web-поверхности.**
-   - `mcp_http.py` и `web_dashboard.py` проверяют заголовок `Origin` (anti-DNS-rebinding) и **fail-closed** отказываются запускаться на не-loopback адресах (включая Docker `--host 0.0.0.0`) без Bearer-токена (`C-52`, `C-57`).
-   - Web Control Center выставляет строгий CSP (`script-src 'self'`, без inline `<script>`), рендерит DOM только через `createElement` + `textContent` (без `innerHTML`) и требует `X-HH-Agent-CSRF` (`hmac.compare_digest`) на всех `POST /api/*`.
-4. **Изоляция Telegram HITL.** `TelegramNotifier` и `TelegramInteractiveBot` игнорируют любые обновления вне `TG_ADMIN_CHAT_ID`, проверяют одноразовый callback nonce через `hmac.compare_digest` и не включают `bot_token` в сообщения об ошибках (`C-55`, `C-56`).
+3. **Защита HTTP/Web-поверхности и `mcp-bridge`.**
+   - `mcp_http.py` и `web_dashboard.py` проверяют заголовок `Host` (`421 Misdirected Request` против DNS-rebinding), заголовок `Origin` (`403`), обязательный `Mcp-Session-Id` (`404` при отсутствии/невалидности, `GET /mcp -> 405`, запрет batch-массивов `400`), таймаут чтения `15.0s` и **fail-closed** отказываются запускаться на не-loopback адресах (включая Docker `--host 0.0.0.0`) без Bearer-токена (`C-52`, `C-57`, `C-74`, `C-76`, `C-84`).
+   - Web Control Center выставляет строгий CSP (`script-src 'self'`, без inline `<script>`), рендерит DOM только через `createElement` + `textContent` (без `innerHTML`), требует `X-HH-Agent-CSRF` и проверяет CSRF/Bearer через Unicode-safe `safe_equal_str()` (`C-75`).
+   - `mcp_bridge.py` (`hh-agent mcp-bridge`) подключает stdio-клиентов к живому `/mcp`, читая токен из `.env` в рантайме (поддерживается UTF-8 BOM) без хранения секретов в JSON-конфигах (`C-89`, `C-92`).
+4. **Изоляция Telegram HITL.** `TelegramNotifier` и `TelegramInteractiveBot` проверяют `TG_ADMIN_CHAT_ID` и `TG_ADMIN_USER_ID` (`from.id`), запрещают approval-кнопки и `/approve` в группах (`require_private=True`), проверяют одноразовый callback nonce через `safe_equal_str()`, защищают `getUpdates` через `_poll_lock` и не включают `bot_token` в сообщения об ошибках (`C-55`, `C-56`, `C-79`).
 
 ## Последствия
 

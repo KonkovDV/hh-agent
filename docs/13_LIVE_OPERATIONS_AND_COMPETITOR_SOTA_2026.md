@@ -47,10 +47,10 @@ flowchart LR
     A["Внешний ИИ-агент (MCP)"] --> MCP["/mcp (опционально --with-mcp)"]
     W --> CORE["ApplicationPipeline + Notary OFF == ON + MandateAuthority"]
     TG --> CORE
-    MCP --> REG["MCPToolRegistry (21 read-only tool)"]
+    MCP --> REG["MCPToolRegistry (24 read-only tools)"]
     CORE --> DB["SQLite WAL (ACID + Merkle + Outbox)"]
     REG --> DB
-    HH["Public api.hh.ru (GET /vacancies, /vacancies/{id})"] --> CORE
+    HH["Official api.hh.ru (OAuth; public 403 since 04.2026)"] --> CORE
     LLM["OpenAI-compatible / Ollama / LocalHeuristic"] --> CORE
 ```
 
@@ -68,10 +68,10 @@ flowchart LR
 |---|---|---|
 | Strict CSP | `default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'` | Блокировка inline-скриптов и сторонних источников |
 | Защита от XSS | Все динамические узлы строятся через `createElement` + `textContent` (без `innerHTML`) | Пользовательские строки отображаются только как текст |
-| CSRF | Случайный `csrf_token` (`secrets.token_hex(24)`) в `<meta name="hh-csrf">` → заголовок `X-HH-Agent-CSRF`, проверка `hmac.compare_digest` | `HTTP 403` на любой `POST /api/*` |
+| CSRF | Случайный `csrf_token` (`secrets.token_hex(24)`) в `<meta name="hh-csrf">` → заголовок `X-HH-Agent-CSRF`, проверка `safe_equal_str()` (UTF-8 `surrogatepass`) | `HTTP 403` на любой `POST /api/*` |
 | Anti-DNS-Rebinding | Проверка заголовков `Host` (`421 Misdirected Request`, allowlist loopback + `--allowed-host`) и `Origin` (`403`) | `HTTP 421` / `HTTP 403` |
 | Fail-closed не-loopback | При `--host` вне `127.0.0.1` / `localhost` / `::1` без Bearer-токена сервер отказывается стартовать | `ValueError` при старте; `HTTP 401` при неверном токене |
-| Изоляция Telegram | Игнорируются все сообщения и `callback_query` вне `TG_ADMIN_CHAT_ID`; callback проверяется по одноразовому nonce через `hmac.compare_digest` | Молчаливое игнорирование |
+| Изоляция Telegram | Игнорируются все сообщения и `callback_query` вне `TG_ADMIN_CHAT_ID` / `TG_ADMIN_USER_ID` (`from.id`), approval запрещён в группах (`require_private=True`), callback проверяется по одноразовому nonce через `safe_equal_str()`, `_poll_lock` защищает от `409 Conflict` | Молчаливое игнорирование / `AlreadyRunningError` |
 | Токены в ошибках | `TelegramNotifier` формирует текст исключений без включения `bot_token` | Предотвращение утечки секрета в логи |
 
 ## 4. Запуск в рабочем режиме за 3 минуты

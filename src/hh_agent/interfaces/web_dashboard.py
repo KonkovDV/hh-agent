@@ -1,4 +1,4 @@
-"""Локальный Web Control Center для hh-agent v1.4.0 (Career OS, чистый Python 3.12+ stdlib).
+"""Локальный Web Control Center для hh-agent v1.4.1 (Career OS, чистый Python 3.12+ stdlib).
 
 Объединяет в одном процессе и одной SQLite WAL БД:
 - защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
@@ -1804,6 +1804,26 @@ def _make_handler(
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                         submitted = runtime._build_pipeline(repo).confirm_submitted(vid)
                     self._send_json(200, {"vacancy_id": submitted.vacancy_id, "state": submitted.state.value})
+                    return
+
+                if path.startswith("/api/applications/") and path.endswith("/redraft"):
+                    vid = unquote(path[len("/api/applications/") : -len("/redraft")]).strip()
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        vac = repo.get_vacancy(vid)
+                        if vac is None:
+                            self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                            return
+                        updated = runtime._build_pipeline(repo).redraft_awaiting(vac, runtime.profile)
+                    self._send_json(
+                        200,
+                        {
+                            "vacancy_id": updated.vacancy_id,
+                            "state": updated.state.value,
+                            "resume_id": updated.resume_id,
+                            "judge_score": updated.judge_score,
+                            "cover_letter": updated.cover_letter,
+                        },
+                    )
                     return
 
                 if path.startswith("/api/applications/") and path.endswith("/outcome"):

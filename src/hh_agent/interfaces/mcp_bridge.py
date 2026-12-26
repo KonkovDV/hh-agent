@@ -32,24 +32,22 @@ def _log(msg: str) -> None:
 
 
 def read_mcp_token(env_file: Path | None = None, *, token_env: str = "HH_AGENT_MCP_TOKEN") -> str:
-    """Читает Bearer-токен из окружения или указанного `.env` файла (без логирования)."""
-    env_tok = os.environ.get(token_env, "").strip()
-    if env_tok:
-        return env_tok
-    if env_file is None or not env_file.is_file():
-        return ""
-    for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("export "):
-            line = line[len("export ") :].strip()
-        if "=" not in line:
-            continue
-        key, val = line.split("=", 1)
-        if key.strip() == token_env:
-            return val.strip().strip('"').strip("'")
-    return ""
+    """Читает Bearer-токен из указанного `.env` файла (если задан и содержит ключ) или из окружения."""
+    if env_file is not None and env_file.is_file():
+        for raw_line in env_file.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export ") :].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            if key.strip() == token_env:
+                token = val.strip().strip('"').strip("'")
+                if token:
+                    return token
+    return os.environ.get(token_env, "").strip()
 
 
 def _read_framed_message(stream: BinaryIO) -> tuple[Any, str] | None:
@@ -148,7 +146,7 @@ class StreamableHTTPBridge:
             "params": {
                 "protocolVersion": self.protocol_version,
                 "capabilities": {},
-                "clientInfo": {"name": "hh-agent-bridge", "version": "1.4.0"},
+                "clientInfo": {"name": "hh-agent-bridge", "version": "1.4.1"},
             },
         }
         try:

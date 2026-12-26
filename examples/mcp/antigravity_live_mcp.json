@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "hh-agent": {
+      "command": "hh-agent",
+      "args": [
+        "mcp-bridge"
+      ],
+      "env": {
+        "HH_AGENT_MCP_URL": "http://127.0.0.1:8787/mcp",
+        "HH_AGENT_ENV_FILE": ".env",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

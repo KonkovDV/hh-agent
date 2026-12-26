@@ -2,6 +2,24 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.4.1] — 2026-12-27
+
+### Безопасность и надёжность
+- **Trailing-dot SSRF-фикс (`url_guard.py`):** нормализация `parts.hostname.lower().rstrip(".")` закрывает обход `metadata.google.internal.` / `localhost.` через замыкающую точку FQDN (`C-91`).
+- **UTF-8 BOM в `mcp_bridge.py`:** `read_mcp_token()` использует `encoding="utf-8-sig"`, чтобы `.env` с BOM на Windows читался корректно (`C-92`).
+
+### Добавлено
+- **Атомарная перегенерация черновиков (`redraft_awaiting`):** `ApplicationPipeline.redraft_awaiting()` (с общим helper `_run_in_tx()`), `POST /api/applications/{id}/redraft` и CLI `hh-agent redraft --vacancy-id ... | --all` — безопасно обновляют черновик и карточку ревью только для `AWAITING_APPROVAL` с повторным `AntiSlopLinter` + `PalermoVetoGate` + `Notary OFF == ON`, без смены статуса и без списания квоты (`C-93`).
+- **Контроль синхронности счётчика MCP (`scripts/lint_claims.py`):** `check_mcp_tool_count_sync()` проверяет отсутствие устаревшего `21` вместо `24` в `README.md`, `README.en.md`, `ADR-004`, `docs/13` и `mcp_server.py` (`C-94`).
+- Шаблон [`examples/mcp/antigravity_live_mcp.json`](examples/mcp/antigravity_live_mcp.json) и `5` новых глубоких тестов в `tests/test_deep_hardening_v141.py` (всего `124` теста, `0` пропусков, `94` утверждения).
+
+### Документация
+- В `README.md` добавлен краткий блок «Простыми словами» и исправлена Mermaid-диаграмма (`21 → 24 read-only MCP tools`).
+- Актуализированы `docs/12_MCP_AGENT_INTEGRATION.md`, `docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md`, `docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md`, `docs/README.md` и `docs/17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md`.
+
+### Изменено
+- Версия синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `mcp_server.py`, `CITATION.cff`) на `1.4.1`.
+
 ## [1.4.0] — 2026-12-27
 
 ### Добавлено (по итогам живой эксплуатации `hh.ru` + Docker + Ollama)

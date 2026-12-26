@@ -25,6 +25,7 @@ from hh_agent.domain.models import (
     ExecutionMode,
     FitBucket,
     JudgeReport,
+    StateEvent,
     Vacancy,
     utc_now,
 )
@@ -863,6 +864,92 @@ class ApplicationPipeline:
         )
         return record
 
+    def _run_in_tx(self, fn: Any) -> None:
+        tx_fn = getattr(self.repository, "transaction", None)
+        if callable(tx_fn):
+            with tx_fn():
+                fn()
+        else:
+            fn()
+
+    def redraft_awaiting(
+        self,
+        vacancy: Vacancy,
+        profile: CandidateProfile,
+        now: datetime | None = None,
+    ) -> ApplicationRecord:
+        """Безопасно перегенерирует черновик и карточку ревью для `AWAITING_APPROVAL` без смены статуса и квоты."""
+        ref_now = now or utc_now()
+        record = self.repository.get_application(vacancy.vacancy_id)
+        if record is None:
+            raise KeyError(f"Отклик не найден: {vacancy.vacancy_id}")
+        if record.state is not ApplicationState.AWAITING_APPROVAL:
+            raise IllegalStateTransitionError(
+                record.state.value,
+                record.state.value,
+                "REDRAFT_REQUIRES_AWAITING_APPROVAL",
+            )
+        slot = profile.get_slot(record.resume_id) if record.resume_id else self.slot_selector.select(vacancy, profile, now=ref_now).selected_slot
+        report = self.judge.evaluate(vacancy, slot, profile)
+        osint_hint: str | None = None
+        if self.osint_engine is not None:
+            osint_hint = self.osint_engine.analyze(vacancy, [vacancy], now=ref_now).sniper_brief
+        draft = self.cover_letter_gen.draft(
+            vacancy,
+            slot,
+            report,
+            profile,
+            letter_style="direct_tech_bullets",
+            osint_hint=osint_hint,
+        )
+        if not draft.lint_result.passed:
+            raise ValueError(f"ANTI_SLOP_FAILED: {'; '.join(draft.lint_result.issues)}")
+        if self.policy.enable_palermo_veto:
+            veto = self.veto_gate.inspect(vacancy, draft, report, now=ref_now)
+            if not veto.allowed:
+                raise ValueError(f"PALERMO_VETO: {'; '.join(veto.veto_reasons)}")
+        if self.enable_notary_gate:
+            notary_policy = (
+                dataclasses.replace(self.policy, mode=ExecutionMode.APPROVAL)
+                if (
+                    self.policy.mode is ExecutionMode.AUTO
+                    and not (self.policy.enable_real_apply and self.policy.auto_apply_enabled)
+                )
+                else self.policy
+            )
+            notary_report = verify_application_package(
+                [vacancy], notary_policy, drafts=[draft], profile=profile, now=ref_now
+            )
+            if not notary_report.passed:
+                codes = ", ".join(v.code for v in notary_report.violations if not v.advisory)
+                raise ValueError(f"NOTARY_REJECTED: {codes}")
+        _, artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
+        record.resume_id = slot.resume_id
+        record.judge_score = report.deterministic_score
+        record.cover_letter = draft.cover_letter
+        record.lint_passed = draft.lint_result.passed
+        record.review_artifact_path = artifact_path
+        record.updated_at = ref_now
+
+        def _commit() -> None:
+            event = StateEvent(
+                vacancy_id=record.vacancy_id,
+                from_state=ApplicationState.AWAITING_APPROVAL,
+                to_state=ApplicationState.AWAITING_APPROVAL,
+                reason="DRAFT_REGENERATED",
+                metadata={"resume_id": slot.resume_id, "chars": len(draft.cover_letter)},
+                created_at=ref_now,
+            )
+            atomic_fn = getattr(self.repository, "commit_transition_atomic", None)
+            if callable(atomic_fn):
+                atomic_fn(record, event)
+            else:
+                self.repository.save_application(record)
+                self.repository.append_event(event)
+
+        self._run_in_tx(_commit)
+        return record
+
     def confirm_submitted(
         self,
         vacancy_id: str,
@@ -881,25 +968,8 @@ class ApplicationPipeline:
             )
         self._check_budgets(ref_now)
         cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-        tx_fn = getattr(self.repository, "transaction", None)
-        if callable(tx_fn):
-            with tx_fn():
-                self._record_transition(
-                    record,
-                    ApplicationState.SUBMITTED,
-                    "HUMAN_CONFIRMED_SUBMIT",
-                    now=ref_now,
-                    seen=(vacancy_id, "applied", self._applied_ttl_sec(), ref_now),
-                    cooldown=(record.employer_id, record.vacancy_id, cd_until, "APPLICATION_SUBMITTED"),
-                    outbox=(
-                        f"submit:{vacancy_id}",
-                        "APPLICATION_SUBMITTED",
-                        vacancy_id,
-                        {"resume_id": record.resume_id},
-                        ref_now,
-                    ),
-                )
-        else:
+
+        def _commit() -> None:
             self._record_transition(
                 record,
                 ApplicationState.SUBMITTED,
@@ -915,6 +985,8 @@ class ApplicationPipeline:
                     ref_now,
                 ),
             )
+
+        self._run_in_tx(_commit)
         self.daily_limiter.record(ref_now.timestamp())
         return record
 
@@ -932,35 +1004,8 @@ class ApplicationPipeline:
         self._check_budgets(ref_now)
         verified = self._verify_and_consume_mandate(record, ref_now, mandate)
         cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-        tx_fn = getattr(self.repository, "transaction", None)
-        if callable(tx_fn):
-            with tx_fn():
-                self._record_transition(
-                    record,
-                    ApplicationState.APPROVED,
-                    "HUMAN_APPROVED",
-                    now=ref_now,
-                    metadata={"mandate_id": verified.mandate_id},
-                )
-                self._record_transition(
-                    record,
-                    ApplicationState.SUBMITTED,
-                    "HUMAN_CONFIRMED_SUBMIT",
-                    now=ref_now,
-                    seen=(vacancy_id, "applied", self._applied_ttl_sec(), ref_now),
-                    cooldown=(record.employer_id, record.vacancy_id, cd_until, "APPLICATION_SUBMITTED"),
-                    outbox=(
-                        f"submit:{vacancy_id}",
-                        "APPLICATION_SUBMITTED",
-                        vacancy_id,
-                        {
-                            "resume_id": record.resume_id,
-                            "mandate_id": verified.mandate_id,
-                        },
-                        ref_now,
-                    ),
-                )
-        else:
+
+        def _commit() -> None:
             self._record_transition(
                 record,
                 ApplicationState.APPROVED,
@@ -986,5 +1031,7 @@ class ApplicationPipeline:
                     ref_now,
                 ),
             )
+
+        self._run_in_tx(_commit)
         self.daily_limiter.record(ref_now.timestamp())
         return record

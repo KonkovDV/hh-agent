@@ -2,13 +2,13 @@
 title: "12. Интеграция внешних ИИ-агентов через MCP"
 doc_id: "12"
 status: active
-version: "1.0.0"
-last_updated: "2026-12-26"
+version: "1.4.1"
+last_updated: "2026-12-27"
 ---
 
 [← Карта документов](README.md) · [README](../README.md) · [← 11](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) · [13 →](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)
 
-# 12. Интеграция внешних ИИ-агентов через MCP (`v0.10.0`)
+# 12. Интеграция внешних ИИ-агентов через MCP (`v0.10.0`, актуально `v1.4.1`)
 
 Документ описывает подключение любых внешних MCP-совместимых хостов и агентов (`Claude Desktop`, `Cursor`, `VS Code Copilot`, `Antigravity`, `Codex`, `Gemini CLI`, `LangGraph`/`CrewAI`, собственные Python/TS-клиенты) к `hh-agent` через протокол **Model Context Protocol** (`2025-11-25`, обратная совместимость с `2025-06-18`, `2025-03-26`, `2024-11-05`) на чистом Python 3.12+ stdlib.
 
@@ -41,13 +41,19 @@ sequenceDiagram
    - логирование направляется строго в `sys.stderr`, не загрязняя `stdout`;
    - выделенная консольная точка входа `hh-agent-mcp` и подкоманда `hh-agent mcp-serve --transport stdio`.
 2. **Streamable HTTP (`POST /mcp`, `DELETE /mcp`)** — [`src/hh_agent/interfaces/mcp_http.py`](../src/hh_agent/interfaces/mcp_http.py):
-   - `GET /health` — статус сервера, версия, `read_only: true`, число инструментов;
+   - `GET /health` — статус сервера, версия, `read_only: true`, число инструментов (без `db_path`);
+   - `GET /mcp` — `HTTP 405 Method Not Allowed` (`Allow: POST, DELETE`);
    - `GET /.well-known/agent.json` — Zero-PII A2A Agent Card (`mcp/2025-11-25`, `mcpEndpoint: "/mcp"`);
-   - сессионный заголовок `Mcp-Session-Id` и `MCP-Protocol-Version`, поддержка batch-массивов JSON-RPC и уведомлений (`HTTP 202`).
+   - обязательный заголовок `Mcp-Session-Id` на всех вызовах кроме `initialize` (`HTTP 404`, код `-32001` при отсутствии, неизвестной или удалённой сессии);
+   - JSON-RPC batch-массивы отклоняются (`HTTP 400`, код `-32600`) согласно спеке `2025-11-25`;
+   - уведомления получают `HTTP 202 Accepted`; проверка `Host` (`421` против DNS-rebinding), `Origin` (`403`), Unicode-safe `safe_equal_str()` для Bearer-токена и таймаут чтения `15.0s`.
+3. **Stdio ↔ Streamable HTTP мост (`hh-agent mcp-bridge`)** — [`src/hh_agent/interfaces/mcp_bridge.py`](../src/hh_agent/interfaces/mcp_bridge.py):
+   - позволяет подключать Antigravity, Claude Desktop, Cursor и VS Code к живому Docker `/mcp` **без хранения Bearer-токена в JSON-конфиге**;
+   - читает `HH_AGENT_MCP_TOKEN` из окружения или `.env` (`encoding="utf-8-sig"`, поддержка UTF-8 BOM), автоматически переинициализирует сессию при `HTTP 404` и закрывает её через `DELETE /mcp` на `EOF`.
 
 ## 2. Граница безопасности
 
-- Все **21 инструмент** помечены `annotations`: `{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}` — ни один инструмент не отправляет реальные отклики на `hh.ru` и не модифицирует внешнее состояние.
+- Все **24 инструмента** (с `v1.2.0`, изначально `21` в `v0.10.0`) помечены `annotations`: `{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}` — ни один инструмент не отправляет реальные отклики на `hh.ru` и не модифицирует внешнее состояние.
 - Все поля `"type": "array"` во входных схемах строго содержат `"items"` (`_VACANCY_SCHEMA`), чтобы строгие валидаторы OpenAI, Gemini, Anthropic и Cursor принимали манифест без отказов.
 - Успешные вызовы возвращают одновременно `content[0].text` и `structuredContent`; ошибки выполнения инструмента возвращают `isError: true` (агент может скорректировать аргументы), а неизвестный инструмент — JSON-RPC `-32602`.
 - Ресурсы `hh-agent://...` не содержат ФИО, `email`, телефон и Telegram-хэндлы (`Zero-PII`).
@@ -83,6 +89,7 @@ hh-agent mcp-config --client claude-desktop
 hh-agent mcp-config --client cursor
 hh-agent mcp-config --client vscode
 hh-agent mcp-config --client antigravity
+hh-agent mcp-config --client antigravity-live --host 127.0.0.1 --port 8787 --env-file .env
 hh-agent mcp-config --client codex
 hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
 ```
@@ -92,6 +99,7 @@ hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
 - `cursor_mcp.json`
 - `vscode_mcp.json`
 - `antigravity_mcp.json`
+- `antigravity_live_mcp.json` (живой Docker `/mcp` через `hh-agent mcp-bridge`, без секретов в конфиге)
 - [`streamable_http_client.py`](../examples/mcp/streamable_http_client.py) — запускаемый stdlib-клиент проверки Streamable HTTP.
 
 ### Запуск Streamable HTTP локально и с токеном

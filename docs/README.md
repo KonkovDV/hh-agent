@@ -64,7 +64,7 @@ tags: [hh-agent, documentation, diataxis, architecture, mcp]
 | 09 | [09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md](09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md) | `v0.7.0` | 14 закрытых швов (ACID, crypto-shredding, Discounted TS, Conformal, холдинги) |
 | 10 | [10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md](10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md) | `v0.8.0` | Разбор «К Собесу!» и Product Radar: ATS-адаптация, подготовка, TG-парсер, канбан |
 | 11 | [11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) | `v0.9.0` | 5 структурных законов `hh.ru`, мультипликативная выживаемость, `HH8ReaderDigitalTwin` |
-| 12 | [12_MCP_AGENT_INTEGRATION.md](12_MCP_AGENT_INTEGRATION.md) | `v0.10.0` | MCP `2025-11-25`: 21 read-only инструмент, 6 Zero-PII ресурсов, 4 промпта, stdio + HTTP |
+| 12 | [12_MCP_AGENT_INTEGRATION.md](12_MCP_AGENT_INTEGRATION.md) | `v0.10.0` / `v1.4.1` | MCP `2025-11-25`: 24 read-only инструмента (21 в `v0.10.0`), 6 Zero-PII ресурсов, 4 промпта, stdio/HTTP/`mcp-bridge` |
 | 13 | [13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md) | `v1.0.0` | Web Control Center, Telegram HITL, `api.hh.ru` live sync, сравнение конкурентов, runbook |
 | 14 | [14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md](14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md) | `v1.1.0` | 4-контурная Personal Career OS, 6-вкладочный UI, Bearer-разблокировка, Docker-стек |
 | 15 | [15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md](15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md) | `v1.2.0` | SOTA из `FSP Talent`, GitHub и Product Radar: `SKILL_IMPLIES`, `career_gap`, пульс рынка, A–F, LaTeX/JSON Resume, 24 MCP |

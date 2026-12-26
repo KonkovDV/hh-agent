@@ -72,3 +72,12 @@ hh-agent mcp-config --client antigravity-live --host 127.0.0.1 --port 8787 --env
 ## 6. Проверяемые утверждения и тесты
 
 Изменения закреплены утверждениями `C-86`–`C-90` в [`CLAIMS_REGISTRY.md`](../CLAIMS_REGISTRY.md) и 6 оффлайн-тестами в [`tests/test_live_deployment_v140.py`](../tests/test_live_deployment_v140.py).
+
+## 7. Глубокое усиление `v1.4.1`
+
+По итогам прогона покрытия (`pytest --cov`) и аудита краевых случаев:
+
+- **Trailing-dot SSRF-фикс (`url_guard.py`, `C-91`):** добавлено `.rstrip(".")` к `parts.hostname`, закрывающее обход через FQDN с точкой на конце (`http://metadata.google.internal./v1`, `http://localhost./v1`).
+- **UTF-8 BOM в `.env` и покрытие `mcp_bridge.py` (`C-92`):** `read_mcp_token()` читает `.env` через `encoding="utf-8-sig"`; `serve_stdio_bridge()` полностью покрыт тестом (NDJSON, `Content-Length`, отказ batch `-32600`, уведомления `202`, reload токена при `401`, `URLError → -32002`).
+- **Атомарная перегенерация черновиков `redraft_awaiting` (`pipeline.py`, `web_dashboard.py`, `cli.py`, `C-93`):** выделен helper `_run_in_tx()`, добавлены `ApplicationPipeline.redraft_awaiting()` (строго для `AWAITING_APPROVAL`, с повторным `AntiSlopLinter` + `PalermoVetoGate` + `Notary OFF == ON`, без списания квоты), `POST /api/applications/{id}/redraft` и CLI `hh-agent redraft --vacancy-id ... | --all`.
+- **Синхронизация счётчика MCP (`lint_claims.py`, `C-94`):** добавлена проверка `check_mcp_tool_count_sync()`, не допускающая устаревшего `21` вместо `24` в `README.md`, `README.en.md`, `ADR-004`, `docs/13` и `mcp_server.py`; добавлен шаблон [`examples/mcp/antigravity_live_mcp.json`](../examples/mcp/antigravity_live_mcp.json).

@@ -1,4 +1,4 @@
-# Security Policy (`hh-agent v1.4.0`)
+# Security Policy (`hh-agent v1.4.1`)
 
 [README](README.md) · [English](README.en.md) · [Границы](LIMITS.md) · [Поддержка](SUPPORT.md) · [AGENTS](AGENTS.md) · [ADR](docs/adr/README.md)
 

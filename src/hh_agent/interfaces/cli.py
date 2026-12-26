@@ -59,6 +59,7 @@ from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import HHAgentError
 from hh_agent.domain.models import (
     ApplicationPolicy,
+    ApplicationState,
     BanditArmStats,
     ChatQuestion,
     ExecutionMode,
@@ -477,6 +478,33 @@ def _cmd_confirm_sent(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_redraft(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy)
+    profile = load_candidate_profile(args.profile)
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(policy, repo, args.review_dir)
+        targets = (
+            [
+                r.vacancy_id
+                for r in repo.list_applications()
+                if r.state is ApplicationState.AWAITING_APPROVAL
+            ]
+            if args.all
+            else [args.vacancy_id]
+        )
+        if not targets:
+            print("Нет откликов в состоянии AWAITING_APPROVAL.")
+            return 0
+        for vid in targets:
+            vac = repo.get_vacancy(vid)
+            if vac is None:
+                print(f"Вакансия не найдена в БД: {vid}", file=sys.stderr)
+                return 1
+            rec = pipeline.redraft_awaiting(vac, profile)
+            print(f"Черновик обновлён: {rec.vacancy_id} ({rec.state.value}, chars={len(rec.cover_letter or '')})")
+    return 0
+
+
 def _cmd_mcp_tools(args: argparse.Namespace) -> int:
     _ = args
     registry = MCPToolRegistry()
@@ -882,7 +910,7 @@ def _cmd_export_sarif(args: argparse.Namespace) -> int:
         with SQLiteStateRepository(args.db) as repo:
             by_state = repo.get_funnel_stats().get("by_state", {})
         diagnostics = FunnelDiagnosticsEngine().diagnose(by_state)
-    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.4.0")
+    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.4.1")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(sarif_text, encoding="utf-8")
@@ -907,7 +935,7 @@ def _cmd_attest_bundle(args: argparse.Namespace) -> int:
         bundle_dir=bundle_dir,
         subject_files=files,
         run_id=args.run_id,
-        code_version="1.4.0",
+        code_version="1.4.1",
         merkle_root_hex=merkle_hex,
     )
     out_path = Path(args.out)
@@ -984,7 +1012,7 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
         }
     print(json.dumps(
         {
-            "version": "1.4.0",
+            "version": "1.4.1",
             "monotonicity_certified": mono.certified,
             "monotonicity_checked_pairs": mono.checked_pairs,
             "monotonicity_counterexamples": mono.counterexamples,
@@ -1455,6 +1483,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_conf.add_argument("--review-dir", default="outputs/review_queue")
     p_conf.set_defaults(func=_cmd_confirm_sent)
 
+    p_rd = sub.add_parser("redraft", help="Перегенерировать черновик и карточку ревью для AWAITING_APPROVAL")
+    rd_grp = p_rd.add_mutually_exclusive_group(required=True)
+    rd_grp.add_argument("--vacancy-id")
+    rd_grp.add_argument("--all", action="store_true")
+    p_rd.add_argument("--policy", default="config/config.example.toml")
+    p_rd.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_rd.add_argument("--db", default="outputs/hh_agent.db")
+    p_rd.add_argument("--review-dir", default="outputs/review_queue")
+    p_rd.set_defaults(func=_cmd_redraft)
+
     p_mcp = sub.add_parser("mcp-tools", help="Показать JSON-манифест MCP-инструментов")
     p_mcp.set_defaults(func=_cmd_mcp_tools)
 
@@ -1632,7 +1670,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_kb.set_defaults(func=_cmd_kanban)
 
-    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.4.0)")
+    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.4.1)")
     p_twin.add_argument("--vacancy-id", required=True)
     p_twin.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")

@@ -1,4 +1,4 @@
-"""Регрессионные оффлайн-тесты улучшений живой эксплуатации hh-agent v1.4.0."""
+"""Регрессионные оффлайн-тесты улучшений живой эксплуатации hh-agent v1.4.1."""
 
 from __future__ import annotations
 
@@ -171,7 +171,8 @@ def test_cover_letter_uses_placeholder_signature_for_zero_pii_profiles() -> None
             assert " Кандидат." not in text
 
 
-def test_mcp_bridge_reads_env_and_recovers_session_on_404(tmp_path: Path) -> None:
+def test_mcp_bridge_reads_env_and_recovers_session_on_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HH_AGENT_MCP_TOKEN", raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text('HH_AGENT_MCP_TOKEN="bridge_secret_v1"\n', encoding="utf-8")
     assert read_mcp_token(env_file) == "bridge_secret_v1"
@@ -192,7 +193,7 @@ def test_mcp_bridge_reads_env_and_recovers_session_on_404(tmp_path: Path) -> Non
                 "params": {"protocolVersion": "2025-11-25"},
             }
         )
-        assert init_resp is not None and init_resp["result"]["serverInfo"]["version"] == "1.4.0"
+        assert init_resp is not None and init_resp["result"]["serverInfo"]["version"] == "1.4.1"
         old_sid = bridge.session_id
         assert old_sid
 
@@ -247,7 +248,7 @@ def test_web_review_items_include_employer_name_and_cli_antigravity_live(
             st_resp = conn.getresponse()
             assert st_resp.status == 200
             state = json.loads(st_resp.read().decode("utf-8"))
-            assert state["version"] == "1.4.0"
+            assert state["version"] == "1.4.1"
             assert state["review_items"], "expected seeded review_items"
             assert all(it.get("employer_name") for it in state["review_items"])
         finally:

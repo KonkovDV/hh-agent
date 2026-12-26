@@ -6,6 +6,7 @@
 2. Четырёхсторонняя синхронность версии: `pyproject.toml == src/hh_agent/__init__.py == mcp_server.py == CITATION.cff`.
 3. Отсутствие пропущенных тестов (`@pytest.mark.skip`, `pytest.skip(`) в `tests/`.
 4. Актуальность диапазона `C-01`–`C-NN` в шапке `CLAIMS_REGISTRY.md` и непрерывность нумерации строк.
+5. Отсутствие устаревших чисел MCP-инструментов (например `21`) в `README.md`, `README.en.md`, `docs/adr/ADR-004*` и `_LIMITS_FALLBACK_MD`.
 """
 
 from __future__ import annotations
@@ -137,6 +138,26 @@ def check_claims_registry_range() -> list[str]:
     return []
 
 
+def check_mcp_tool_count_sync() -> list[str]:
+    hits: list[str] = []
+    stale_rx = re.compile(r"\b21\s+(?:read-only\s+)?(?:MCP|инструмент)", re.IGNORECASE)
+    for rel in (
+        "README.md",
+        "README.en.md",
+        "docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md",
+        "docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md",
+        "src/hh_agent/interfaces/mcp_server.py",
+    ):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            if stale_rx.search(line):
+                hits.append(f"{rel}:{line_no}: устаревшее число MCP-инструментов (ожидается 24)")
+    return hits
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -153,11 +174,12 @@ def main(argv: list[str] | None = None) -> int:
     ver_hits = check_version_sync()
     skip_hits = check_no_skipped_tests()
     range_hits = check_claims_registry_range()
-    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits]
+    mcp_hits = check_mcp_tool_count_sync()
+    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits, *mcp_hits]
     if errors:
         sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in errors) + "\n")
         return 1
-    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, реестр C-01..C-NN актуален, пропущенных тестов=0")
+    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, реестр C-01..C-NN актуален, MCP=24, пропущенных тестов=0")
     return 0
 
 

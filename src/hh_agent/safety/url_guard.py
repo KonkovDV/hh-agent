@@ -66,9 +66,9 @@ def check_url_syntax(
         raise UnsafeUrlError(f"Недопустимая схема или отсутствует хост в URL: {raw[:80]}")
     if require_https and parts.scheme != "https" and not allow_private:
         raise UnsafeUrlError(f"Требуется HTTPS: {raw[:80]}")
-    host = parts.hostname.lower()
+    host = parts.hostname.lower().rstrip(".")
     is_docker_alias = allow_private and host == _DOCKER_HOST_ALIAS
-    if host in _BLOCKED_HOSTS or (host.endswith((".internal", ".localhost")) and not is_docker_alias):
+    if not host or host in _BLOCKED_HOSTS or (host.endswith((".internal", ".localhost")) and not is_docker_alias):
         raise UnsafeUrlError(f"Запрещённый внутренний хост: {host}")
     if host == "localhost" and not allow_private:
         raise UnsafeUrlError("Обращение к localhost запрещено без allow_private=True")
@@ -98,7 +98,7 @@ def ensure_safe_url(
 ) -> str:
     cleaned = check_url_syntax(url, require_https=require_https, allow_private=allow_private)
     parts = urlsplit(cleaned)
-    host = (parts.hostname or "").lower()
+    host = (parts.hostname or "").lower().rstrip(".")
 
     is_local_allowed = False
     is_docker_alias = allow_private and host == _DOCKER_HOST_ALIAS
