@@ -28,7 +28,7 @@ services:
         "/home/hhagent/outputs/review_queue",
       ]
     volumes:
-      - ../config/config.example.toml:/home/hhagent/.config/hh-agent/config.toml:ro
+      - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
       - hh-agent-state:/home/hhagent/outputs
     restart: unless-stopped
 
@@ -52,7 +52,7 @@ services:
         "/home/hhagent/outputs/review_queue",
       ]
     volumes:
-      - ../config/config.example.toml:/home/hhagent/.config/hh-agent/config.toml:ro
+      - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
       - hh-agent-state:/home/hhagent/outputs
     profiles: ["telegram"]
     restart: unless-stopped
@@ -65,7 +65,7 @@ services:
       - path: ../.env
         required: false
     volumes:
-      - ../config/config.example.toml:/home/hhagent/.config/hh-agent/config.toml:ro
+      - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
       - hh-agent-state:/home/hhagent/outputs
     profiles: ["cli"]
 

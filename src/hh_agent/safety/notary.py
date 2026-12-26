@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -15,6 +15,7 @@ from hh_agent.domain.errors import SecurityViolationError
 from hh_agent.domain.models import (
     ApplicationDraft,
     ApplicationPolicy,
+    CandidateProfile,
     ExecutionMode,
     Vacancy,
     utc_now,
@@ -74,6 +75,8 @@ def verify_application_package(
     policy: ApplicationPolicy,
     *,
     drafts: Sequence[ApplicationDraft] = (),
+    profile: CandidateProfile | None = None,
+    known_fact_ids: Collection[str] | None = None,
     advisory_notes: Sequence[NotaryViolation] = (),
     now: datetime | None = None,
 ) -> NotaryReport:
@@ -167,7 +170,17 @@ def verify_application_package(
                 )
 
         vac = vac_by_id.get(draft.vacancy_id)
-        if vac is not None and vac.archived:
+        if vac is None:
+            violations.append(
+                NotaryViolation(
+                    code="UNKNOWN_VACANCY_IN_PACKAGE",
+                    severity="error",
+                    target_id=draft.vacancy_id,
+                    message="Черновик ссылается на вакансию, отсутствующую в проверяемом пакете.",
+                    suggested_relaxation="Включите актуальную карточку вакансии в пакет перед проверкой нотариусом.",
+                )
+            )
+        elif vac.archived:
             violations.append(
                 NotaryViolation(
                     code="ARCHIVED_VACANCY",
@@ -208,6 +221,26 @@ def verify_application_package(
                     suggested_relaxation="Добавьте подтверждённые факты кандидата в cited_fact_ids до отправки.",
                 )
             )
+        else:
+            valid_facts: set[str] | None
+            if known_fact_ids is not None:
+                valid_facts = set(known_fact_ids)
+            elif profile is not None:
+                valid_facts = {f.fact_id for f in profile.evidence_facts}
+            else:
+                valid_facts = None
+            if valid_facts is not None:
+                unknown = [fid for fid in draft.cited_fact_ids if fid not in valid_facts]
+                if unknown:
+                    violations.append(
+                        NotaryViolation(
+                            code="UNKNOWN_CITED_FACT",
+                            severity="error",
+                            target_id=draft.vacancy_id,
+                            message=f"Черновик ссылается на несуществующие EvidenceFact: {', '.join(unknown)}.",
+                            suggested_relaxation="Удалите неподтверждённые fact_id и перегенерируйте черновик по реальному профилю.",
+                        )
+                    )
 
     # 5. Считаем вердикт ДО добавления advisory-заметок (гарантия OFF == ON из AeroBIM ADR-001)
     error_count = sum(1 for v in violations if v.severity == "error" and not v.advisory)

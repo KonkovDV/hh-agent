@@ -334,7 +334,7 @@ class ApplicationPolicy:
     timezone_offset_hours: int = 3  # МСК для WorkWindow
     ru_cloud_only: bool = True  # 152-ФЗ ст. 12 защита от трансграничной передачи ПДн
     allow_private_llm_url: bool = True  # явное разрешение локальной Ollama
-    data_retention_days: int = 14  # TTL очистки raw_json (152-ФЗ ст. 5 ч. 7, ГК РФ ст. 1334)
+    data_retention_days: int = 14  # TTL очистки raw_json (152-ФЗ ст. 5 ч. 7)
     ghost_job_max_age_days: int = 30
     enable_palermo_veto: bool = True
 

@@ -1,12 +1,12 @@
-"""Локальный Web Control Center для hh-agent v1.2.0 (Career OS, чистый Python 3.12+ stdlib).
+"""Локальный Web Control Center для hh-agent v1.3.0 (Career OS, чистый Python 3.12+ stdlib).
 
 Объединяет в одном процессе и одной SQLite WAL БД:
 - защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
   Twin/ATS/Recourse, Interview Prep & Chat, Profile/Import/System);
-- строгий CSP без inline `<script>`, безопасные DOM API (без `innerHTML`), CSRF-токен
-  `X-HH-Agent-CSRF` (`hmac.compare_digest`), проверку `Origin`, fail-closed Bearer для
-  не-loopback привязки и браузерную разблокировку токеном через `sessionStorage`;
-- опционально совмещённый MCP-сервер (`POST/DELETE /mcp`, `GET /.well-known/agent.json`).
+- строгий CSP без inline `<script>`, безопасные DOM API (без `innerHTML`), проверку `Host`
+  (защита от DNS-rebinding), `Origin`, CSRF-токен `X-HH-Agent-CSRF` (Unicode-safe `compare_digest`),
+  fail-closed Bearer для не-loopback привязки и браузерную разблокировку токеном через `sessionStorage`;
+- двухфазный HITL (`AWAITING_APPROVAL -> APPROVED -> SUBMITTED`) и совмещённый MCP-сервер (`POST/DELETE /mcp`).
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import hashlib
-import hmac
 import html
 import json
 import os
@@ -22,6 +21,7 @@ import secrets
 import sys
 import tempfile
 import threading
+import traceback
 import webbrowser
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -68,6 +68,12 @@ from hh_agent.application.radar_tools import (
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
+from hh_agent.domain.errors import (
+    HHAgentError,
+    IllegalStateTransitionError,
+    MandateError,
+    SecurityViolationError,
+)
 from hh_agent.domain.models import (
     ApplicationPolicy,
     ApplicationState,
@@ -102,7 +108,7 @@ from hh_agent.safety import (
 )
 
 from .attestation_export import render_sarif_json
-from .mcp_http import is_loopback_host, is_origin_allowed
+from .mcp_http import is_host_allowed, is_loopback_host, is_origin_allowed, safe_equal_str
 from .mcp_server import DEFAULT_MCP_PROTOCOL_VERSION, MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card
 
@@ -311,15 +317,35 @@ _DASHBOARD_JS: Final = """(() => {
       if (it.cover_letter) card.appendChild(el("pre", "", it.cover_letter));
       const row = el("div", "row");
       if (it.state === "AWAITING_APPROVAL") {
-        const bOk = el("button", "primary", "Одобрить (HITL)");
-        bOk.addEventListener("click", async () => {
+        const bDraft = el("button", "primary", "Одобрить черновик");
+        bDraft.addEventListener("click", async () => {
           try {
-            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", {});
-            setStatus("Одобрено: " + r.vacancy_id + " -> " + r.state, "ok");
+            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", { approve_only: true });
+            setStatus("Черновик одобрен (квота не списана): " + r.vacancy_id + " -> " + r.state, "ok");
             await refresh();
           } catch (e) { setStatus("Ошибка одобрения: " + e.message, "err"); }
         });
-        row.appendChild(bOk);
+        row.appendChild(bDraft);
+        const bSent = el("button", "sm", "Подтвердить отправку на hh.ru");
+        bSent.addEventListener("click", async () => {
+          try {
+            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", {});
+            setStatus("Отправка подтверждена: " + r.vacancy_id + " -> " + r.state, "ok");
+            await refresh();
+          } catch (e) { setStatus("Ошибка подтверждения: " + e.message, "err"); }
+        });
+        row.appendChild(bSent);
+      }
+      if (it.state === "APPROVED") {
+        const bConf = el("button", "primary", "Подтверждаю: отправил на hh.ru");
+        bConf.addEventListener("click", async () => {
+          try {
+            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/confirm-sent", {});
+            setStatus("Отправка зафиксирована: " + r.vacancy_id + " -> " + r.state, "ok");
+            await refresh();
+          } catch (e) { setStatus("Ошибка подтверждения: " + e.message, "err"); }
+        });
+        row.appendChild(bConf);
       }
       if (it.cover_letter) {
         const bCopy = el("button", "sm", "Копировать письмо");
@@ -982,7 +1008,11 @@ class _DashboardRuntime:
             review_items: list[dict[str, Any]] = []
             vac_map = {v.vacancy_id: v for v in vacs}
             for rec in records:
-                if rec.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}:
+                if rec.state in {
+                    ApplicationState.AWAITING_APPROVAL,
+                    ApplicationState.APPROVED,
+                    ApplicationState.PAUSED_HUMAN_ACTION,
+                }:
                     vac = vac_map.get(rec.vacancy_id) or repo.get_vacancy(rec.vacancy_id)
                     review_items.append(
                         {
@@ -1091,10 +1121,12 @@ def _make_handler(
     *,
     auth_token: str | None,
     allowed_origins: tuple[str, ...],
+    allowed_hosts: tuple[str, ...],
     mcp_sessions: set[str],
 ) -> type[BaseHTTPRequestHandler]:
     class _WebHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 15.0
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             sys.stderr.write(f"[hh-agent-web] {self.address_string()} {format % args}\n")
@@ -1120,6 +1152,12 @@ def _make_handler(
             raw = json.dumps(payload, ensure_ascii=False, default=_json_default).encode("utf-8")
             self._send_bytes(status, raw, "application/json; charset=utf-8", extra_headers)
 
+        def _check_host(self) -> bool:
+            if is_host_allowed(self.headers.get("Host"), allowed_hosts):
+                return True
+            self._send_json(421, {"error": "Misdirected Request"})
+            return False
+
         def _check_origin(self) -> bool:
             origin = self.headers.get("Origin")
             if origin is None or is_origin_allowed(origin, allowed_origins):
@@ -1131,14 +1169,14 @@ def _make_handler(
             if not auth_token:
                 return True
             header = self.headers.get("Authorization") or ""
-            if hmac.compare_digest(header, f"Bearer {auth_token}"):
+            if safe_equal_str(header, f"Bearer {auth_token}"):
                 return True
             self._send_json(401, {"error": "Unauthorized"}, {"WWW-Authenticate": "Bearer"})
             return False
 
         def _check_csrf(self) -> bool:
             token = self.headers.get("X-HH-Agent-CSRF") or ""
-            if hmac.compare_digest(token, runtime.csrf_token):
+            if safe_equal_str(token, runtime.csrf_token):
                 return True
             self._send_json(403, {"error": "Invalid or missing X-HH-Agent-CSRF header"})
             return False
@@ -1170,6 +1208,8 @@ def _make_handler(
             return parsed
 
         def do_GET(self) -> None:  # noqa: N802
+            if not self._check_host():
+                return
             path = urlsplit(self.path).path
             if path == "/health":
                 self._send_json(
@@ -1178,12 +1218,14 @@ def _make_handler(
                         "status": "ok",
                         "server": "hh-agent-web",
                         "version": __version__,
-                        "db_path": runtime.db_path,
                         "mcp_enabled": runtime.enable_mcp,
                         "auth_required": bool(auth_token),
                         "read_only_mcp": True,
                     },
                 )
+                return
+            if path == "/mcp" and runtime.enable_mcp:
+                self._send_json(405, {"error": "Method Not Allowed"}, {"Allow": "POST, DELETE"})
                 return
             if path == "/":
                 page = _render_dashboard_html(runtime.csrf_token, mcp_enabled=runtime.enable_mcp)
@@ -1332,18 +1374,25 @@ def _make_handler(
             self._send_json(404, {"error": "Not found"})
 
         def do_DELETE(self) -> None:  # noqa: N802
+            if not self._check_host():
+                return
             path = urlsplit(self.path).path
             if path == "/mcp" and runtime.enable_mcp:
                 if not self._check_origin() or not self._check_auth():
                     return
                 sid = self.headers.get("Mcp-Session-Id")
-                if sid:
+                if sid is not None:
+                    if sid not in mcp_sessions:
+                        self._send_json(404, {"error": "Unknown or expired Mcp-Session-Id"})
+                        return
                     mcp_sessions.discard(sid)
                 self._send_bytes(204, b"", "application/json")
                 return
             self._send_json(404, {"error": "Not found"})
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._check_host():
+                return
             path = urlsplit(self.path).path
             if path == "/mcp" and runtime.enable_mcp:
                 if not self._check_origin() or not self._check_auth():
@@ -1365,11 +1414,38 @@ def _make_handler(
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                     self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}})
                     return
+                headers = {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION}
+                if isinstance(parsed, list):
+                    self._send_json(
+                        400,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {
+                                "code": -32600,
+                                "message": "JSON-RPC batches are not supported in MCP 2025-11-25",
+                            },
+                        },
+                        headers,
+                    )
+                    return
                 if not isinstance(parsed, dict):
                     self._send_json(400, {"error": "Expected JSON-RPC object"})
                     return
+                if parsed.get("method") != "initialize":
+                    sid = self.headers.get("Mcp-Session-Id")
+                    if sid is not None and sid not in mcp_sessions:
+                        self._send_json(
+                            404,
+                            {
+                                "jsonrpc": "2.0",
+                                "id": parsed.get("id"),
+                                "error": {"code": -32001, "message": "Unknown or expired Mcp-Session-Id"},
+                            },
+                            headers,
+                        )
+                        return
                 resp = runtime.mcp_registry.handle_message(parsed)
-                headers = {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION}
                 if resp is None:
                     self._send_bytes(202, b"", "application/json", headers)
                     return
@@ -1657,6 +1733,7 @@ def _make_handler(
 
                 if path.startswith("/api/applications/") and path.endswith("/approve"):
                     vid = unquote(path[len("/api/applications/") : -len("/approve")]).strip()
+                    approve_only = bool(body.get("approve_only", False))
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                         rec = repo.get_application(vid)
                         if rec is None or not rec.cover_letter:
@@ -1667,7 +1744,18 @@ def _make_handler(
                             rec.resume_id or runtime.profile.resume_slots[0].resume_id,
                             rec.cover_letter,
                         )
-                        submitted = runtime._build_pipeline(repo).approve_and_submit(vid, mandate=mandate)
+                        pipe = runtime._build_pipeline(repo)
+                        if approve_only:
+                            updated = pipe.approve_draft(vid, mandate=mandate)
+                        else:
+                            updated = pipe.approve_and_submit(vid, mandate=mandate)
+                    self._send_json(200, {"vacancy_id": updated.vacancy_id, "state": updated.state.value})
+                    return
+
+                if path.startswith("/api/applications/") and path.endswith("/confirm-sent"):
+                    vid = unquote(path[len("/api/applications/") : -len("/confirm-sent")]).strip()
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        submitted = runtime._build_pipeline(repo).confirm_submitted(vid)
                     self._send_json(200, {"vacancy_id": submitted.vacancy_id, "state": submitted.state.value})
                     return
 
@@ -1747,8 +1835,17 @@ def _make_handler(
                     return
 
                 self._send_json(404, {"error": "Not found"})
-            except Exception as exc:
+            except KeyError:
+                self._send_json(404, {"error": "Resource not found"})
+            except (MandateError, SecurityViolationError) as exc:
+                self._send_json(403, {"error": str(exc)})
+            except IllegalStateTransitionError as exc:
+                self._send_json(409, {"error": str(exc)})
+            except (ValueError, HHAgentError) as exc:
                 self._send_json(400, {"error": str(exc)})
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                self._send_json(500, {"error": "Internal server error"})
 
     return _WebHandler
 
@@ -1766,12 +1863,17 @@ def create_web_dashboard_server(
     enable_mcp: bool = False,
     auth_token: str | None = None,
     allowed_origins: Sequence[str] = (),
+    allowed_hosts: Sequence[str] = (),
     llm_mode: str = "auto",
     hh_client: OfficialHHApiClient | None = None,
 ) -> tuple[ThreadingHTTPServer, _DashboardRuntime]:
     """Создаёт `ThreadingHTTPServer` локального Web Control Center (fail-closed для не-loopback)."""
     if not is_loopback_host(host) and not auth_token:
         raise ValueError("Non-loopback Web Control Center binding requires Bearer auth token (--auth-token-env)")
+    effective_hosts = list(allowed_hosts)
+    clean_host = host.strip().lower().strip("[]")
+    if clean_host not in {"0.0.0.0", "::", ""} and not is_loopback_host(clean_host):
+        effective_hosts.append(clean_host)
     runtime = _DashboardRuntime(
         policy=policy,
         profile=profile,
@@ -1787,6 +1889,7 @@ def create_web_dashboard_server(
         runtime,
         auth_token=auth_token,
         allowed_origins=tuple(allowed_origins),
+        allowed_hosts=tuple(effective_hosts),
         mcp_sessions=set(),
     )
     server = ThreadingHTTPServer((host, port), handler)
@@ -1807,6 +1910,7 @@ def serve_web_dashboard(
     enable_mcp: bool = False,
     auth_token: str | None = None,
     allowed_origins: Sequence[str] = (),
+    allowed_hosts: Sequence[str] = (),
     llm_mode: str = "auto",
     open_browser: bool = False,
 ) -> None:
@@ -1822,6 +1926,7 @@ def serve_web_dashboard(
         enable_mcp=enable_mcp,
         auth_token=auth_token,
         allowed_origins=allowed_origins,
+        allowed_hosts=allowed_hosts,
         llm_mode=llm_mode,
     )
     raw_host = server.server_address[0]
@@ -1854,6 +1959,7 @@ def main_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--with-mcp", action="store_true")
     parser.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
     parser.add_argument("--allowed-origin", action="append", default=[])
+    parser.add_argument("--allowed-host", action="append", default=[])
     parser.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
     parser.add_argument("--open-browser", action="store_true")
     args = parser.parse_args(argv)
@@ -1874,6 +1980,7 @@ def main_cli(argv: list[str] | None = None) -> int:
         enable_mcp=args.with_mcp,
         auth_token=token,
         allowed_origins=tuple(args.allowed_origin),
+        allowed_hosts=tuple(args.allowed_host),
         llm_mode=args.llm_mode,
         open_browser=args.open_browser,
     )

@@ -2,13 +2,13 @@
 
 [README](README.md) · [English](README.en.md) · [Реестр утверждений](CLAIMS_REGISTRY.md) · [Безопасность](SECURITY.md) · [Карта документов](docs/README.md)
 
-`hh-agent v1.2.0` честно фиксирует, чего система **не делает** и какие риски остаются за пределами автоматического контроля:
+`hh-agent v1.3.0` честно фиксирует, чего система **не делает** и какие риски остаются за пределами автоматического контроля:
 
 ## Взаимодействие с `hh.ru`
 
 1. **Нет обхода антибота и автоматического решения CAPTCHA.** Любые `403`, `captcha_required`, `has_test` и внешние `response_url` останавливают обработку и переводятся в `PAUSED_HUMAN_ACTION` / `manual_queue`.
-2. **Публичный applicant `POST /negotiations` ограничен hh.ru (декабрь 2025).** В режиме по умолчанию (`approval`, `enable_real_apply=false`) отправка выполняется вручную человеком по готовой карточке из `outputs/review_queue/`.
-3. **Ограничения публичного `api.hh.ru` в `sync-live` / `doctor --live`.** Публичный поиск `GET /vacancies` может возвращать `403` или требовать капчу на отдельных IP/регионах или при превышении лимитов. Система не обходит эти ограничения и честно возвращает `challenge_or_forbidden` / `HumanInterventionRequired`.
+2. **Ограничения соискательского API `hh.ru` (с 15.12.2025).** Публичный applicant `POST /negotiations` и операции с резюме для сторонних приложений закрыты hh.ru 15 декабря 2025 года. В режиме по умолчанию (`approval`, `enable_real_apply=false`) отправка выполняется вручную человеком по карточке из `outputs/review_queue/` или Web UI (двухшаговый поток `AWAITING_APPROVAL → APPROVED → SUBMITTED`).
+3. **Закрытие неавторизованного поиска `api.hh.ru` (с апреля 2026).** `GET /vacancies`, `/vacancies/{id}` и `/employers/{id}` системно возвращают `HTTP 403` без OAuth-токена аккредитованного приложения (`HH_ACCESS_TOKEN`). Без токена `doctor --live` и `sync-live` честно завершаются с `challenge_or_forbidden` / `HumanInterventionRequired`, тогда как локальный ingest (JD, Telegram, batch, фикстуры) продолжает работать полностью автономно.
 
 ## Модели и качество оценок
 
@@ -25,4 +25,6 @@
 
 ## Локальное и контейнерное развёртывание
 
-11. **Fail-closed привязка в Docker Compose.** Сервис `hh-agent-web` использует `--host 0.0.0.0` внутри контейнера, поэтому требует явного `HH_AGENT_MCP_TOKEN` в `.env`; без него сервер намеренно завершает старт с `ValueError`.
+11. **Fail-closed привязка в Docker Compose.** Сервис `hh-agent-web` использует `--host 0.0.0.0` внутри контейнера, поэтому требует явного `HH_AGENT_MCP_TOKEN` в `.env`; без него сервер намеренно завершает старт с `ValueError`. Для пользовательского TOML-конфига в Docker задайте `HH_AGENT_CONFIG_FILE=../config/config.local.toml` в `.env`.
+12. **Один потребитель Telegram `getUpdates`.** Не запускайте `hh-agent bot-telegram` и интерактивный `TelegramNotifier.request_approval()` одновременно на одном и том же `TG_BOT_TOKEN` — Telegram Bot API вернёт `409 Conflict`. В рамках одного процесса конкурентный доступ блокируется через `_poll_lock` (`AlreadyRunningError`).
+13. **Внешние ориентиры лекции hh team от 22.11.2026.** Числовые ориентиры, цитируемые в [docs/01](docs/01_RESEARCH_AND_HH_ENGINE.md) (`59%` поисков исчерпывают бюджет, окно `42 дня`, `8 читателей`, `0.536 → 0.884`, `~80%` стоимости судьи), не имеют в репозитории публичной архивной ссылки на запись или слайды и рассматриваются как неподтверждённые внешние модельные ориентиры.

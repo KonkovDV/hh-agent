@@ -607,7 +607,7 @@ class SQLiteStateRepository:
         review_dir: str | Path | None = None,
         shred_retention_key: bool = False,
     ) -> dict[str, int]:
-        """152-ФЗ ст. 5 ч. 7, ст. 21 + ГК РФ ст. 1334: полная очистка данных без ломки audit-цепи."""
+        """152-ФЗ ст. 5 ч. 7, ст. 21: полная очистка данных без ломки audit-цепи."""
         ref = now or utc_now()
         cutoff = ref - timedelta(days=max(0, retention_days))
         vac_rows = self._conn.execute("SELECT vacancy_id, ingested_at, raw_json FROM vacancies").fetchall()

@@ -69,7 +69,7 @@ flowchart LR
 | Strict CSP | `default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'` | Блокировка inline-скриптов и сторонних источников |
 | Защита от XSS | Все динамические узлы строятся через `createElement` + `textContent` (без `innerHTML`) | Пользовательские строки отображаются только как текст |
 | CSRF | Случайный `csrf_token` (`secrets.token_hex(24)`) в `<meta name="hh-csrf">` → заголовок `X-HH-Agent-CSRF`, проверка `hmac.compare_digest` | `HTTP 403` на любой `POST /api/*` |
-| Anti-DNS-Rebinding | Проверка заголовка `Origin` через `is_origin_allowed()` | `HTTP 403` |
+| Anti-DNS-Rebinding | Проверка заголовков `Host` (`421 Misdirected Request`, allowlist loopback + `--allowed-host`) и `Origin` (`403`) | `HTTP 421` / `HTTP 403` |
 | Fail-closed не-loopback | При `--host` вне `127.0.0.1` / `localhost` / `::1` без Bearer-токена сервер отказывается стартовать | `ValueError` при старте; `HTTP 401` при неверном токене |
 | Изоляция Telegram | Игнорируются все сообщения и `callback_query` вне `TG_ADMIN_CHAT_ID`; callback проверяется по одноразовому nonce через `hmac.compare_digest` | Молчаливое игнорирование |
 | Токены в ошибках | `TelegramNotifier` формирует текст исключений без включения `bot_token` | Предотвращение утечки секрета в логи |

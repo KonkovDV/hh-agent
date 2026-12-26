@@ -61,6 +61,7 @@ _HOLDING_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("gazprombank", re.compile(r"\b(газпромбанк|гпб|gpb)\b", re.IGNORECASE)),
     ("rosatom", re.compile(r"\b(росатом|гринатом|greenatom|rosatom)\b", re.IGNORECASE)),
     ("fmba", re.compile(r"\b(фмба|цсп\s+фмба)\b", re.IGNORECASE)),
+    ("biomed_demo", re.compile(r"\bбиомед\s+пример\b", re.IGNORECASE)),
 )
 
 # Потенциально дискриминационные маркеры (ТК РФ ст. 3, ст. 64; КоАП РФ ст. 13.11.1)

@@ -6,7 +6,7 @@ version: "1.2.0"
 last_updated: "2026-12-26"
 ---
 
-[← Карта документов](README.md) · [README](../README.md) · [← 14](14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md)
+[← Карта документов](README.md) · [README](../README.md) · [← 14](14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md) · [16 →](16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md)
 
 # 15. SOTA-идеи из `FSP Talent`, GitHub-конкурентов и Product Radar (`v1.2.0`)
 

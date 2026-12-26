@@ -36,6 +36,31 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
+def safe_equal_str(left: str, right: str) -> bool:
+    """Сравнение в постоянном времени для произвольных Unicode-строк (без TypeError на не-ASCII)."""
+    return hmac.compare_digest(
+        left.encode("utf-8", "surrogatepass"),
+        right.encode("utf-8", "surrogatepass"),
+    )
+
+
+def is_host_allowed(host_header: str | None, allowed_hosts: Sequence[str] = ()) -> bool:
+    """Проверяет заголовок `Host` против DNS-rebinding (loopback + явный allowlist)."""
+    if not host_header:
+        return False
+    raw = host_header.strip()
+    if not raw or any(ch.isspace() or ch in {"/", "\\", "@"} for ch in raw):
+        return False
+    parsed = urlsplit(f"http://{raw}")
+    if not parsed.hostname:
+        return False
+    hostname = parsed.hostname.lower().strip("[]")
+    if is_loopback_host(hostname):
+        return True
+    extra = {h.strip().lower().strip("[]") for h in allowed_hosts if h.strip()}
+    return hostname in extra
+
+
 def is_origin_allowed(origin: str, allowed_origins: Sequence[str]) -> bool:
     raw = origin.strip()
     if raw in allowed_origins:
@@ -51,10 +76,12 @@ def _make_handler(
     *,
     auth_token: str | None,
     allowed_origins: tuple[str, ...],
+    allowed_hosts: tuple[str, ...],
     sessions: set[str],
 ) -> type[BaseHTTPRequestHandler]:
     class _MCPHTTPHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 15.0
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             sys.stderr.write(f"[hh-agent-mcp] {self.address_string()} {format % args}\n")
@@ -80,6 +107,12 @@ def _make_handler(
                     self.send_header(key, val)
             self.end_headers()
 
+        def _check_host(self) -> bool:
+            if is_host_allowed(self.headers.get("Host"), allowed_hosts):
+                return True
+            self._send_json(421, {"error": "Misdirected Request"})
+            return False
+
         def _check_origin(self) -> bool:
             origin = self.headers.get("Origin")
             if origin is None:
@@ -94,12 +127,14 @@ def _make_handler(
                 return True
             header = self.headers.get("Authorization") or ""
             expected = f"Bearer {auth_token}"
-            if hmac.compare_digest(header, expected):
+            if safe_equal_str(header, expected):
                 return True
             self._send_json(401, {"error": "Unauthorized"}, {"WWW-Authenticate": "Bearer"})
             return False
 
         def do_GET(self) -> None:  # noqa: N802
+            if not self._check_host():
+                return
             path = urlsplit(self.path).path
             if path == "/health":
                 self._send_json(
@@ -114,6 +149,9 @@ def _make_handler(
                     },
                 )
                 return
+            if path == "/mcp":
+                self._send_json(405, {"error": "Method Not Allowed"}, {"Allow": "POST, DELETE"})
+                return
             if path == "/.well-known/agent.json":
                 if not self._check_origin():
                     return
@@ -125,6 +163,8 @@ def _make_handler(
             self._send_json(404, {"error": "Not found"})
 
         def do_DELETE(self) -> None:  # noqa: N802
+            if not self._check_host():
+                return
             path = urlsplit(self.path).path
             if path != "/mcp":
                 self._send_json(404, {"error": "Not found"})
@@ -132,11 +172,16 @@ def _make_handler(
             if not self._check_origin() or not self._check_auth():
                 return
             session_id = self.headers.get("Mcp-Session-Id")
-            if session_id:
+            if session_id is not None:
+                if session_id not in sessions:
+                    self._send_json(404, {"error": "Unknown or expired Mcp-Session-Id"})
+                    return
                 sessions.discard(session_id)
             self._send_empty(204)
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._check_host():
+                return
             path = urlsplit(self.path).path
             if path != "/mcp":
                 self._send_json(404, {"error": "Not found"})
@@ -170,28 +215,37 @@ def _make_handler(
             extra_headers: dict[str, str] = {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION}
 
             if isinstance(parsed, list):
-                responses: list[dict[str, Any]] = []
-                for item in parsed:
-                    if not isinstance(item, dict):
-                        responses.append({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}})
-                        continue
-                    resp = registry.handle_message(item)
-                    if resp is not None:
-                        if item.get("method") == "initialize" and "result" in resp:
-                            sid = secrets.token_hex(16)
-                            sessions.add(sid)
-                            extra_headers["Mcp-Session-Id"] = sid
-                            extra_headers["MCP-Protocol-Version"] = str(resp["result"].get("protocolVersion", DEFAULT_MCP_PROTOCOL_VERSION))
-                        responses.append(resp)
-                if not responses:
-                    self._send_empty(202, extra_headers)
-                else:
-                    self._send_json(200, responses, extra_headers)
+                self._send_json(
+                    400,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {
+                            "code": -32600,
+                            "message": "JSON-RPC batches are not supported in MCP 2025-11-25",
+                        },
+                    },
+                    extra_headers,
+                )
                 return
 
             if not isinstance(parsed, dict):
-                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "JSON-RPC body must be an object or array"}})
+                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "JSON-RPC body must be an object"}})
                 return
+
+            if parsed.get("method") != "initialize":
+                session_id = self.headers.get("Mcp-Session-Id")
+                if session_id is not None and session_id not in sessions:
+                    self._send_json(
+                        404,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": parsed.get("id"),
+                            "error": {"code": -32001, "message": "Unknown or expired Mcp-Session-Id"},
+                        },
+                        extra_headers,
+                    )
+                    return
 
             resp = registry.handle_message(parsed)
             if resp is None:
@@ -214,15 +268,21 @@ def create_mcp_http_server(
     port: int = 8765,
     auth_token: str | None = None,
     allowed_origins: Sequence[str] = (),
+    allowed_hosts: Sequence[str] = (),
 ) -> ThreadingHTTPServer:
     """Создаёт `ThreadingHTTPServer` для MCP Streamable HTTP с fail-closed проверками."""
     if not is_loopback_host(host) and not auth_token:
         raise ValueError("Non-loopback MCP HTTP binding requires Bearer auth token (--auth-token-env)")
+    effective_hosts = list(allowed_hosts)
+    clean_host = host.strip().lower().strip("[]")
+    if clean_host not in {"0.0.0.0", "::", ""} and not is_loopback_host(clean_host):
+        effective_hosts.append(clean_host)
     sessions: set[str] = set()
     handler = _make_handler(
         registry,
         auth_token=auth_token,
         allowed_origins=tuple(allowed_origins),
+        allowed_hosts=tuple(effective_hosts),
         sessions=sessions,
     )
     server = ThreadingHTTPServer((host, port), handler)
@@ -237,6 +297,7 @@ def serve_mcp_http(
     port: int = 8765,
     auth_token: str | None = None,
     allowed_origins: Sequence[str] = (),
+    allowed_hosts: Sequence[str] = (),
 ) -> None:
     server = create_mcp_http_server(
         registry,
@@ -244,6 +305,7 @@ def serve_mcp_http(
         port=port,
         auth_token=auth_token,
         allowed_origins=allowed_origins,
+        allowed_hosts=allowed_hosts,
     )
     raw_host = server.server_address[0]
     bound_host = raw_host.decode("ascii", errors="replace") if isinstance(raw_host, (bytes, bytearray)) else str(raw_host)

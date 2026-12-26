@@ -93,7 +93,7 @@ flowchart TD
 - **`audit-seams --db outputs/demo.db --profile data/fixtures/candidate_profile.example.json --vacancies data/fixtures/sample_vacancies_osint.json`**:
   - `monotonicity_certified`: `true` (`16` пар проверено, `0` контрпримеров)
   - `profile_finding_codes`: `["FRESHNESS_AT_RISK", "WEAK_VERB_CLASSIFICATION"]`
-  - `holdings_resolved`: все 3 вакансии ФГБУ ЦСП ФМБА России объединены в `"holding:fmba"`
+  - `holdings_resolved`: все 3 вакансии `ФГБУ БиоМед Пример` объединены в `"holding:biomed_demo"` (синтетическая фикстура с `v1.3.0`)
   - `sharding_audit`: `shards=6`, `coverage_lower_bound=1.0`, предупреждение `ONLY_WITH_SALARY_FALSE_SUPERSET`
   - `db_integrity`: `audit_chain_ok=true`, `state_event_consistency_ok=true`.
 

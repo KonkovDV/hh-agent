@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import secrets
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from hh_agent.domain.errors import (
     HumanInterventionRequired,
+    IllegalStateTransitionError,
+    MandateError,
     RateLimitExceededError,
     UncertainSubmissionError,
 )
@@ -61,6 +65,9 @@ class PipelineItemResult:
     stop_cycle: bool = False
 
 
+_AUTO_MANDATE: Any = object()
+
+
 class ApplicationPipeline:
     """Единственный компонент, инициирующий отправку откликов (через _send_guarded)."""
 
@@ -84,7 +91,7 @@ class ApplicationPipeline:
         osint_engine: EmployerOSINTEngine | None = None,
         bandit_router: ThompsonSamplingRouter | None = None,
         holding_resolver: EmployerGroupResolver | None = None,
-        mandate_authority: MandateAuthority | None = None,
+        mandate_authority: MandateAuthority | None = _AUTO_MANDATE,
         enable_notary_gate: bool = True,
     ) -> None:
         self.policy = policy
@@ -113,7 +120,11 @@ class ApplicationPipeline:
         self.osint_engine = osint_engine
         self.bandit_router = bandit_router
         self.holding_resolver = holding_resolver
-        self.mandate_authority = mandate_authority
+        self.mandate_authority: MandateAuthority | None = (
+            MandateAuthority(secrets.token_bytes(32))
+            if mandate_authority is _AUTO_MANDATE
+            else mandate_authority
+        )
         self.enable_notary_gate = enable_notary_gate
         self.veto_gate = PalermoVetoGate(ghost_job_max_age_days=policy.ghost_job_max_age_days)
 
@@ -656,7 +667,7 @@ class ApplicationPipeline:
                 else self.policy
             )
             notary_report = verify_application_package(
-                [vacancy], notary_policy, drafts=[draft], now=ref_now
+                [vacancy], notary_policy, drafts=[draft], profile=profile, now=ref_now
             )
             if not notary_report.passed:
                 codes = ", ".join(v.code for v in notary_report.violations if not v.advisory)
@@ -796,6 +807,111 @@ class ApplicationPipeline:
                 break
         return results
 
+    def _verify_and_consume_mandate(
+        self,
+        record: ApplicationRecord,
+        ref_now: datetime,
+        mandate: ApprovalMandate | None,
+    ) -> ApprovalMandate:
+        if self.mandate_authority is None:
+            raise MandateError("MANDATE_AUTHORITY_MISSING", "MandateAuthority не настроен (fail-closed)")
+        consume_fn = getattr(self.repository, "consume_nonce", None)
+        if not callable(consume_fn):
+            raise MandateError("NONCE_STORE_UNAVAILABLE", "Репозиторий не поддерживает consume_nonce")
+        eff_mandate = (
+            self.mandate_authority.issue(
+                record.vacancy_id,
+                record.resume_id or "default",
+                record.cover_letter or "",
+                now=ref_now,
+            )
+            if mandate is None
+            else mandate
+        )
+        self.mandate_authority.verify_and_consume(
+            eff_mandate,
+            record.cover_letter or "",
+            consume_nonce=consume_fn,
+            now=ref_now,
+        )
+        return eff_mandate
+
+    def approve_draft(
+        self,
+        vacancy_id: str,
+        now: datetime | None = None,
+        *,
+        mandate: ApprovalMandate | None = None,
+    ) -> ApplicationRecord:
+        """Шаг 1 двухфазного HITL: криптографически одобрить черновик без списания суточной квоты."""
+        ref_now = now or utc_now()
+        record = self.repository.get_application(vacancy_id)
+        if record is None:
+            raise KeyError(f"Отклик не найден: {vacancy_id}")
+        verified = self._verify_and_consume_mandate(record, ref_now, mandate)
+        self._record_transition(
+            record,
+            ApplicationState.APPROVED,
+            "HUMAN_APPROVED",
+            now=ref_now,
+            metadata={"mandate_id": verified.mandate_id},
+        )
+        return record
+
+    def confirm_submitted(
+        self,
+        vacancy_id: str,
+        now: datetime | None = None,
+    ) -> ApplicationRecord:
+        """Шаг 2 двухфазного HITL: подтвердить фактическую ручную отправку на hh.ru (`APPROVED -> SUBMITTED`)."""
+        ref_now = now or utc_now()
+        record = self.repository.get_application(vacancy_id)
+        if record is None:
+            raise KeyError(f"Отклик не найден: {vacancy_id}")
+        if record.state is not ApplicationState.APPROVED:
+            raise IllegalStateTransitionError(
+                record.state.value,
+                ApplicationState.SUBMITTED.value,
+                "CONFIRM_REQUIRES_APPROVED",
+            )
+        self._check_budgets(ref_now)
+        cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
+        tx_fn = getattr(self.repository, "transaction", None)
+        if callable(tx_fn):
+            with tx_fn():
+                self._record_transition(
+                    record,
+                    ApplicationState.SUBMITTED,
+                    "HUMAN_CONFIRMED_SUBMIT",
+                    now=ref_now,
+                    seen=(vacancy_id, "applied", self._applied_ttl_sec(), ref_now),
+                    cooldown=(record.employer_id, record.vacancy_id, cd_until, "APPLICATION_SUBMITTED"),
+                    outbox=(
+                        f"submit:{vacancy_id}",
+                        "APPLICATION_SUBMITTED",
+                        vacancy_id,
+                        {"resume_id": record.resume_id},
+                        ref_now,
+                    ),
+                )
+        else:
+            self._record_transition(
+                record,
+                ApplicationState.SUBMITTED,
+                "HUMAN_CONFIRMED_SUBMIT",
+                now=ref_now,
+                seen=(vacancy_id, "applied", self._applied_ttl_sec(), ref_now),
+                cooldown=(record.employer_id, record.vacancy_id, cd_until, "APPLICATION_SUBMITTED"),
+                outbox=(
+                    f"submit:{vacancy_id}",
+                    "APPLICATION_SUBMITTED",
+                    vacancy_id,
+                    {"resume_id": record.resume_id},
+                    ref_now,
+                ),
+            )
+        return record
+
     def approve_and_submit(
         self,
         vacancy_id: str,
@@ -808,21 +924,18 @@ class ApplicationPipeline:
         if record is None:
             raise KeyError(f"Отклик не найден: {vacancy_id}")
         self._check_budgets(ref_now)
-        if mandate is not None and self.mandate_authority is not None:
-            consume_fn = getattr(self.repository, "consume_nonce", None)
-            if not callable(consume_fn):
-                raise RuntimeError("Репозиторий не поддерживает consume_nonce для проверки мандата")
-            self.mandate_authority.verify_and_consume(
-                mandate,
-                record.cover_letter or "",
-                consume_nonce=consume_fn,
-                now=ref_now,
-            )
+        verified = self._verify_and_consume_mandate(record, ref_now, mandate)
         cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
         tx_fn = getattr(self.repository, "transaction", None)
         if callable(tx_fn):
             with tx_fn():
-                self._record_transition(record, ApplicationState.APPROVED, "HUMAN_APPROVED", now=ref_now)
+                self._record_transition(
+                    record,
+                    ApplicationState.APPROVED,
+                    "HUMAN_APPROVED",
+                    now=ref_now,
+                    metadata={"mandate_id": verified.mandate_id},
+                )
                 self._record_transition(
                     record,
                     ApplicationState.SUBMITTED,
@@ -836,13 +949,19 @@ class ApplicationPipeline:
                         vacancy_id,
                         {
                             "resume_id": record.resume_id,
-                            "mandate_id": mandate.mandate_id if mandate is not None else None,
+                            "mandate_id": verified.mandate_id,
                         },
                         ref_now,
                     ),
                 )
         else:
-            self._record_transition(record, ApplicationState.APPROVED, "HUMAN_APPROVED", now=ref_now)
+            self._record_transition(
+                record,
+                ApplicationState.APPROVED,
+                "HUMAN_APPROVED",
+                now=ref_now,
+                metadata={"mandate_id": verified.mandate_id},
+            )
             self._record_transition(
                 record,
                 ApplicationState.SUBMITTED,
@@ -856,7 +975,7 @@ class ApplicationPipeline:
                     vacancy_id,
                     {
                         "resume_id": record.resume_id,
-                        "mandate_id": mandate.mandate_id if mandate is not None else None,
+                        "mandate_id": verified.mandate_id,
                     },
                     ref_now,
                 ),

@@ -6,6 +6,7 @@ import argparse
 import dataclasses
 import json
 import os
+import secrets
 import sys
 import time
 from datetime import timedelta
@@ -136,6 +137,12 @@ def _build_pipeline(
     )
     batch = BatchLimiter(policy.batch_size)
     initial_stamps = repo.counted_timestamps_since(utc_now() - timedelta(days=1))
+    if mandate_authority is None:
+        raw_key = os.environ.get("HH_AGENT_MANDATE_KEY", "").encode("utf-8")
+        key = raw_key if len(raw_key) >= 32 else secrets.token_bytes(32)
+        eff_mandate: MandateAuthority = MandateAuthority(key)
+    else:
+        eff_mandate = mandate_authority
     pipeline = ApplicationPipeline(
         policy=policy,
         repository=repo,
@@ -157,7 +164,7 @@ def _build_pipeline(
         notifier=notifier or ConsoleNotifier(),
         osint_engine=EmployerOSINTEngine(),
         bandit_router=ThompsonSamplingRouter(),
-        mandate_authority=mandate_authority,
+        mandate_authority=eff_mandate,
         enable_notary_gate=True,
     )
     return pipeline, pacer, batch
@@ -193,7 +200,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(f"  api.hh.ru: {'OK' if hh_status['ok'] else 'WARN'} ({hh_status})")
         if settings.tg_bot_token and settings.tg_admin_chat_id:
             try:
-                tg_me = TelegramNotifier(settings.tg_bot_token, settings.tg_admin_chat_id).get_me()
+                tg_me = TelegramNotifier(
+                    settings.tg_bot_token,
+                    settings.tg_admin_chat_id,
+                    admin_user_id=settings.tg_admin_user_id or None,
+                ).get_me()
                 print(f"  telegram getMe: OK (bot=@{(tg_me.get('result') or {}).get('username', '?')})")
             except RuntimeError as exc:
                 print(f"  telegram getMe: WARN ({exc})")
@@ -267,7 +278,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
     ref_now = parse_iso_dt(args.now) if args.now else None
     notifier: ConsoleNotifier | TelegramNotifier = ConsoleNotifier()
     if args.telegram and settings.tg_bot_token and settings.tg_admin_chat_id:
-        notifier = TelegramNotifier(settings.tg_bot_token, settings.tg_admin_chat_id)
+        notifier = TelegramNotifier(
+            settings.tg_bot_token,
+            settings.tg_admin_chat_id,
+            admin_user_id=settings.tg_admin_user_id or None,
+        )
 
     queries: list[SearchQuerySpec] | None = None
     if args.live:
@@ -438,9 +453,25 @@ def _cmd_approve(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
     with SQLiteStateRepository(args.db) as repo:
         pipeline, _, _ = _build_pipeline(policy, repo, args.review_dir)
-        record = pipeline.approve_and_submit(args.vacancy_id)
+        record = (
+            pipeline.approve_draft(args.vacancy_id)
+            if args.approve_only
+            else pipeline.approve_and_submit(args.vacancy_id)
+        )
         print(
             f"Отклик {record.vacancy_id} переведён в {record.state.value} "
+            f"(submitted_at={record.submitted_at.isoformat() if record.submitted_at else None})"
+        )
+    return 0
+
+
+def _cmd_confirm_sent(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy)
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(policy, repo, args.review_dir)
+        record = pipeline.confirm_submitted(args.vacancy_id)
+        print(
+            f"Отправка {record.vacancy_id} подтверждена: {record.state.value} "
             f"(submitted_at={record.submitted_at.isoformat() if record.submitted_at else None})"
         )
     return 0
@@ -498,6 +529,7 @@ def _cmd_mcp_serve(args: argparse.Namespace) -> int:
         port=args.port,
         auth_token=token,
         allowed_origins=tuple(args.allowed_origin),
+        allowed_hosts=tuple(args.allowed_host),
     )
     return 0
 
@@ -821,7 +853,7 @@ def _cmd_export_sarif(args: argparse.Namespace) -> int:
         with SQLiteStateRepository(args.db) as repo:
             by_state = repo.get_funnel_stats().get("by_state", {})
         diagnostics = FunnelDiagnosticsEngine().diagnose(by_state)
-    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.2.0")
+    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.3.0")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(sarif_text, encoding="utf-8")
@@ -846,7 +878,7 @@ def _cmd_attest_bundle(args: argparse.Namespace) -> int:
         bundle_dir=bundle_dir,
         subject_files=files,
         run_id=args.run_id,
-        code_version="1.2.0",
+        code_version="1.3.0",
         merkle_root_hex=merkle_hex,
     )
     out_path = Path(args.out)
@@ -923,7 +955,7 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
         }
     print(json.dumps(
         {
-            "version": "1.2.0",
+            "version": "1.3.0",
             "monotonicity_certified": mono.certified,
             "monotonicity_checked_pairs": mono.checked_pairs,
             "monotonicity_counterexamples": mono.counterexamples,
@@ -1221,6 +1253,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         enable_mcp=args.with_mcp,
         auth_token=token,
         allowed_origins=tuple(args.allowed_origin),
+        allowed_hosts=tuple(args.allowed_host),
         llm_mode=args.llm_mode,
         open_browser=args.open_browser,
     )
@@ -1231,7 +1264,11 @@ def _cmd_bot_telegram(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
     profile = load_candidate_profile(args.profile)
     settings = load_runtime_settings(args.policy)
-    notifier = TelegramNotifier(settings.tg_bot_token, settings.tg_admin_chat_id)
+    notifier = TelegramNotifier(
+        settings.tg_bot_token,
+        settings.tg_admin_chat_id,
+        admin_user_id=settings.tg_admin_user_id or None,
+    )
     client = OfficialHHApiClient(settings.hh_access_token, hh_user_agent=settings.hh_user_agent)
     bot = TelegramInteractiveBot(notifier, hh_client=client)
     with SQLiteStateRepository(args.db) as repo:
@@ -1379,7 +1416,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_approve.add_argument("--policy", default="config/policy.example.json")
     p_approve.add_argument("--db", default="outputs/demo.db")
     p_approve.add_argument("--review-dir", default="outputs/review_queue")
+    p_approve.add_argument("--approve-only", action="store_true", help="Шаг 1: только APPROVED с мандатом (без списания квоты)")
     p_approve.set_defaults(func=_cmd_approve)
+
+    p_conf = sub.add_parser("confirm-sent", help="Шаг 2 двухфазного HITL: подтвердить ручную отправку (APPROVED -> SUBMITTED)")
+    p_conf.add_argument("--vacancy-id", required=True)
+    p_conf.add_argument("--policy", default="config/policy.example.json")
+    p_conf.add_argument("--db", default="outputs/demo.db")
+    p_conf.add_argument("--review-dir", default="outputs/review_queue")
+    p_conf.set_defaults(func=_cmd_confirm_sent)
 
     p_mcp = sub.add_parser("mcp-tools", help="Показать JSON-манифест MCP-инструментов")
     p_mcp.set_defaults(func=_cmd_mcp_tools)
@@ -1388,7 +1433,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_va.add_argument("--db", default="outputs/demo.db")
     p_va.set_defaults(func=_cmd_verify_audit)
 
-    p_purge = sub.add_parser("purge", help="Очистить устаревшие raw_json/cover_letter (152-ФЗ / ГК РФ)")
+    p_purge = sub.add_parser("purge", help="Очистить устаревшие raw_json/cover_letter (152-ФЗ ст. 5 ч. 7)")
     p_purge.add_argument("--db", default="outputs/demo.db")
     p_purge.add_argument("--retention-days", type=int, default=14)
     p_purge.set_defaults(func=_cmd_purge)
@@ -1404,6 +1449,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ms.add_argument("--port", type=int, default=8765)
     p_ms.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
     p_ms.add_argument("--allowed-origin", action="append", default=[])
+    p_ms.add_argument("--allowed-host", action="append", default=[])
     p_ms.add_argument("--policy")
     p_ms.add_argument("--profile")
     p_ms.add_argument("--db")
@@ -1550,7 +1596,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_kb.set_defaults(func=_cmd_kanban)
 
-    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.2.0)")
+    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.3.0)")
     p_twin.add_argument("--vacancy-id", required=True)
     p_twin.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
@@ -1592,6 +1638,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--with-mcp", action="store_true")
     p_srv.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
     p_srv.add_argument("--allowed-origin", action="append", default=[])
+    p_srv.add_argument("--allowed-host", action="append", default=[])
     p_srv.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
     p_srv.add_argument("--open-browser", action="store_true")
     p_srv.set_defaults(func=_cmd_serve)

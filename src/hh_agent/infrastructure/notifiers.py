@@ -7,12 +7,14 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from hh_agent.domain.errors import AlreadyRunningError
 from hh_agent.domain.models import ApplicationRecord, ApplicationState, CandidateProfile, Vacancy
 
 log = logging.getLogger(__name__)
@@ -21,6 +23,13 @@ _MAX_TG_TEXT = 4000
 _HH_URL_RE = re.compile(r"https?://(?:[a-z]+\.)?hh\.ru/vacancy/(\d+)", re.IGNORECASE)
 
 TelegramApiCaller = Callable[[str, dict[str, Any]], dict[str, Any]]
+
+
+def _safe_equal_str(left: str, right: str) -> bool:
+    return hmac.compare_digest(
+        left.encode("utf-8", "surrogatepass"),
+        right.encode("utf-8", "surrogatepass"),
+    )
 
 
 def _default_telegram_api_call(bot_token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -82,6 +91,7 @@ class TelegramNotifier:
         bot_token: str,
         admin_chat_id: str,
         *,
+        admin_user_id: str | None = None,
         api_caller: TelegramApiCaller | None = None,
         approval_timeout_sec: float = 120.0,
         poll_interval_sec: float = 1.5,
@@ -92,10 +102,35 @@ class TelegramNotifier:
             raise ValueError("TG_ADMIN_CHAT_ID пуст")
         self._bot_token = bot_token.strip()
         self._admin_chat_id = str(admin_chat_id).strip()
+        self._admin_user_id = (
+            str(admin_user_id).strip()
+            if admin_user_id is not None and str(admin_user_id).strip()
+            else None
+        )
         self._api_caller = api_caller
         self._approval_timeout_sec = approval_timeout_sec
         self._poll_interval_sec = poll_interval_sec
         self._last_update_id = 0
+        self._poll_lock = threading.Lock()
+
+    def _is_authorized_sender(
+        self,
+        chat: dict[str, Any],
+        from_user: dict[str, Any] | None,
+        *,
+        require_private: bool = False,
+    ) -> bool:
+        chat_id = str(chat.get("id", ""))
+        if chat_id != self._admin_chat_id:
+            return False
+        chat_type = str(chat.get("type") or "private").lower()
+        if require_private and chat_type != "private":
+            return False
+        if self._admin_user_id is not None:
+            return isinstance(from_user, dict) and str(from_user.get("id", "")) == self._admin_user_id
+        if isinstance(from_user, dict) and from_user.get("id") is not None:
+            return str(from_user.get("id")) == self._admin_chat_id
+        return True
 
     def call_api(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         body = payload or {}
@@ -155,42 +190,48 @@ class TelegramNotifier:
                 ]
             ]
         }
-        self._send_text(self.format_card(vacancy, score, letter), reply_markup=markup)
-
-        deadline = time.monotonic() + (self._approval_timeout_sec if timeout_sec is None else timeout_sec)
-        while True:
-            resp = self.call_api(
-                "getUpdates",
-                {
-                    "offset": self._last_update_id + 1 if self._last_update_id else 0,
-                    "timeout": 0 if self._api_caller is not None else 15,
-                    "allowed_updates": ["callback_query"],
-                },
+        if not self._poll_lock.acquire(blocking=False):
+            raise AlreadyRunningError(
+                "Telegram getUpdates уже занят другим consumer-циклом (избегаем HTTP 409 Conflict)"
             )
-            updates = resp.get("result") or []
-            for upd in updates:
-                uid = int(upd.get("update_id", 0))
-                if uid > self._last_update_id:
-                    self._last_update_id = uid
-                cb = upd.get("callback_query")
-                if not isinstance(cb, dict):
-                    continue
-                msg = cb.get("message") or {}
-                chat = msg.get("chat") or {}
-                chat_id = str(chat.get("id", ""))
-                data = str(cb.get("data") or "")
-                if chat_id != self._admin_chat_id:
-                    continue
-                if hmac.compare_digest(data, approve_data):
-                    self.call_api("answerCallbackQuery", {"callback_query_id": cb.get("id"), "text": "Одобрено"})
-                    return True
-                if hmac.compare_digest(data, reject_data):
-                    self.call_api("answerCallbackQuery", {"callback_query_id": cb.get("id"), "text": "Пропущено"})
-                    return False
+        try:
+            self._send_text(self.format_card(vacancy, score, letter), reply_markup=markup)
 
-            if time.monotonic() >= deadline or self._api_caller is not None:
-                return False
-            time.sleep(self._poll_interval_sec)
+            deadline = time.monotonic() + (self._approval_timeout_sec if timeout_sec is None else timeout_sec)
+            while True:
+                resp = self.call_api(
+                    "getUpdates",
+                    {
+                        "offset": self._last_update_id + 1 if self._last_update_id else 0,
+                        "timeout": 0 if self._api_caller is not None else 15,
+                        "allowed_updates": ["callback_query"],
+                    },
+                )
+                updates = resp.get("result") or []
+                for upd in updates:
+                    uid = int(upd.get("update_id", 0))
+                    if uid > self._last_update_id:
+                        self._last_update_id = uid
+                    cb = upd.get("callback_query")
+                    if not isinstance(cb, dict):
+                        continue
+                    msg = cb.get("message") or {}
+                    chat = msg.get("chat") or {}
+                    data = str(cb.get("data") or "")
+                    if not self._is_authorized_sender(chat, cb.get("from"), require_private=True):
+                        continue
+                    if _safe_equal_str(data, approve_data):
+                        self.call_api("answerCallbackQuery", {"callback_query_id": cb.get("id"), "text": "Одобрено"})
+                        return True
+                    if _safe_equal_str(data, reject_data):
+                        self.call_api("answerCallbackQuery", {"callback_query_id": cb.get("id"), "text": "Пропущено"})
+                        return False
+
+                if time.monotonic() >= deadline or self._api_caller is not None:
+                    return False
+                time.sleep(self._poll_interval_sec)
+        finally:
+            self._poll_lock.release()
 
 
 class TelegramInteractiveBot:
@@ -215,11 +256,12 @@ class TelegramInteractiveBot:
         message = update.get("message")
         if not isinstance(message, dict):
             return None
-        chat_id = str((message.get("chat") or {}).get("id", ""))
-        if chat_id != self.notifier._admin_chat_id:
+        chat = message.get("chat") or {}
+        from_user = message.get("from")
+        if not self.notifier._is_authorized_sender(chat, from_user, require_private=False):
             return None
 
-        text = str(message.get("text") or "").strip()
+        text = str(message.get("text") or message.get("caption") or "").strip()
         if not text:
             return None
 
@@ -242,6 +284,8 @@ class TelegramInteractiveBot:
             slots = [f"- {s.resume_id}: {s.title} (visible={s.visible_to_all})" for s in profile.resume_slots]
             return f"Профиль {profile.city}, опыт {profile.total_years_experience:g} лет:\n" + "\n".join(slots)
         if text.startswith("/approve "):
+            if not self.notifier._is_authorized_sender(chat, from_user, require_private=True):
+                return "Команды /approve и /reject разрешены только в личном чате с администратором."
             vid = text.split(None, 1)[1].strip()
             try:
                 approved_rec = pipeline.approve_and_submit(vid)
@@ -249,6 +293,8 @@ class TelegramInteractiveBot:
             except Exception as exc:
                 return f"Не удалось одобрить {vid}: {exc}"
         if text.startswith("/reject "):
+            if not self.notifier._is_authorized_sender(chat, from_user, require_private=True):
+                return "Команды /approve и /reject разрешены только в личном чате с администратором."
             from hh_agent.domain.state_machine import ApplicationStateMachine
 
             vid = text.split(None, 1)[1].strip()
@@ -300,27 +346,34 @@ class TelegramInteractiveBot:
         poll_interval_sec: float = 2.0,
         max_polls: int | None = None,
     ) -> int:
+        if not self.notifier._poll_lock.acquire(blocking=False):
+            raise AlreadyRunningError(
+                "Telegram getUpdates уже занят другим consumer-циклом (избегаем HTTP 409 Conflict)"
+            )
         offset = 0
         polls = 0
-        while max_polls is None or polls < max_polls:
-            polls += 1
-            try:
-                resp = self.notifier.call_api(
-                    "getUpdates",
-                    {"offset": offset, "timeout": 15, "allowed_updates": ["message"]},
-                )
-            except RuntimeError as exc:
-                log.warning("Telegram polling error: %s", exc)
-                if max_polls is None:
-                    time.sleep(max(2.0, poll_interval_sec))
-                continue
-            for upd in resp.get("result") or []:
-                uid = int(upd.get("update_id", 0))
-                if uid >= offset:
-                    offset = uid + 1
-                reply = self.handle_update(upd, pipeline=pipeline, repo=repo, profile=profile)
-                if reply:
-                    self.notifier.report(reply)
-            if max_polls is None and poll_interval_sec > 0:
-                time.sleep(poll_interval_sec)
-        return polls
+        try:
+            while max_polls is None or polls < max_polls:
+                polls += 1
+                try:
+                    resp = self.notifier.call_api(
+                        "getUpdates",
+                        {"offset": offset, "timeout": 15, "allowed_updates": ["message"]},
+                    )
+                except RuntimeError as exc:
+                    log.warning("Telegram polling error: %s", exc)
+                    if max_polls is None:
+                        time.sleep(max(2.0, poll_interval_sec))
+                    continue
+                for upd in resp.get("result") or []:
+                    uid = int(upd.get("update_id", 0))
+                    if uid >= offset:
+                        offset = uid + 1
+                    reply = self.handle_update(upd, pipeline=pipeline, repo=repo, profile=profile)
+                    if reply:
+                        self.notifier.report(reply)
+                if max_polls is None and poll_interval_sec > 0:
+                    time.sleep(poll_interval_sec)
+            return polls
+        finally:
+            self.notifier._poll_lock.release()

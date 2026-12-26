@@ -2,6 +2,32 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.3.0] — 2026-12-26
+
+### Безопасность и исправления (закрытие внешнего аудита P0/P1/P2)
+- **H-1 (DNS-rebinding / `Host`):** `is_host_allowed()` + `_check_host()` в `mcp_http.py` и `web_dashboard.py` (loopback + явный allowlist / `--allowed-host`), отклонение чужого `Host` с `HTTP 421 Misdirected Request`; из публичного `/health` убран `db_path`; добавлен таймаут чтения `15.0s`.
+- **H-2 (обязательные мандаты):** `ApplicationPipeline` по умолчанию создаёт `MandateAuthority` и требует проверку/погашение `nonce` на всех путях одобрения (`approve_draft`, `approve_and_submit`). При явном `mandate_authority=None` срабатывает fail-closed `MandateError("MANDATE_AUTHORITY_MISSING")`.
+- **M-1 (не-ASCII заголовки):** `safe_equal_str()` (UTF-8 `surrogatepass` перед `hmac.compare_digest`) во всех проверках Bearer/CSRF и Telegram callback.
+- **M-2 (нотариус):** `verify_application_package()` проверяет `UNKNOWN_VACANCY_IN_PACKAGE` и `UNKNOWN_CITED_FACT` (при переданном `profile` или `known_fact_ids`), сохраняя `OFF == ON`.
+- **M-3 (двухшаговый HITL):** добавлены `ApplicationPipeline.approve_draft()` (`AWAITING_APPROVAL -> APPROVED` без списания суточной квоты), `confirm_submitted()` (`APPROVED -> SUBMITTED`), `POST /api/applications/{id}/confirm-sent`, CLI `confirm-sent` и `approve --approve-only`, а также две явные кнопки в Web UI.
+- **M-4 / P2 #13 (Telegram authz, `caption`, polling lock):** проверка `from.id` и `admin_user_id`, запрет approval/reject в группах (`require_private=True`), поддержка `message.caption` для фото-постов и `_poll_lock` (`AlreadyRunningError` вместо `409 Conflict`).
+- **M-5 / P2 #6–#8 (`hh_api_adapter.py`):** `threading.Lock` в `TokenBucketRateLimiter`, удаление HTML-тегов до `html.unescape()` в `strip_hh_html()`, создание файла токена с `0o600` через `os.open()`, парсинг RFC 7231 HTTP-date в `Retry-After`.
+- **M-6 / P2 #1–#5, #9–#12 (честность, спецификация MCP, упаковка, Docker):**
+  - MCP Streamable HTTP (`2025-11-25`): `GET /mcp -> 405`, отклонение JSON-RPC batch-массивов (`400`, `-32600`), валидация `Mcp-Session-Id` (`404` для неизвестной/удалённой сессии).
+  - Типизированный маппинг ошибок в `web_dashboard.py` (`404`/`403`/`409`/`400`/`500` без утечки внутренних деталей).
+  - Актуализированы `README.md`, `README.en.md`, `LIMITS.md`, `docs/01`, `docs/13` (закрытие applicant API `15.12.2025`, закрытие неавторизованного поиска `04.2026`, статус лекции `22.11.2026`, `blind_spray_200`).
+  - В фикстурах реальная организация заменена на синтетическую «ФГБУ БиоМед Пример» (и синтетический валидный ИНН `7700000016`).
+  - Убрана ссылка на ст. 1334 ГК РФ из комментариев к TTL ПДн; удалены неиспользуемые extras (`api`, `llm`, `mcp`) из `pyproject.toml`; обновлён `description`.
+  - В `deploy/Dockerfile` базовый образ запинен по `@sha256:`; в `deploy/docker-compose.yml` добавлена переменная `HH_AGENT_CONFIG_FILE`.
+
+### Добавлено
+- Документация [`docs/16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md`](docs/16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md).
+- 8 регрессионных оффлайн-тестов в `tests/test_security_audit_hardening_v130.py` (всего `112` тестов, `0` пропусков).
+- Утверждения `C-74..C-83` в `CLAIMS_REGISTRY.md` (всего `83`).
+
+### Изменено
+- Версия синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `mcp_server.py`, `CITATION.cff`) на `1.3.0`.
+
 ## [1.2.0] — 2026-12-26
 
 ### Добавлено

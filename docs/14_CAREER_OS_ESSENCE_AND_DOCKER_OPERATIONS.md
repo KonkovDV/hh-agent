@@ -40,7 +40,7 @@ flowchart LR
 
 1. **Mission & Queue** — загрузка демо-кейсов (`POST /api/demo/seed`), суточный расчёт `PrecisionPortfolioPlanner` (`POST /api/plan-day`), SLA-напоминания и карточки HITL-ревью (копирование письма, ссылка `hh.ru`, `Approve` с `MandateAuthority`, `Twin + Recourse`, `Prep Pack`, `ATS HTML`, `Reject`).
 2. **Kanban & Funnel** — живые KPI, 5 колонок канбана и **кнопки разрешённых FSM-переходов** прямо на карточке (`VIEWED`, `CHAT_AI_FOLLOWUP`, `INVITED`, `REJECTED`, `WITHDRAWN`), которые атомарно обновляют `state_events` и `ThompsonSamplingRouter`.
-3. **Multi-Source Ingest** — 2-стадийный публичный поиск `api.hh.ru`, разбор постов Telegram (`POST /api/ingest/telegram`), **прямая вставка любой JD** с сайта компании или из почты (`POST /api/ingest/jd`) и демо-засев.
+3. **Multi-Source Ingest** — 2-стадийный поиск `api.hh.ru` (требует `HH_ACCESS_TOKEN` после ограничений 04.2026), разбор постов Telegram (`POST /api/ingest/telegram`), **прямая вставка любой JD** с сайта компании или из почты (`POST /api/ingest/jd`), пакетный разбор (`POST /api/ingest/batch`) и демо-засев.
 4. **Twin, ATS & Recourse** — выбор любой сохранённой вакансии, одновременный расчёт `HH8ReaderDigitalTwin` + `ZeroFabricationResumeAdapter` + `ActionableRecourseEngine` (`POST /api/recourse`) и открытие print-ready ATS HTML через авторизованный `Blob`.
 5. **Interview Prep & Chat** — сборка полного `InterviewPrepPack` (`POST /api/prep/pack`), **тренировочная оценка ответов 0–10** (`POST /api/prep/evaluate`), черновик ответа для ИИ-чата и **управление памятью разъяснений Svod loop** (`GET/POST /api/clarifications`).
 6. **Profile, Import & System** — **Zero-Fabrication импорт своего резюме** прямо из браузера (`POST /api/profile/import`, сохраняется в Docker volume `/home/hhagent/outputs/candidate_profile.local.json`), проверка `audit_chain_ok` / `state_event_consistency_ok` / Merkle root / рук бандита, аудит Единого профиля и выгрузка **OWASP-безопасного CSV** (`GET /api/export/csv`) и **OASIS SARIF 2.1.0** (`GET /api/export/sarif`).
@@ -70,7 +70,7 @@ flowchart LR
 Скрипт:
 1. Создаёт локальный `.env` (gitignored) из `.env.example`, если его ещё нет.
 2. Автоматически генерирует случайный `HH_AGENT_MCP_TOKEN` (значение **не печатается** в консоль).
-3. Собирает образ [`deploy/Dockerfile`](../deploy/Dockerfile) (с `HEALTHCHECK` на `/health` и непривилегированным пользователем `hhagent`) и запускает [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) с `--wait`.
+3. Собирает образ [`deploy/Dockerfile`](../deploy/Dockerfile) (с зафиксированным `@sha256:` digest, `HEALTHCHECK` на `/health` и непривилегированным пользователем `hhagent`) и запускает [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) с `--wait`. Для пользовательского конфига укажите `HH_AGENT_CONFIG_FILE=../config/config.local.toml` в `.env`.
 
 ### Адреса
 

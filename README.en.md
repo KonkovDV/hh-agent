@@ -28,9 +28,9 @@
 
 # hh-agent
 
-**hh-agent** is a compliant, **zero-runtime-dependency Python 3.12+ stdlib** HITL Assisted Co-Pilot for HeadHunter (`hh.ru`) vacancies. It models the two-sided `hh.ru` engine (8 resume readers, 5-wave Reverse Deep Search, and 10-rubric LLM-judge verification), plans precision-first daily portfolios (10–25 targeted applications instead of 200 blind blasts), adapts resumes for ATS **without fabricating experience**, isolates pass/fail verification inside an `OFF == ON` notary, signs approvals with HMAC-SHA256 mandates over an RFC 8785 / 6962 Merkle audit log, runs a local CSRF/CSP-hardened Web Control Center and Telegram HITL bot, and exposes **21 read-only MCP tools (`2025-11-25`)**.
+**hh-agent** is a compliant, **zero-runtime-dependency Python 3.12+ stdlib** HITL Assisted Co-Pilot for HeadHunter (`hh.ru`) vacancies. It models the two-sided `hh.ru` engine (8 resume readers, 5-wave Reverse Deep Search, and 10-rubric LLM-judge verification), plans precision-first daily portfolios (10–25 targeted applications instead of 200 blind blasts), adapts resumes for ATS **without fabricating experience**, isolates pass/fail verification inside an `OFF == ON` notary, binds approvals with mandatory HMAC-SHA256 mandates over an RFC 8785 / 6962 Merkle audit log, runs a local Host/Origin/CSRF/CSP-hardened Web Control Center and Telegram HITL bot, and exposes **24 read-only MCP tools (`2025-11-25`)**.
 
-**Maturity & honesty:** Local working release **`v1.2.0`** (`Development Status :: 3 - Alpha`). Default mode is `approval` (human-in-the-loop). All published metrics and GitHub Pages artifacts come from **synthetic fixtures and simulator runs**, never from live commercial hiring campaigns. See [`LIMITS.md`](LIMITS.md) and [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md).
+**Maturity & honesty:** Local working release **`v1.3.0`** (`Development Status :: 3 - Alpha`). Default mode is `approval` (two-step human-in-the-loop: `APPROVED` → `SUBMITTED`). Since 15 Dec 2025 hh.ru closed applicant API (`POST /negotiations`), and since Apr 2026 unauthenticated `GET /vacancies` returns `403`; live `api.hh.ru` requires an accredited OAuth token (`HH_ACCESS_TOKEN`). All published metrics and GitHub Pages artifacts come from **synthetic fixtures and simulator runs**, never from live commercial hiring campaigns. See [`LIMITS.md`](LIMITS.md) and [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md).
 
 ## Architecture at a glance
 
@@ -43,7 +43,7 @@ flowchart LR
     N --> H["HITL Mandate (HMAC + nonce) + Outbox"]
     H --> UI["Web Control Center / Telegram Bot / review_queue"]
     UI --> DB["SQLite WAL (16-state ACID FSM + JCS/Merkle)"]
-    MCP["External AI Agents (21 read-only MCP tools)"] --> DB
+    MCP["External AI Agents (24 read-only MCP tools)"] --> DB
 ```
 
 Advisory models never own the verdict: toggling the advisory layer leaves `outcome` and `passed` identical (`OFF == ON`, [`ADR-001`](docs/adr/ADR-001-verdict-ownership-and-notary-off-equals-on.md)).
@@ -107,9 +107,9 @@ hh-agent mcp-config --client claude-desktop
 
 | Surface | Endpoint / transport | Security controls |
 |---|---|---|
-| **Web Control Center** (`hh-agent-web`) | `http://127.0.0.1:8787/` | Strict CSP (zero inline `<script>`), safe DOM APIs (no `innerHTML`), `X-HH-Agent-CSRF` (`hmac.compare_digest`), `Origin` check, fail-closed non-loopback Bearer auth |
-| **MCP Server** (`hh-agent-mcp` or `/mcp`) | `stdio` (`Content-Length` / NDJSON) & Streamable HTTP | MCP `2025-11-25`: **21 read-only tools**, 6 Zero-PII static resources, `hh-agent://slots/{resume_id}`, 4 prompts, `GET /.well-known/agent.json` |
-| **Telegram HITL Bot** (`bot-telegram`) | Stdlib Bot API long-polling | `/start`, `/help`, `/stats`, `/queue`, `/profile`, `/approve`, `/reject`, post forwarding; restricted to `TG_ADMIN_CHAT_ID` with one-time nonces |
+| **Web Control Center** (`hh-agent-web`) | `http://127.0.0.1:8787/` | Strict CSP (zero inline `<script>`), safe DOM APIs (no `innerHTML`), `Host` check (`421` anti-DNS-rebinding), `Origin` check, Unicode-safe `X-HH-Agent-CSRF`, two-step HITL, fail-closed non-loopback Bearer auth |
+| **MCP Server** (`hh-agent-mcp` or `/mcp`) | `stdio` (`Content-Length` / NDJSON) & Streamable HTTP | MCP `2025-11-25`: **24 read-only tools**, 6 Zero-PII static resources, `hh-agent://slots/{resume_id}`, 4 prompts, `GET /mcp -> 405`, `Mcp-Session-Id` validation (`404`), no JSON-RPC batches (`400`), `GET /.well-known/agent.json` |
+| **Telegram HITL Bot** (`bot-telegram`) | Stdlib Bot API long-polling | `/start`, `/help`, `/stats`, `/queue`, `/profile`, `/approve`, `/reject`, post & photo `caption` forwarding; `TG_ADMIN_CHAT_ID` / `TG_ADMIN_USER_ID` checks, private-chat-only approval, `_poll_lock` |
 
 ## Verifiable metrics (synthetic fixtures & simulator)
 
@@ -117,17 +117,17 @@ Computed directly during GitHub Pages build into [`evidence-summary.json`](https
 
 | Metric | Value | Repro / reference |
 |---|---|---|
-| Automated tests (`pytest`) | **104 passed** (0 skips) | `pytest -v` |
+| Automated tests (`pytest`) | **112 passed** (0 skips) | `pytest -v` |
 | Read-only MCP tools | **24** (`6` resources, `4` prompts) | `hh-agent mcp-tools` |
-| Verified claims registry | **73** (`C-01`–`C-73`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
-| Technical docs | **19** (`15` chapters + `4` ADRs) | [`docs/README.md`](docs/README.md) |
+| Verified claims registry | **83** (`C-01`–`C-83`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
+| Technical docs | **20** (`16` chapters + `4` ADRs) | [`docs/README.md`](docs/README.md) |
 | Mandatory runtime deps | **0** (Python 3.12+ stdlib) | [`pyproject.toml`](pyproject.toml) |
 | Fixture sandbox (`n=20, K=5`) | nDCG@5 `0.845 → 1.000`, LLM savings `35.0%` | `hh-agent eval-sandbox` |
 
 ## Honest scope boundary
 
-- **In code & CI:** 16-state ACID FSM, RFC 8785/6962 Merkle audit log, isolated `OFF == ON` notary, HMAC-SHA256 `MandateAuthority` + `outbox_events`, `HH8ReaderDigitalTwin`, zero-fabrication ATS adaptation, hardened Web Control Center, Telegram HITL bot, 21 read-only MCP tools, OASIS SARIF 2.1.0, and in-toto Statement v1 receipts.
-- **Not claimed / `not_checked`:** Live hiring conversion rates, employer hidden boolean filters, judge queue position, and public `api.hh.ru` reachability from restricted IPs (`HTTP 403` fails closed as `challenge_or_forbidden`).
+- **In code & CI:** 16-state ACID FSM, RFC 8785/6962 Merkle audit log, isolated `OFF == ON` notary (`UNKNOWN_VACANCY_IN_PACKAGE` + `UNKNOWN_CITED_FACT`), mandatory HMAC-SHA256 `MandateAuthority` + two-step HITL + `outbox_events`, `HH8ReaderDigitalTwin`, zero-fabrication ATS adaptation, Host/Origin/CSRF/CSP-hardened Web Control Center, Telegram HITL bot, 24 read-only MCP tools (`2025-11-25`), OASIS SARIF 2.1.0, and in-toto Statement v1 receipts.
+- **Not claimed / `not_checked`:** Live hiring conversion rates, employer hidden boolean filters, judge queue position, unauthenticated `api.hh.ru` search (returns `403` since Apr 2026; requires accredited OAuth token), and unarchived external lecture benchmarks from 22 Nov 2026.
 - **Strictly out of scope:** CAPTCHA/anti-bot bypass, browser stealth patching, `User-Agent` spoofing, private API reverse engineering, live interview cheating, and experience fabrication (enforced by `tests/test_compliance_ast.py`).
 
 ## Repository layout
@@ -139,11 +139,11 @@ src/hh_agent/
   safety/          notary (OFF == ON), Mandate/Outbox, JCS/Merkle, SSRF, prompt guard, pacing, lock
   infrastructure/  SQLite WAL, api.hh.ru (2-stage), Telegram HITL, runtime_config, HITL submitter, LLM
   interfaces/      CLI, Web Control Center, MCP (stdio + Streamable HTTP), A2A/VC 2.0, SARIF/in-toto
-docs/              Diataxis hub (docs/README.md), chapters 01-14, ADR-001-004, brand SVGs
+docs/              Diataxis hub (docs/README.md), chapters 01-16, ADR-001-004, brand SVGs
 examples/mcp/      ready-to-use MCP client configurations
 scripts/           build_site.py, verify_site.py, lint_claims.py, check_markdown_links.py
 site/              evidence-driven GitHub Pages template (zero CDN, strict CSP)
-tests/             98 deterministic tests + AST compliance suite
+tests/             112 deterministic tests + AST compliance suite
 ```
 
 ## Documentation & governance
@@ -151,6 +151,7 @@ tests/             98 deterministic tests + AST compliance suite
 Note: the deep engineering chapters under `docs/` are primarily in Russian.
 
 - Hub (Diátaxis): [`docs/README.md`](docs/README.md) · ADRs: [`docs/adr/README.md`](docs/adr/README.md)
+- External security audit hardening (`v1.3.0`): [`docs/16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md`](docs/16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md)
 - FSP Talent, GitHub & Product Radar SOTA (`v1.2.0`): [`docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md`](docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md)
 - Career OS & Docker operations (`v1.1.0`): [`docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md`](docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md)
 - Live operations & competitor matrix (2026): [`docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md`](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)

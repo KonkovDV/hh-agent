@@ -32,7 +32,7 @@
 
 **Что делает `hh-agent`.** Это комплаентный **HITL Assisted Co-Pilot** на **чистом Python 3.12+ stdlib** (ноль обязательных внешних зависимостей). Система моделирует двусторонний движок `hh.ru` (`HH8ReaderDigitalTwin`), строит precision-first портфель (10–25 точечных откликов вместо 200 слепых), переупаковывает резюме под ATS **без фабрикации опыта** (HTML, LaTeX `.tex`, JSON Resume v1), считает направленный граф навыков (`SKILL_IMPLIES`), `career_gap`, квартили рынка и 6-мерный `A–F` scorecard, проверяет пакеты изолированным нотариусом **`OFF == ON`**, ведёт журнал RFC 8785 / 6962 Merkle, запускает Docker Career OS + Telegram HITL-бот и отдаёт **24 read-only MCP-инструмента** (`2025-11-25`).
 
-**Стадия.** Рабочий локальный релиз **`v1.2.0`** (`Development Status :: 3 - Alpha`). Режим по умолчанию — `approval` (ручное подтверждение через Web UI, Telegram или карточки `outputs/review_queue/`). Все метрики в витрине и песочнице получены на **синтетических фикстурах и симуляторе**, а не на коммерческих живых откликах. Чего система не делает — [границы](LIMITS.md), как устроены решения — [ADR](docs/adr/README.md).
+**Стадия.** Рабочий локальный релиз **`v1.3.0`** (`Development Status :: 3 - Alpha`). Режим по умолчанию — `approval` (двухшаговый HITL: одобрение черновика `APPROVED` → явное подтверждение отправки `SUBMITTED`). Все метрики в витрине и песочнице получены на **синтетических фикстурах и симуляторе**, а не на коммерческих живых откликах. Чего система не делает — [границы](LIMITS.md), как устроены решения — [ADR](docs/adr/README.md).
 
 ## Содержание
 
@@ -96,11 +96,11 @@ flowchart LR
 |---|---|
 | Лекция hh team «Глубокий поиск» (22.11.2026) и 8 читателей резюме (59% поисков упираются в бюджет судьи, окно свежести 42 дня) | `HH8ReaderDigitalTwin`, `ReverseDeepSearchSimulator` (5 волн), `CitationAtomicityAuditor`, `ResumeFreshnessScheduler` ([docs/01](docs/01_RESEARCH_AND_HH_ENGINE.md), [docs/11](docs/11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md)) |
 | 10 рубрик LLM-судьи hh.ru (Habr / AI Lab hh.ru): расчёт скора в коде, строгие цитаты и `cutoff` | `MirrorHHJudge` с проверкой `quote_names_criterion`, `is_cutoff` и детерминированным скором ([ADR-001](docs/adr/ADR-001-verdict-ownership-and-notary-off-equals-on.md)) |
-| Конечное предложение релевантных вакансий и выгорание ATS | `PrecisionPortfolioPlanner`, `StrategySimulator` (`blind_spam_200` vs `precision_first_18` vs `pure_sniper_3`), `FunnelDiagnosticsEngine` ([docs/07](docs/07_PRECISION_FIRST_STRATEGY_2026_2028.md)) |
+| Конечное предложение релевантных вакансий и выгорание ATS | `PrecisionPortfolioPlanner`, `StrategySimulator` (`blind_spray_200` vs `precision_first_18` vs `pure_sniper_3`), `FunnelDiagnosticsEngine` ([docs/07](docs/07_PRECISION_FIRST_STRATEGY_2026_2028.md)) |
 | OWASP LLM01 (indirect prompt injection) и 152-ФЗ (ПДн, трансграничность) | `PalermoVetoGate`, `PIIRedactor`, `OutputLeakGuard`, SSRF/`ru_cloud_only`, `purge_expired_data` с crypto-shredding ([docs/05](docs/05_AUDIT_REDTEAM_MURDER_BOARD.md), [SECURITY.md](SECURITY.md)) |
 | RFC 8785 (JCS), RFC 6962/9162 (Merkle), OASIS SARIF 2.1.0, in-toto v1, A2A / W3C VC 2.0 | `jcs_merkle.py`, `mandate_outbox.py`, `notary.py`, `attestation_export.py`, `protocol_2027.py` ([docs/08](docs/08_KONKOVDV_SOTA_INTEGRATION.md), [docs/09](docs/09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md)) |
 | `KonkovDV/fsp-talent`, `career-ops`, `Resume-Matcher` и Product Radar | Направленный граф `SKILL_IMPLIES`, `career_gap`, `neighbor_edge`, отзывчивость Уилсона, квартили ЗП / МРОТ 2026 / `fork_span`, 6-мерный `A–F` scorecard, экспорт LaTeX (`.tex`) / JSON Resume v1, предпросмотр `model_text` ([docs/15](docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md)) |
-| Model Context Protocol (`2025-11-25`) | `MCPToolRegistry` (21 read-only инструмент, 6 Zero-PII ресурсов, 4 промпта, stdio `Content-Length`/NDJSON + Streamable HTTP) ([docs/12](docs/12_MCP_AGENT_INTEGRATION.md), [ADR-004](docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md)) |
+| Model Context Protocol (`2025-11-25`) | `MCPToolRegistry` (24 read-only инструмента, 6 Zero-PII ресурсов, 4 промпта, stdio `Content-Length`/NDJSON + Streamable HTTP) ([docs/12](docs/12_MCP_AGENT_INTEGRATION.md), [ADR-004](docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md)) |
 | Сравнение опенсорс-решений 2026 (`hh-bot`, `hh-applicant-tool`, `job-autopilot`, `applymate-jobcopilot`, `job-application-bot`) | Локальный Web Control Center + совмещённый `/mcp`, stdlib Telegram HITL-бот, 2-stage `api.hh.ru`, одношаговые лаунчеры ([docs/13](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)) |
 
 ## Быстрый старт
@@ -172,10 +172,11 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 
 | Переменная | Назначение |
 |---|---|
-| `HH_ACCESS_TOKEN` | Опциональный OAuth 2.0 токен `api.hh.ru` (для публичного поиска не обязателен, но `api.hh.ru` может отвечать `403` на отдельных IP) |
+| `HH_ACCESS_TOKEN` | OAuth 2.0 токен аккредитованного приложения `api.hh.ru` (с 15.12.2025 закрыт соискательский API, с 04.2026 неавторизованный поиск возвращает `403`) |
 | `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` | Опциональный OpenAI-совместимый провайдер или локальная Ollama; без них работает `LocalHeuristicLLMProvider` |
-| `TG_BOT_TOKEN` / `TG_ADMIN_CHAT_ID` | Токен бота и ID единственного администратора для `TelegramNotifier` и `TelegramInteractiveBot` |
+| `TG_BOT_TOKEN` / `TG_ADMIN_CHAT_ID` / `TG_ADMIN_USER_ID` | Токен бота, чат и (опционально) ID пользователя-администратора для защиты от нажатий в группах |
 | `HH_AGENT_MCP_TOKEN` | Обязательный Bearer-токен при не-loopback привязке `mcp-serve --transport http` или `serve` (включая Docker `--host 0.0.0.0`) |
+| `HH_AGENT_CONFIG_FILE` | Путь к TOML-политике для Docker Compose (по умолчанию `../config/config.example.toml`) |
 | `HH_AGENT_POLICY` / `HH_AGENT_PROFILE` / `HH_AGENT_DB` | Переопределение путей политики, профиля и SQLite БД для `hh-agent-web` |
 
 Шаблон политики: [`config/config.example.toml`](config/config.example.toml), шаблон `.env`: [`.env.example`](.env.example).
@@ -186,9 +187,9 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 
 | Поверхность | Адрес / транспорт | Ключевые возможности и защита |
 |---|---|---|
-| **Web Control Center** (`hh-agent-web`) | `http://127.0.0.1:8787/` | 6 вкладок Career OS (`Mission & Queue`, `Kanban & Funnel`, `Multi-Source Ingest`, `Twin, ATS & Recourse`, `Interview Prep & Chat`, `Profile, Import & System`); строгий CSP без inline `<script>`, без `innerHTML`, `X-HH-Agent-CSRF`, `Origin` guard, fail-closed Bearer и разблокировка в `sessionStorage` |
-| **MCP-сервер** (`hh-agent-mcp` или `/mcp`) | `stdio` (`Content-Length` / NDJSON) и Streamable HTTP (`POST/DELETE /mcp`) | MCP `2025-11-25`: **21 read-only инструмент**, 6 Zero-PII ресурсов (`hh-agent://...`), шаблон `hh-agent://slots/{resume_id}`, 4 промпта, `GET /health`, `GET /.well-known/agent.json` |
-| **Telegram HITL Bot** (`bot-telegram`) | Bot API long-polling (`urllib`) | Команды `/start`, `/help`, `/stats`, `/queue`, `/profile`, `/approve`, `/reject`, пересылка постов/ссылок `hh.ru`; строгий фильтр `TG_ADMIN_CHAT_ID` и одноразовые nonce (`hmac.compare_digest`) |
+| **Web Control Center** (`hh-agent-web`) | `http://127.0.0.1:8787/` | 6 вкладок Career OS (`Mission & Queue`, `Kanban & Funnel`, `Multi-Source Ingest`, `Twin, ATS & Recourse`, `Interview Prep & Chat`, `Profile, Import & System`); строгий CSP без inline `<script>`, без `innerHTML`, проверка `Host` (`421` против DNS-rebinding), `Origin`, Unicode-safe `X-HH-Agent-CSRF`, двухшаговый HITL и fail-closed Bearer в `sessionStorage` |
+| **MCP-сервер** (`hh-agent-mcp` или `/mcp`) | `stdio` (`Content-Length` / NDJSON) и Streamable HTTP (`POST/DELETE /mcp`) | MCP `2025-11-25`: **24 read-only инструмента**, 6 Zero-PII ресурсов (`hh-agent://...`), шаблон `hh-agent://slots/{resume_id}`, 4 промпта, `GET /mcp -> 405`, валидация `Mcp-Session-Id` (`404`), без JSON-RPC batch (`400`), `GET /health`, `GET /.well-known/agent.json` |
+| **Telegram HITL Bot** (`bot-telegram`) | Bot API long-polling (`urllib`) | Команды `/start`, `/help`, `/stats`, `/queue`, `/profile`, `/approve`, `/reject`, пересылка постов/фото (`caption`) и ссылок `hh.ru`; проверка `TG_ADMIN_CHAT_ID` / `TG_ADMIN_USER_ID`, запрет approval в группах и `_poll_lock` |
 
 ## Цифры, которые можно проверить
 
@@ -196,10 +197,10 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 
 | Метрика | Значение | Проверка / источник |
 |---|---|---|
-| Автотесты `pytest` | **104 passed** (0 skips) | `pytest -v` |
+| Автотесты `pytest` | **112 passed** (0 skips) | `pytest -v` |
 | Read-only MCP-инструменты | **24** (`6` ресурсов, `4` промпта) | `python -m hh_agent mcp-tools` / `C-42`–`C-52` |
-| Реестр проверяемых утверждений | **73** (`C-01`–`C-73`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
-| Техническая документация | **19** (`15` глав + `4` ADR) | [`docs/README.md`](docs/README.md) |
+| Реестр проверяемых утверждений | **83** (`C-01`–`C-83`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
+| Техническая документация | **20** (`16` глав + `4` ADR) | [`docs/README.md`](docs/README.md) |
 | Обязательные runtime-зависимости | **0** (чистый Python 3.12+ stdlib) | [`pyproject.toml`](pyproject.toml) / `ADR-003` |
 | Песочница `n=20, K=5` (фикстуры) | nDCG@5 `0.845 → 1.000`, экономия LLM-вызовов `35.0%` | `python -m hh_agent eval-sandbox` |
 | Адаптация резюме (фикстура) | ATS `8.51 / 10` (`osint_fintech_fresh`) | `python -m hh_agent adapt-resume --vacancy-id osint_fintech_fresh` |
@@ -210,7 +211,7 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 |---|---|---|
 | 16-state ACID FSM, Merkle, `Notary OFF == ON`, `MandateAuthority` | проверено в CI | `pytest` + AST-проверка `tests/test_compliance_ast.py` |
 | 8-Reader Twin, Zero-Fabrication ATS, Web UI + MCP | проверено в CI | Оффлайн-тесты на фикстурах и локальном loopback-сервере |
-| Доступность публичного `api.hh.ru` без OAuth | зависит от IP/сети | При `HTTP 403` / CAPTCHA выставляется `challenge_or_forbidden` (без обхода) |
+| Доступность `api.hh.ru` без OAuth | закрыто (`HTTP 403` с 04.2026) | Нужен `HH_ACCESS_TOKEN` аккредитованного приложения; без него система честно падает в `challenge_or_forbidden` (без обхода) |
 | Статистика живого найма и конверсий на `hh.ru` | не заявляется | Все числа витрины и симулятора — синтетические фикстуры |
 | Скрытые boolean-фильтры / позиция в очереди судьи | `not_checked` | Недоступно снаружи `hh.ru` |
 | Обход CAPTCHA / антибота / спуфинг `User-Agent` | вне охвата | Принципиально запрещено (`tests/test_compliance_ast.py`) |
@@ -227,8 +228,8 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 | Может ли генератор резюме придумать опыт или цифры? | Нет. `ClaimVerifier` и `ZeroFabricationResumeAdapter` опираются только на `CandidateProfile.evidence_facts` и откатывают неподтверждённые утверждения. | [ADR-003](docs/adr/ADR-003-zero-runtime-deps-and-zero-fabrication.md) |
 | Есть ли обход CAPTCHA или эмуляция браузера? | Нет. На `403`/CAPTCHA система останавливает обработку (`PAUSED_HUMAN_ACTION`). Запрет проверяется AST-тестом в CI. | [SECURITY.md](SECURITY.md), `tests/test_compliance_ast.py` |
 | Что с персональными данными и 152-ФЗ? | `PIIRedactor` редактирует ФИО, email, телефон, хэндлы и ссылки до внешних LLM и до записи в Merkle-лог; `ru_cloud_only=true` режет зарубежные хосты; есть crypto-shredding. Обезличивание не равно полной анонимизации. | [SECURITY.md](SECURITY.md), [LIMITS.md](LIMITS.md) |
-| Зачем внешнему агенту MCP, если есть Web UI? | Через MCP `2025-11-25` любой агент (Claude Desktop, Cursor, VS Code, Antigravity, Codex) вызывает 21 read-only инструмент и читает 6 Zero-PII ресурсов без доступа к ПДн и праву отправки. | [docs/12](docs/12_MCP_AGENT_INTEGRATION.md), [ADR-004](docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md) |
-| Почему `sync-live` может вернуть `HTTP 403`? | Публичный поиск `api.hh.ru` ограничивает часть IP/регионов. Система не обходит ограничение и честно сообщает `challenge_or_forbidden`; Telegram-ingest и фикстуры продолжают работать локально. | [docs/13](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md) |
+| Зачем внешнему агенту MCP, если есть Web UI? | Через MCP `2025-11-25` любой агент (Claude Desktop, Cursor, VS Code, Antigravity, Codex) вызывает 24 read-only инструмента и читает 6 Zero-PII ресурсов без доступа к ПДн и праву отправки. | [docs/12](docs/12_MCP_AGENT_INTEGRATION.md), [ADR-004](docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md) |
+| Почему `sync-live` возвращает `HTTP 403`? | С 15.12.2025 закрыт соискательский API, с 04.2026 — и неавторизованный поиск `api.hh.ru`. Система не обходит ограничение и требует OAuth-токен аккредитованного приложения (`HH_ACCESS_TOKEN`); JD/Telegram/batch и фикстуры работают локально. | [LIMITS.md](LIMITS.md), [docs/13](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md) |
 | Зачем в Docker нужен `HH_AGENT_MCP_TOKEN`? | Контейнер слушает `--host 0.0.0.0`, поэтому срабатывает fail-closed защита не-loopback привязки: без Bearer-токена сервер отказывается стартовать. | [docs/13](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md) |
 
 ## Структура репозитория

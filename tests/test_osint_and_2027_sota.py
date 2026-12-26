@@ -28,10 +28,10 @@ from hh_agent.interfaces.protocol_2027 import build_a2a_agent_card, build_vc_cla
 
 
 def test_inn_checksum_fns() -> None:
-    assert inn_is_valid("7704084560") is True  # ФГБУ ЦСП ФМБА России
-    assert inn_is_valid("7704084561") is False
+    assert inn_is_valid("7700000016") is True  # синтетический валидный ИНН (контрольная сумма ФНС)
+    assert inn_is_valid("7700000017") is False
     assert inn_is_valid("not-digits") is False
-    assert published_inn("7704084560") is True
+    assert published_inn("7700000016") is True
     assert published_inn(None) is False
 
 
@@ -42,7 +42,7 @@ def test_employer_osint_distinguishes_deficit_ghost_and_fresh() -> None:
     engine = EmployerOSINTEngine()
 
     # Старая нишевая вакансия с 2 активными соседями -> CHRONIC_NICHE_DEFICIT + скрытый стек
-    csp = engine.analyze(by_id["osint_csp_bio"], vacs, inn="7704084560", now=now)
+    csp = engine.analyze(by_id["osint_csp_bio"], vacs, inn="7700000016", now=now)
     assert csp.ghost_status is GhostJobStatus.CHRONIC_NICHE_DEFICIT
     assert csp.recommended_tier is VacancyTier.TIER_S_SNIPER
     assert csp.open_vacancies_count == 3
@@ -149,7 +149,7 @@ def test_zero_pii_a2a_card_vc_bundle_and_new_mcp_tools() -> None:
     registry = MCPToolRegistry(policy=ApplicationPolicy(), profile=profile)
     osint_resp = registry.call_tool(
         "osint_employer",
-        {"target": raw_vacs[0], "all_vacancies": raw_vacs, "inn": "7704084560"},
+        {"target": raw_vacs[0], "all_vacancies": raw_vacs, "inn": "7700000016"},
     )
     assert osint_resp["ghost_status"] == "CHRONIC_NICHE_DEFICIT"
     rrf_resp = registry.call_tool("rank_vacancies_rrf", {"vacancies": raw_vacs})

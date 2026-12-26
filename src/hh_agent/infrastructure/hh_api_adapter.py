@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-import contextlib
+import email.utils
 import html
 import json
 import os
 import random
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,14 +48,35 @@ _HH_SCHEDULE_MAP: dict[str, str] = {
 
 
 def strip_hh_html(raw: str | None) -> str:
-    """Очищает HTML (`<highlighttext>`, `<p>`, `<li>`, `<br>`) и HTML-сущности из ответов api.hh.ru."""
+    """Очищает HTML (`<highlighttext>`, `<p>`, `<li>`, `<br>`) и потом декодирует сущности (сохраняет `&lt;b&gt;`)."""
     if not raw:
         return ""
-    text = html.unescape(raw)
-    text = re.sub(r"(?i)<br\s*/?>|</p>|</li>", "\n", text)
+    text = re.sub(r"(?i)<br\s*/?>|</p>|</li>", "\n", raw)
     text = _TAG_RE.sub(" ", text)
+    text = html.unescape(text)
     text = "\n".join(_WS_RE.sub(" ", line).strip() for line in text.splitlines())
     return _NEWLINE_RE.sub("\n\n", text).strip()
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Парсит заголовок `Retry-After` (секунды или RFC 7231 HTTP-date)."""
+    if not value:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    try:
+        return min(30.0, max(0.5, float(raw)))
+    except ValueError:
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        delta = (dt - datetime.now(UTC)).total_seconds()
+        return min(30.0, max(0.5, delta))
+    except (TypeError, ValueError):
+        return None
 
 
 def normalize_hh_work_format(item: dict) -> str:
@@ -93,9 +116,13 @@ class TokenStore:
 
     def save(self, token: TokenData) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(asdict(token), ensure_ascii=False), encoding="utf-8")
+        payload = json.dumps(asdict(token), ensure_ascii=False)
         if os.name != "nt":
-            os.chmod(self._path, 0o600)
+            fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+        else:
+            self._path.write_text(payload, encoding="utf-8")
 
 
 def require_token(store: TokenStore, now: float | None = None) -> TokenData:
@@ -107,7 +134,7 @@ def require_token(store: TokenStore, now: float | None = None) -> TokenData:
 
 
 class TokenBucketRateLimiter:
-    """Простой потокобезопасный (single-process) Token Bucket с безопасным джиттером."""
+    """Потокобезопасный Token Bucket с безопасным джиттером (сон выполняется вне lock)."""
 
     def __init__(self, rps: float = 1.0, burst: int = 2, jitter_seconds: float = 0.15) -> None:
         self.rps = max(0.05, rps)
@@ -115,21 +142,26 @@ class TokenBucketRateLimiter:
         self.tokens = float(self.capacity)
         self.jitter_seconds = max(0.0, jitter_seconds)
         self._last_refill = time.monotonic()
+        self._lock = threading.Lock()
 
     def acquire(self) -> None:
-        now = time.monotonic()
-        elapsed = now - self._last_refill
-        self.tokens = min(float(self.capacity), self.tokens + elapsed * self.rps)
-        self._last_refill = now
-        if self.tokens < 1.0:
-            wait = (1.0 - self.tokens) / self.rps
-            if self.jitter_seconds > 0:
-                wait += random.uniform(0.0, self.jitter_seconds)
+        wait = 0.0
+        with self._lock:
+            now = time.monotonic()
+            elapsed = now - self._last_refill
+            self.tokens = min(float(self.capacity), self.tokens + elapsed * self.rps)
+            self._last_refill = now
+            if self.tokens < 1.0:
+                deficit = 1.0 - self.tokens
+                wait = deficit / self.rps
+                if self.jitter_seconds > 0:
+                    wait += random.uniform(0.0, self.jitter_seconds)
+                # Резервируем слот впереди, чтобы параллельные потоки не пробили RPS
+                self.tokens -= 1.0
+            else:
+                self.tokens -= 1.0
+        if wait > 0.0:
             time.sleep(wait)
-            self.tokens = 0.0
-            self._last_refill = time.monotonic()
-        else:
-            self.tokens -= 1.0
 
 
 class FixtureVacancySource:
@@ -155,7 +187,7 @@ class OfficialHHApiClient:
     def __init__(
         self,
         access_token: str | None,
-        hh_user_agent: str = "hh-agent/1.2.0 (contact: local-user@example.invalid)",
+        hh_user_agent: str = "hh-agent/1.3.0 (contact: local-user@example.invalid)",
         rate_limiter: TokenBucketRateLimiter | None = None,
         max_retries: int = 3,
     ) -> None:
@@ -199,10 +231,9 @@ class OfficialHHApiClient:
                 if exc.code in {429, 500, 502, 503, 504} and attempt < self.max_retries - 1:
                     wait = min(16.0, (2 ** attempt) + random.uniform(0.1, 0.5))
                     if exc.code == 429 and exc.headers is not None:
-                        ra = exc.headers.get("Retry-After")
-                        if ra is not None:
-                            with contextlib.suppress(ValueError):
-                                wait = min(30.0, max(0.5, float(ra)))
+                        parsed_ra = _parse_retry_after(exc.headers.get("Retry-After"))
+                        if parsed_ra is not None:
+                            wait = parsed_ra
                     time.sleep(wait)
                     last_err = exc
                     continue

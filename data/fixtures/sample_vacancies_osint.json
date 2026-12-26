@@ -2,7 +2,7 @@
   {
     "vacancy_id": "osint_csp_bio",
     "employer_id": "emp_csp_fmba_03",
-    "employer_name": "ФГБУ ЦСП ФМБА России",
+    "employer_name": "ФГБУ БиоМед Пример",
     "title": "Биоинформатик-программист",
     "area": "Москва",
     "work_format": "office",
@@ -19,7 +19,7 @@
   {
     "vacancy_id": "osint_csp_data",
     "employer_id": "emp_csp_fmba_03",
-    "employer_name": "ФГБУ ЦСП ФМБА России",
+    "employer_name": "ФГБУ БиоМед Пример",
     "title": "Lead data platform developer",
     "area": "Москва",
     "work_format": "hybrid",
@@ -36,7 +36,7 @@
   {
     "vacancy_id": "osint_csp_senior",
     "employer_id": "emp_csp_fmba_03",
-    "employer_name": "ФГБУ ЦСП ФМБА России",
+    "employer_name": "ФГБУ БиоМед Пример",
     "title": "Старший биоинформатик",
     "area": "Москва",
     "work_format": "office",
