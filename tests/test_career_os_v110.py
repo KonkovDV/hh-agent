@@ -165,6 +165,32 @@ def test_career_os_web_jd_ingest_prep_pack_mock_eval_and_clarifications(tmp_path
         vid = json.loads(body_jd)["vacancy_id"]
         assert vid.startswith("jd_")
 
+        # Браузерный hh.ru ingest: URL + текст без явного title -> реальный numeric ID и AWAITING_APPROVAL
+        st_hh_url, _, body_hh_url = _http_call(
+            f"{base}/api/ingest/jd",
+            method="POST",
+            body={
+                "url": "https://hh.ru/vacancy/123456789",
+                "description": (
+                    "Senior Python Backend Developer\n"
+                    "Компания: ВекторТех\n"
+                    "Удаленка, 280-350к net.\n"
+                    "Требования: Python, FastAPI, PostgreSQL, Docker."
+                ),
+            },
+            headers=hdrs,
+        )
+        assert st_hh_url == 200
+        hh_res = json.loads(body_hh_url)
+        assert hh_res["vacancy_id"] == "123456789"
+        assert hh_res["state"] == "AWAITING_APPROVAL"
+        st_st, _, body_st = _http_call(f"{base}/api/state")
+        assert st_st == 200
+        assert any(
+            it["vacancy_id"] == "123456789" and it["hh_url"] == "https://hh.ru/vacancy/123456789"
+            for it in json.loads(body_st)["review_items"]
+        )
+
         st_prep, _, body_prep = _http_call(
             f"{base}/api/prep/pack",
             method="POST",

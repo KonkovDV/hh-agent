@@ -7,6 +7,7 @@ import re
 import threading
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -188,6 +189,28 @@ def test_dotenv_bootstrap_and_zero_fabrication_resume_import(
     reloaded = load_candidate_profile(saved)
     assert reloaded.candidate_id == "cand_test_md"
     assert len(reloaded.evidence_facts) == len(prof_md.evidence_facts)
+
+    # Zero-Fabrication импорт Word (.docx, экспорт hh.ru) без внешних зависимостей
+    docx_file = tmp_path / "hh_resume.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        '<w:p><w:r><w:t># Тест Кандидат — Senior Python Developer</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>Проживает: Санкт-Петербург</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>Опыт работы 6 лет</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>Желаемая зарплата: 280 000 ₽</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>- Разработал высоконагруженные сервисы на Python, FastAPI и PostgreSQL.</w:t></w:r></w:p>'
+        '</w:body></w:document>'
+    )
+    with zipfile.ZipFile(docx_file, "w") as zf:
+        zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+    prof_docx = import_resume_to_profile(docx_file, candidate_id="cand_test_docx")
+    assert prof_docx.city == "Санкт-Петербург"
+    assert prof_docx.total_years_experience == 6.0
+    assert prof_docx.resume_slots[0].desired_salary_rub == 280000
+    assert "python" in prof_docx.resume_slots[0].key_skills
+    assert len(prof_docx.evidence_facts) >= 1
+    assert all(f.verification_status is VerificationLevel.SELF_DECLARED for f in prof_docx.evidence_facts)
 
 
 def test_hh_client_two_stage_hydration_and_health_check(monkeypatch: pytest.MonkeyPatch) -> None:

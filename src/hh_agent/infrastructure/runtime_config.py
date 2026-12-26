@@ -7,6 +7,8 @@ import os
 import re
 import shutil
 import tomllib
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,7 +28,12 @@ from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider, Ope
 
 _ENV_LINE_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 _YEARS_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:лет|года|год|years?|yrs?)", re.IGNORECASE)
-_CITY_LINE_RE = re.compile(r"(?:город|city|локация|location)\s*[:\-—]\s*([А-Яа-яЁёA-Za-z\- ]{2,40})", re.IGNORECASE)
+_CITY_LINE_RE = re.compile(r"(?:город|city|локация|location|проживает)\s*[:\-—]?\s*([А-Яа-яЁёA-Za-z\- ]{2,40})", re.IGNORECASE)
+_SALARY_LINE_RE = re.compile(
+    r"(?:желаемая\s+зарплата|ожидания\s+по\s+зп|зарплата)\s*[:\-—]?\s*(\d{2,3}[\s_]?\d{3})",
+    re.IGNORECASE,
+)
+_MAX_DOCX_XML_BYTES = 10 * 1024 * 1024
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _TG_RE = re.compile(r"@[A-Za-z0-9_]{4,32}")
 _PHONE_RE = re.compile(r"\+?\d[\d\s()\-]{8,20}\d")
@@ -343,6 +350,10 @@ def import_resume_text_to_profile(
     city = city_match.group(1).strip() if city_match else "Москва"
     years_match = _YEARS_RE.search(raw)
     years = float(years_match.group(1).replace(",", ".")) if years_match else 0.0
+    salary_match = _SALARY_LINE_RE.search(raw)
+    desired_salary = (
+        int(re.sub(r"[\s_]", "", salary_match.group(1))) if salary_match else None
+    )
     email_match = _EMAIL_RE.search(raw)
     phone_match = _PHONE_RE.search(raw)
     tg_match = _TG_RE.search(raw)
@@ -390,7 +401,7 @@ def import_resume_text_to_profile(
         experience_variant_ids=(variant.variant_id,),
         key_skills=skills,
         work_format="remote",
-        desired_salary_rub=None,
+        desired_salary_rub=desired_salary,
         updated_at=datetime.now(UTC),
     )
     return CandidateProfile(
@@ -411,15 +422,39 @@ def import_resume_text_to_profile(
     )
 
 
+def extract_docx_text(source_path: str | Path) -> str:
+    """Извлекает текст из `.docx` (Word, экспорт hh.ru) чистым Python stdlib с лимитом от zip-bomb."""
+    with zipfile.ZipFile(source_path, "r") as zf:
+        info = zf.getinfo("word/document.xml")
+        if info.file_size > _MAX_DOCX_XML_BYTES:
+            raise ValueError("DOCX word/document.xml превышает лимит безопасности 10 МБ")
+        raw_xml = zf.read(info)
+        if len(raw_xml) > _MAX_DOCX_XML_BYTES:
+            raise ValueError("DOCX word/document.xml превышает лимит безопасности 10 МБ")
+    root = ET.fromstring(raw_xml)
+    paragraphs: list[str] = []
+    for elem in root.iter():
+        if elem.tag.endswith("}p"):
+            runs = [node.text for node in elem.iter() if node.tag.endswith("}t") and node.text]
+            line = "".join(runs).strip()
+            if line:
+                paragraphs.append(line)
+    return "\n".join(paragraphs)
+
+
 def import_resume_to_profile(
     source_path: str | Path,
     *,
     candidate_id: str = "cand_local_001",
 ) -> CandidateProfile:
-    """Zero-Fabrication импорт резюме из файла (hh.ru JSON / Markdown / TXT) в `CandidateProfile`."""
+    """Zero-Fabrication импорт резюме из файла (hh.ru JSON / DOCX / Markdown / TXT) в `CandidateProfile`."""
     path = Path(source_path)
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
+        raw = extract_docx_text(path)
+        return import_resume_text_to_profile(raw, fmt="text", candidate_id=candidate_id)
     raw = path.read_text(encoding="utf-8")
-    fmt = "json" if path.suffix.lower() == ".json" else "text"
+    fmt = "json" if suffix == ".json" else "text"
     return import_resume_text_to_profile(raw, fmt=fmt, candidate_id=candidate_id)
 
 

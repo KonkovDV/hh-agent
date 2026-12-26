@@ -17,6 +17,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -53,6 +54,7 @@ from hh_agent.application.market_intelligence import (
     compute_salary_quartiles,
 )
 from hh_agent.application.mirror_judge import MirrorHHJudge
+from hh_agent.application.nlp_guard import extract_positive_tech_terms
 from hh_agent.application.online_quota import ActionableRecourseEngine
 from hh_agent.application.pipeline import ApplicationPipeline
 from hh_agent.application.precision_strategy import (
@@ -66,7 +68,7 @@ from hh_agent.application.radar_tools import (
     VacancyRedFlagDetector,
 )
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
-from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import (
     HHAgentError,
@@ -79,6 +81,7 @@ from hh_agent.domain.models import (
     ApplicationState,
     CandidateProfile,
     ChatQuestion,
+    SalaryRange,
     SearchQuerySpec,
     Vacancy,
     utc_now,
@@ -667,10 +670,12 @@ _DASHBOARD_JS: Final = """(() => {
   document.getElementById("btn-jd-ingest").addEventListener("click", async () => {
     try {
       const res = await apiPost("/api/ingest/jd", {
+        url: document.getElementById("jd-url").value,
         title: document.getElementById("jd-title").value,
         employer_name: document.getElementById("jd-employer").value,
         area: document.getElementById("jd-area").value,
         work_format: document.getElementById("jd-format").value,
+        salary_text: document.getElementById("jd-salary").value,
         description: document.getElementById("jd-desc").value,
       });
       document.getElementById("ingest-out").textContent = JSON.stringify(res, null, 2);
@@ -844,30 +849,32 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div id="kanban-board" class="kanban"></div></section>'
         # Tab 3: Multi-Source Ingest
         '<section id="panel-ingest" class="panel"><h2>Multi-Source Ingest</h2><div class="grid">'
-        '<div class="card"><h3>Публичный поиск api.hh.ru (2-stage)</h3>'
+        '<div class="card"><h3>Вакансия с hh.ru из браузера (URL + Ctrl+C)</h3>'
+        '<label for="jd-url">Ссылка hh.ru/vacancy/... (опционально)</label><input id="jd-url" placeholder="https://hh.ru/vacancy/123456789">'
+        '<label for="jd-title">Должность (автоопределение, если пусто)</label><input id="jd-title" placeholder="Senior Python Backend">'
+        '<label for="jd-employer">Компания (опционально)</label><input id="jd-employer" placeholder="Acme Tech">'
+        '<label for="jd-area">Город</label><input id="jd-area" value="Москва">'
+        '<label for="jd-format">Формат</label><select id="jd-format"><option value="remote">remote</option>'
+        '<option value="hybrid">hybrid</option><option value="office">office</option></select>'
+        '<label for="jd-salary">Зарплата (опционально, напр. 250-350к net)</label><input id="jd-salary" placeholder="250-350к net">'
+        '<label for="jd-desc">Скопированный текст вакансии</label><textarea id="jd-desc" placeholder="Ctrl+A -> Ctrl+C со страницы вакансии hh.ru или JD с сайта..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-jd-ingest">Оценить вакансию</button></div></div>'
+        '<div class="card"><h3>Вставка поста из Telegram</h3>'
+        '<label for="tg-channel">Канал</label><input id="tg-channel" value="@python_jobs_ru">'
+        '<label for="tg-text">Текст вакансии</label><textarea id="tg-text" placeholder="Вставьте текст вакансии..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-tg-ingest">Разобрать и оценить</button></div></div>'
+        '<div class="card"><h3>Пакетный разбор (---)</h3>'
+        '<label for="batch-channel">Источник / канал</label><input id="batch-channel" value="@batch_jobs">'
+        '<label for="batch-text">Несколько вакансий через строку ---</label>'
+        '<textarea id="batch-text" placeholder="Вакансия 1...&#10;---&#10;Вакансия 2..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-batch-ingest">Разобрать пакет (A–F)</button></div></div>'
+        '<div class="card"><h3>Поиск api.hh.ru (требует HH_ACCESS_TOKEN с 04.2026)</h3>'
         '<label for="hh-query">Запрос</label><input id="hh-query" value="Python FastAPI">'
         '<label for="hh-area">area ID (1=Москва, 2=СПб)</label><input id="hh-area" value="1">'
         '<label for="hh-per-page">Вакансий за запрос</label><input id="hh-per-page" type="number" min="1" max="50" value="5">'
         '<label for="hh-hydrate">Догрузить полных карточек</label><input id="hh-hydrate" type="number" min="0" max="20" value="3">'
         '<div class="row"><button type="button" class="primary" id="btn-hh-live">Загрузить из api.hh.ru</button>'
         '<button type="button" id="btn-demo-seed-2">Демо-фикстуры</button></div></div>'
-        '<div class="card"><h3>Вставка поста из Telegram</h3>'
-        '<label for="tg-channel">Канал</label><input id="tg-channel" value="@python_jobs_ru">'
-        '<label for="tg-text">Текст вакансии</label><textarea id="tg-text" placeholder="Вставьте текст вакансии..."></textarea>'
-        '<div class="row"><button type="button" class="primary" id="btn-tg-ingest">Разобрать и оценить</button></div></div>'
-        '<div class="card"><h3>Прямая вставка JD (сайт компании / почта)</h3>'
-        '<label for="jd-title">Должность</label><input id="jd-title" placeholder="Senior Python Backend">'
-        '<label for="jd-employer">Компания</label><input id="jd-employer" placeholder="Acme Tech">'
-        '<label for="jd-area">Город</label><input id="jd-area" value="Москва">'
-        '<label for="jd-format">Формат</label><select id="jd-format"><option value="remote">remote</option>'
-        '<option value="hybrid">hybrid</option><option value="office">office</option></select>'
-        '<label for="jd-desc">Описание вакансии</label><textarea id="jd-desc" placeholder="Требования и задачи..."></textarea>'
-        '<div class="row"><button type="button" class="primary" id="btn-jd-ingest">Оценить JD</button></div></div>'
-        '<div class="card"><h3>Пакетный разбор (---)</h3>'
-        '<label for="batch-channel">Источник / канал</label><input id="batch-channel" value="@batch_jobs">'
-        '<label for="batch-text">Несколько вакансий через строку ---</label>'
-        '<textarea id="batch-text" placeholder="Вакансия 1...&#10;---&#10;Вакансия 2..."></textarea>'
-        '<div class="row"><button type="button" class="primary" id="btn-batch-ingest">Разобрать пакет (A–F)</button></div></div>'
         '</div><pre id="ingest-out"></pre></section>'
         # Tab 4: Twin, ATS & Recourse
         '<section id="panel-twin" class="panel"><h2>8-Reader Digital Twin, ATS и Actionable Recourse</h2>'
@@ -1085,22 +1092,61 @@ class _DashboardRuntime:
         }
 
 
+_HH_VAC_URL_RE: Final = re.compile(r"https?://(?:[a-z]+\.)?hh\.ru/vacancy/(\d+)", re.IGNORECASE)
+
+
 def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
     title = str(body.get("title") or "").strip()
-    employer_name = str(body.get("employer_name") or "Не указан").strip()
-    area = str(body.get("area") or "Москва").strip()
-    work_format = str(body.get("work_format") or "remote").strip().lower()
-    if work_format not in {"remote", "hybrid", "office", "field"}:
-        work_format = "remote"
+    employer_name = str(body.get("employer_name") or "").strip()
+    area = str(body.get("area") or "").strip()
+    work_format = str(body.get("work_format") or "").strip().lower()
     desc = str(body.get("description") or body.get("raw_text") or "").strip()
-    if not title or not desc:
+    url_raw = str(body.get("url") or body.get("hh_url") or "").strip()
+    salary_text = str(body.get("salary_text") or "").strip()
+    if not desc:
         raise ValueError("title and description are required")
-    digest = hashlib.sha256(f"{title}|{employer_name}|{desc}".encode()).hexdigest()
-    vid = safe_slug(f"jd_{digest[:12]}", "vacancy_id")
+
+    combined_for_parse = "\n".join(p for p in (title, salary_text, desc) if p)
+    parsed = TelegramVacancyParser().parse_raw_post(combined_for_parse, channel="browser_hh").vacancy
+    if not title:
+        title = parsed.title
+    if not employer_name:
+        employer_name = parsed.employer_name if parsed.employer_name != "browser_hh" else "Не указан"
+    if not area:
+        area = parsed.area or "Москва"
+    if work_format not in {"remote", "hybrid", "office", "field"}:
+        work_format = parsed.work_format
+
+    hh_match = _HH_VAC_URL_RE.search(url_raw) or _HH_VAC_URL_RE.search(desc)
+    if hh_match:
+        vid = safe_slug(hh_match.group(1), "vacancy_id")
+        resp_url: str | None = None
+    else:
+        digest = hashlib.sha256(f"{title}|{employer_name}|{desc}".encode()).hexdigest()
+        vid = safe_slug(f"jd_{digest[:12]}", "vacancy_id")
+        resp_url = url_raw if url_raw.startswith(("https://", "http://")) else None
+
     emp_digest = hashlib.sha256(employer_name.casefold().encode()).hexdigest()[:10]
     emp_id = safe_slug(f"emp_jd_{emp_digest}", "employer_id")
-    resp_url_raw = str(body.get("url") or "").strip()
-    resp_url = resp_url_raw if resp_url_raw.startswith(("https://", "http://")) else None
+
+    raw_skills = body.get("key_skills")
+    if isinstance(raw_skills, list) and any(str(s).strip() for s in raw_skills):
+        skills = tuple(str(s).strip() for s in raw_skills if str(s).strip())
+    else:
+        skills = tuple(sorted(extract_positive_tech_terms(f"{title}\n{desc}", KNOWN_TECH_TERMS, SYNONYM_MAP)))
+
+    sal_from_raw = body.get("salary_from")
+    sal_to_raw = body.get("salary_to")
+    if sal_from_raw is not None or sal_to_raw is not None:
+        salary: SalaryRange | None = SalaryRange(
+            from_amount=int(sal_from_raw) if sal_from_raw not in (None, "") else None,
+            to_amount=int(sal_to_raw) if sal_to_raw not in (None, "") else None,
+            currency=str(body.get("salary_currency") or "RUR").upper(),
+            gross=bool(body.get("salary_gross", False)),
+        )
+    else:
+        salary = parsed.salary
+
     return Vacancy(
         vacancy_id=vid,
         employer_id=emp_id,
@@ -1109,9 +1155,10 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
         area=area,
         work_format=work_format,
         professional_role=title,
-        key_skills=(),
+        key_skills=skills,
         description=desc,
         published_at=utc_now(),
+        salary=salary,
         response_url=resp_url,
     )
 
