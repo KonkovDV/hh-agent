@@ -29,6 +29,7 @@ _site/
 # Secrets & local overrides
 .env
 .env.local
+config/config.local.toml
 config/policy.local.json
 data/private/
 

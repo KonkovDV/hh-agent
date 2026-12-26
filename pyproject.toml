@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hh-agent"
-version = "0.10.0"
+version = "1.0.0"
 description = "Архитектура и комплаентный MVP-скелет системы интеллектуальных автооткликов на hh.ru (модели 2026–2028)"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -38,6 +38,7 @@ dev = ["pytest>=8.0", "ruff>=0.11", "mypy>=1.15"]
 [project.scripts]
 hh-agent = "hh_agent.interfaces.cli:main"
 hh-agent-mcp = "hh_agent.interfaces.mcp_server:main_cli"
+hh-agent-web = "hh_agent.interfaces.web_dashboard:main_cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]

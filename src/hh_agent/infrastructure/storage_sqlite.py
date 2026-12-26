@@ -323,6 +323,46 @@ class SQLiteStateRepository:
         )
         self._conn.commit()
 
+    def get_vacancy(self, vacancy_id: str) -> Vacancy | None:
+        from .loaders import vacancy_from_dict
+
+        row = self._conn.execute(
+            """
+            SELECT vacancy_id, salary_from, salary_to, salary_currency, salary_gross, raw_json
+            FROM vacancies
+            WHERE vacancy_id = ?
+            """,
+            (vacancy_id,),
+        ).fetchone()
+        if row is None or not row["raw_json"]:
+            return None
+        try:
+            payload = json.loads(str(row["raw_json"]))
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        if "salary" not in payload and (row["salary_from"] is not None or row["salary_to"] is not None):
+            payload["salary"] = {
+                "from_amount": row["salary_from"],
+                "to_amount": row["salary_to"],
+                "currency": row["salary_currency"] or "RUR",
+                "gross": bool(row["salary_gross"]),
+            }
+        return vacancy_from_dict(payload)
+
+    def list_vacancies(self, limit: int = 100) -> list[Vacancy]:
+        rows = self._conn.execute(
+            "SELECT vacancy_id FROM vacancies WHERE raw_json IS NOT NULL ORDER BY ingested_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        result: list[Vacancy] = []
+        for row in rows:
+            vac = self.get_vacancy(str(row["vacancy_id"]))
+            if vac is not None:
+                result.append(vac)
+        return result
+
     def _row_to_application(self, row: sqlite3.Row) -> ApplicationRecord:
         return ApplicationRecord(
             vacancy_id=row["vacancy_id"],

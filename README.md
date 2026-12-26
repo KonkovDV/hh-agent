@@ -1,4 +1,4 @@
-# hh-agent — Архитектура и комплаентный Co-Pilot для hh.ru (`v0.10.0`)
+# hh-agent — Архитектура и комплаентный Co-Pilot для hh.ru (`v1.0.0`)
 
 [![CI](https://github.com/KonkovDV/hh-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/KonkovDV/hh-agent/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/KonkovDV/hh-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/KonkovDV/hh-agent/actions/workflows/codeql.yml)
@@ -18,7 +18,7 @@
 
 ```mermaid
 flowchart TD
-    I["Interfaces (CLI / 21 MCP Tools / A2A / SARIF 2.1.0 / in-toto v1)"] --> A["Application (Pipeline / Scoring / Mirror Judge / 8-Reader Twin / Strategy / ATS / Prep / OSINT)"]
+    I["Interfaces (Web UI / CLI / Telegram HITL / 21 MCP Tools / A2A / SARIF / in-toto)"] --> A["Application (Pipeline / Scoring / Mirror Judge / 8-Reader Twin / Strategy / ATS / Prep / OSINT)"]
     S["Safety (Notary OFF==ON / Mandate+Outbox / JCS+Merkle / SSRF / Prompt Guard / Pacing)"] --> D["Domain (Models / 16-State FSM / Ports / INN / Progressive NDFL)"]
     A --> D
     A --> S
@@ -26,9 +26,19 @@ flowchart TD
     A --> INF
 ```
 
-## Быстрый старт (Windows PowerShell / Linux / macOS)
+## Быстрый старт в рабочем режиме (`v1.0.0`)
 
-Установка для разработки и проверок:
+Одношаговый запуск локального **Web Control Center** (5 вкладок + совмещённый `/mcp` на одной SQLite WAL БД):
+
+```powershell
+# Windows (или двойной клик по start.bat)
+.\start.ps1 -SeedDemo
+
+# Linux / macOS
+./start.sh
+```
+
+Пошаговая установка для разработки и проверок:
 
 ```powershell
 python -m pip install -e ".[dev]"
@@ -63,13 +73,22 @@ $env:PYTHONPATH="src"; python -m hh_agent chat-draft --question "Расскаж�
 $env:PYTHONPATH="src"; python -m hh_agent stats --db outputs/demo.db
 $env:PYTHONPATH="src"; python -m hh_agent approve --vacancy-id vac_001 --db outputs/demo.db --review-dir outputs/review_queue
 
-# 6. MCP-сервер (21 инструмент, Resources, Prompts, stdio + Streamable HTTP, v0.10.0)
+# 6. MCP-сервер (21 инструмент, Resources, Prompts, stdio + Streamable HTTP)
 $env:PYTHONPATH="src"; python -m hh_agent mcp-tools
 $env:PYTHONPATH="src"; python -m hh_agent mcp-serve --transport stdio --db outputs/demo.db
 $env:PYTHONPATH="src"; python -m hh_agent mcp-serve --transport http --host 127.0.0.1 --port 8765
 $env:PYTHONPATH="src"; python -m hh_agent mcp-config --client claude-desktop
 # Или выделенный скрипт после pip install -e .:
 hh-agent-mcp --transport stdio
+
+# 6b. Живой рабочий режим (v1.0.0): bootstrap, импорт резюме, live sync, Web UI + MCP, Telegram HITL
+$env:PYTHONPATH="src"; python -m hh_agent init
+$env:PYTHONPATH="src"; python -m hh_agent import-resume --file path/to/resume.json --out data/private/candidate_profile.json
+$env:PYTHONPATH="src"; python -m hh_agent doctor --live --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
+$env:PYTHONPATH="src"; python -m hh_agent sync-live --query "Python FastAPI" --area 1 --per-page 20 --hydrate 8 --db outputs/hh_agent.db
+$env:PYTHONPATH="src"; python -m hh_agent serve --with-mcp --open-browser --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
+$env:PYTHONPATH="src"; python -m hh_agent bot-telegram --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
+# Примечание: в deploy/docker-compose.yml сервис hh-agent-web слушает --host 0.0.0.0 — задайте HH_AGENT_MCP_TOKEN в .env.
 
 # 7. Хэш-цепочка, Merkle, SARIF 2.1.0, in-toto v1, безопасный CSV, очистка 152-ФЗ
 $env:PYTHONPATH="src"; python -m hh_agent verify-audit --db outputs/demo.db
@@ -118,8 +137,9 @@ python scripts/lint_claims.py _site
 - [09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md](docs/09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md) — 14 закрытых швов и формальные гарантии (`ACID`, Zero-PII, crypto-shredding, Discounted Bandit, Conformal Prediction, Wilson CI, холдинги).
 - [10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md](docs/10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md) — разбор «К Собесу!» и смежных сервисов Product Radar (`v0.8.0`).
 - [11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md](docs/11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) — 5 структурных законов движка hh.ru, математика мультипликативной выживаемости и цифровой двойник 8 читателей (`v0.9.0`).
-- [12_MCP_AGENT_INTEGRATION.md](docs/12_MCP_AGENT_INTEGRATION.md) — подключение внешних ИИ-агентов через MCP (`2025-11-25`, stdio `Content-Length`/NDJSON, Streamable HTTP, Zero-PII ресурсы, 4 промпта, конфиги Claude/Cursor/VS Code/Antigravity/Codex, `v0.10.0`).
-- [CLAIMS_REGISTRY.md](CLAIMS_REGISTRY.md) — реестр проверяемых утверждений (`C-01`–`C-52`) со ссылками на тесты.
+- [12_MCP_AGENT_INTEGRATION.md](docs/12_MCP_AGENT_INTEGRATION.md) — подключение внешних ИИ-агентов через MCP (`2025-11-25`, stdio `Content-Length`/NDJSON, Streamable HTTP, Zero-PII ресурсы, 4 промпта, конфиги Claude/Cursor/VS Code/Antigravity/Codex).
+- [13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md) — живой рабочий режим (`v1.0.0`): сравнительная матрица опенсорс-решений 2026, Web Control Center, Telegram HITL, 2-стадийная загрузка `api.hh.ru` и runbook запуска за 3 минуты.
+- [CLAIMS_REGISTRY.md](CLAIMS_REGISTRY.md) — реестр проверяемых утверждений (`C-01`–`C-59`) со ссылками на тесты.
 - [SECURITY.md](SECURITY.md) · [LIMITS.md](LIMITS.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [LICENSE](LICENSE)
 
 ## Принципы безопасности и комплаенса

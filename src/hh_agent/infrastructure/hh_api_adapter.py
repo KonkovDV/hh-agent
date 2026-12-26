@@ -12,8 +12,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 from hh_agent.domain.errors import (
     AuthRequiredError,
@@ -153,7 +155,7 @@ class OfficialHHApiClient:
     def __init__(
         self,
         access_token: str | None,
-        hh_user_agent: str = "hh-agent-mvp/0.1 (contact: local-user@example.invalid)",
+        hh_user_agent: str = "hh-agent/1.0.0 (contact: local-user@example.invalid)",
         rate_limiter: TokenBucketRateLimiter | None = None,
         max_retries: int = 3,
     ) -> None:
@@ -286,3 +288,39 @@ class OfficialHHApiClient:
             "archived": bool(item.get("archived", False)),
         }
         return vacancy_from_dict(mapped)
+
+    def fetch_vacancies_hydrated(
+        self,
+        query: SearchQuerySpec,
+        *,
+        detail_limit: int = 12,
+        pre_filter: Callable[[Vacancy], bool] | None = None,
+    ) -> list[Vacancy]:
+        """2-стадийная загрузка: поиск + догрузка полных карточек `GET /vacancies/{id}`."""
+        items = self.fetch_vacancies(query)
+        hydrated: list[Vacancy] = []
+        fetched_details = 0
+        for vac in items:
+            should_hydrate = fetched_details < detail_limit and (pre_filter is None or pre_filter(vac))
+            if should_hydrate:
+                try:
+                    hydrated.append(self.fetch_vacancy_detail(vac.vacancy_id))
+                    fetched_details += 1
+                    continue
+                except HumanInterventionRequired:
+                    raise
+                except RuntimeError:
+                    # При временной ошибке на одной карточке сохраняем сниппет 1-й стадии
+                    pass
+            hydrated.append(vac)
+        return hydrated
+
+    def health_check(self) -> dict[str, Any]:
+        """Лёгкая проверка доступности публичного API `api.hh.ru`."""
+        try:
+            payload = self._request_json("/vacancies", params={"text": "python", "per_page": 1})
+            return {"ok": True, "status": "reachable", "found": int(payload.get("found", 0))}
+        except HumanInterventionRequired as exc:
+            return {"ok": False, "status": "challenge_or_forbidden", "error": str(exc)}
+        except RuntimeError as exc:
+            return {"ok": False, "status": "unreachable", "error": str(exc)}

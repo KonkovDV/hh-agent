@@ -1,4 +1,4 @@
-"""Тесты подключения внешних ИИ-агентов через MCP (v0.10.0)."""
+"""Тесты подключения внешних ИИ-агентов через MCP (v1.0.0)."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def test_mcp_protocol_negotiation_notifications_and_structured_content() -> None
         )
         assert resp is not None
         assert resp["result"]["protocolVersion"] == ver
-        assert resp["result"]["serverInfo"]["version"] == "0.10.0"
+        assert resp["result"]["serverInfo"]["version"] == "1.0.0"
 
     fallback = registry.handle_message(
         {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}
@@ -241,7 +241,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         st_h, _, body_h = _http_request(f"{base}/health")
         assert st_h == 200
         health = json.loads(body_h)
-        assert health["version"] == "0.10.0"
+        assert health["version"] == "1.0.0"
         assert health["tools_count"] == 21
         assert health["read_only"] is True
 
@@ -261,7 +261,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         assert st_init == 200
         sid = hdrs.get("Mcp-Session-Id")
         assert sid
-        assert json.loads(body_init)["result"]["serverInfo"]["version"] == "0.10.0"
+        assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.0.0"
 
         st_n, _, body_n = _http_request(
             f"{base}/mcp",

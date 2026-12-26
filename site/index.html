@@ -388,23 +388,27 @@
             </div>
             <div class="code-wrap">
               <button type="button" class="copy-btn" id="copy-btn" data-i18n="copy">Копировать</button>
-              <pre id="code-ps"><code>python -m pip install -e ".[dev]"
-pytest -v
-$env:PYTHONPATH="src"; python -m hh_agent doctor --policy config/config.example.toml
-$env:PYTHONPATH="src"; python -m hh_agent demo --db outputs/demo.db --review-dir outputs/review_queue
-$env:PYTHONPATH="src"; python -m hh_agent hh-twin --vacancy-id osint_fintech_fresh --vacancies data/fixtures/sample_vacancies_osint.json --profile data/fixtures/candidate_profile.example.json</code></pre>
-              <pre id="code-bash" class="hidden"><code>python3.12 -m pip install -e ".[dev]"
-pytest -v
-hh-agent doctor --policy config/config.example.toml
-hh-agent demo --db outputs/demo.db --review-dir outputs/review_queue
-hh-agent hh-twin --vacancy-id osint_fintech_fresh --vacancies data/fixtures/sample_vacancies_osint.json --profile data/fixtures/candidate_profile.example.json</code></pre>
-              <pre id="code-mcp" class="hidden"><code>hh-agent-mcp --transport stdio
+              <pre id="code-ps"><code>.\start.ps1 -SeedDemo
+# Или вручную:
+python -m pip install -e ".[dev]"
+hh-agent init
+hh-agent doctor --live --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
+hh-agent serve --with-mcp --open-browser --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db</code></pre>
+              <pre id="code-bash" class="hidden"><code>./start.sh
+# Или вручную:
+python3.12 -m pip install -e ".[dev]"
+hh-agent init
+hh-agent doctor --live --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
+hh-agent serve --with-mcp --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db</code></pre>
+              <pre id="code-mcp" class="hidden"><code>hh-agent serve --with-mcp --host 127.0.0.1 --port 8787
+hh-agent-mcp --transport stdio
 hh-agent-mcp --transport http --host 127.0.0.1 --port 8765
 hh-agent mcp-config --client claude-desktop
 # MCP 2025-11-25: 21 read-only tools, 6 Zero-PII resources, 4 prompts</code></pre>
-              <pre id="code-docker" class="hidden"><code>docker compose -f deploy/docker-compose.yml build
-docker compose -f deploy/docker-compose.yml run --rm hh-agent doctor
-docker compose -f deploy/docker-compose.yml up -d</code></pre>
+              <pre id="code-docker" class="hidden"><code># Задайте HH_AGENT_MCP_TOKEN в .env (fail-closed для --host 0.0.0.0)
+docker compose -f deploy/docker-compose.yml build
+docker compose -f deploy/docker-compose.yml up -d hh-agent-web
+docker compose -f deploy/docker-compose.yml --profile cli run --rm hh-agent doctor</code></pre>
             </div>
           </div>
         </div>

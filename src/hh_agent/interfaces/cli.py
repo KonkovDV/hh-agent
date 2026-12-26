@@ -54,7 +54,7 @@ from hh_agent.domain.models import (
     parse_iso_dt,
     utc_now,
 )
-from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource
+from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource, OfficialHHApiClient
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import (
     load_candidate_profile,
@@ -64,13 +64,26 @@ from hh_agent.infrastructure.loaders import (
     validate_policy,
 )
 from hh_agent.infrastructure.logging_setup import setup_logging
-from hh_agent.infrastructure.notifiers import ConsoleNotifier
+from hh_agent.infrastructure.notifiers import (
+    ConsoleNotifier,
+    TelegramInteractiveBot,
+    TelegramNotifier,
+)
+from hh_agent.infrastructure.runtime_config import (
+    bootstrap_workspace,
+    build_llm_provider,
+    import_resume_to_profile,
+    load_dotenv_file,
+    load_runtime_settings,
+    save_profile_json,
+)
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.infrastructure.submitter_hitl import HITLAssistedSubmitter
 from hh_agent.safety import (
     BatchLimiter,
     ChallengeCooldown,
     CircuitBreaker,
+    MandateAuthority,
     PacingController,
     PacingProfile,
     RollingDailyLimiter,
@@ -88,8 +101,14 @@ def _build_pipeline(
     policy: ApplicationPolicy,
     repo: SQLiteStateRepository,
     review_dir: str | Path,
+    *,
+    policy_path: str | Path | None = None,
+    llm_mode: str = "heuristic",
+    notifier: ConsoleNotifier | TelegramNotifier | None = None,
+    mandate_authority: MandateAuthority | None = None,
 ) -> tuple[ApplicationPipeline, PacingController, BatchLimiter]:
-    llm = LocalHeuristicLLMProvider()
+    settings = load_runtime_settings(policy_path)
+    llm = build_llm_provider(policy, settings, cache_repo=repo, provider_mode=llm_mode)
     linter = AntiSlopLinter(policy)
     cooldown = ChallengeCooldown()
     pacer = PacingController(
@@ -124,7 +143,11 @@ def _build_pipeline(
         batch_limiter=batch,
         work_window=WorkWindow(policy.work_window_start_hour, policy.work_window_end_hour),
         pacer=pacer,
-        notifier=ConsoleNotifier(),
+        notifier=notifier or ConsoleNotifier(),
+        osint_engine=EmployerOSINTEngine(),
+        bandit_router=ThompsonSamplingRouter(),
+        mandate_authority=mandate_authority,
+        enable_notary_gate=True,
     )
     return pipeline, pacer, batch
 
@@ -132,6 +155,7 @@ def _build_pipeline(
 def _cmd_doctor(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
     validate_policy(policy)
+    settings = load_runtime_settings(args.policy)
     profile_ok = Path(args.profile).exists()
     print("=== hh-agent doctor: конфигурация валидна ===")
     print(f"  policy: {args.policy}")
@@ -145,8 +169,36 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print(f"  employer_cooldown_days: {policy.employer_cooldown_days}")
     print(f"  seen TTL (applied/filtered): {policy.seen_applied_ttl_days}д / {policy.seen_filtered_ttl_days}д")
     print(f"  профиль существует ({args.profile}): {profile_ok}")
+    print(f"  LLM configured (env/key): {settings.llm_explicitly_configured} (model={settings.llm_model})")
+    print(f"  Telegram configured: {bool(settings.tg_bot_token and settings.tg_admin_chat_id)}")
+    print(f"  HH OAuth token present: {bool(settings.hh_access_token)}")
     if policy.mode is ExecutionMode.AUTO and not (policy.enable_real_apply and policy.auto_apply_enabled):
         print("  ВНИМАНИЕ: mode=auto без обоих guard-флагов работает как approval.")
+
+    if args.live:
+        print("\n=== Live diagnostics ===")
+        client = OfficialHHApiClient(settings.hh_access_token, hh_user_agent=settings.hh_user_agent)
+        hh_status = client.health_check()
+        print(f"  api.hh.ru: {'OK' if hh_status['ok'] else 'WARN'} ({hh_status})")
+        if settings.tg_bot_token and settings.tg_admin_chat_id:
+            try:
+                tg_me = TelegramNotifier(settings.tg_bot_token, settings.tg_admin_chat_id).get_me()
+                print(f"  telegram getMe: OK (bot=@{(tg_me.get('result') or {}).get('username', '?')})")
+            except RuntimeError as exc:
+                print(f"  telegram getMe: WARN ({exc})")
+        else:
+            print("  telegram getMe: SKIP (TG_BOT_TOKEN / TG_ADMIN_CHAT_ID не заданы)")
+        if args.db and Path(args.db).exists():
+            with SQLiteStateRepository(args.db) as repo:
+                chain_ok, count_or_id, _ = repo.verify_audit_chain()
+                cons_ok, mismatches = repo.verify_state_event_consistency()
+            print(f"  sqlite ({args.db}): audit_chain_ok={chain_ok} ({count_or_id}), consistency_ok={cons_ok} ({mismatches})")
+        else:
+            print(f"  sqlite ({args.db}): SKIP (БД ещё не создана)")
+        if profile_ok:
+            prof = load_candidate_profile(args.profile)
+            findings = UnifiedProfileAuditor().audit(prof)
+            print(f"  profile audit: {len(findings)} замечаний ({[f.code for f in findings]})")
     return 0
 
 
@@ -200,11 +252,47 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.mode:
         policy = dataclasses.replace(policy, mode=ExecutionMode(args.mode))
     profile = load_candidate_profile(args.profile)
+    settings = load_runtime_settings(args.policy)
     ref_now = parse_iso_dt(args.now) if args.now else None
-    source = FixtureVacancySource(args.vacancies)
+    notifier: ConsoleNotifier | TelegramNotifier = ConsoleNotifier()
+    if args.telegram and settings.tg_bot_token and settings.tg_admin_chat_id:
+        notifier = TelegramNotifier(settings.tg_bot_token, settings.tg_admin_chat_id)
+
+    queries: list[SearchQuerySpec] | None = None
+    if args.live:
+        source: FixtureVacancySource | OfficialHHApiClient = OfficialHHApiClient(
+            access_token=settings.hh_access_token,
+            hh_user_agent=settings.hh_user_agent,
+        )
+        queries = [
+            SearchQuerySpec(
+                text=args.query,
+                area=args.area,
+                per_page=min(50, args.per_page),
+            )
+        ]
+    else:
+        source = FixtureVacancySource(args.vacancies)
 
     with instance_lock(args.lock_file), SQLiteStateRepository(args.db) as repo:
-        pipeline, pacer, batch = _build_pipeline(policy, repo, args.review_dir)
+        pipeline, pacer, batch = _build_pipeline(
+            policy,
+            repo,
+            args.review_dir,
+            policy_path=args.policy,
+            llm_mode=args.llm_mode,
+            notifier=notifier,
+        )
+        if args.live and queries is not None:
+            client = source
+            assert isinstance(client, OfficialHHApiClient)
+            vacs = client.fetch_vacancies_hydrated(queries[0], detail_limit=args.hydrate)
+            results = pipeline.run_batch(vacs, profile, now=ref_now)
+            counts: dict[str, int] = {}
+            for item in results:
+                counts[item.state.value] = counts.get(item.state.value, 0) + 1
+            print(f"Live-цикл: processed={len(results)}, counts={counts}")
+            return 0
         runner = CycleRunner(
             source=source,
             pipeline=pipeline,
@@ -722,7 +810,7 @@ def _cmd_export_sarif(args: argparse.Namespace) -> int:
         with SQLiteStateRepository(args.db) as repo:
             by_state = repo.get_funnel_stats().get("by_state", {})
         diagnostics = FunnelDiagnosticsEngine().diagnose(by_state)
-    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="0.10.0")
+    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.0.0")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(sarif_text, encoding="utf-8")
@@ -747,7 +835,7 @@ def _cmd_attest_bundle(args: argparse.Namespace) -> int:
         bundle_dir=bundle_dir,
         subject_files=files,
         run_id=args.run_id,
-        code_version="0.10.0",
+        code_version="1.0.0",
         merkle_root_hex=merkle_hex,
     )
     out_path = Path(args.out)
@@ -824,7 +912,7 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
         }
     print(json.dumps(
         {
-            "version": "0.10.0",
+            "version": "1.0.0",
             "monotonicity_certified": mono.certified,
             "monotonicity_checked_pairs": mono.checked_pairs,
             "monotonicity_counterexamples": mono.counterexamples,
@@ -1005,14 +1093,140 @@ def _cmd_hh_twin(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    result = bootstrap_workspace(Path.cwd(), force=args.force)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_import_resume(args: argparse.Namespace) -> int:
+    profile = import_resume_to_profile(args.file, candidate_id=args.candidate_id)
+    out = save_profile_json(profile, args.out)
+    print(
+        json.dumps(
+            {
+                "saved_to": str(out.resolve()),
+                "candidate_id": profile.candidate_id,
+                "title": profile.resume_slots[0].title,
+                "skills_count": len(profile.resume_slots[0].key_skills),
+                "facts_count": len(profile.evidence_facts),
+                "truth_grounded_source": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_sync_live(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
+    profile = load_candidate_profile(args.profile)
+    settings = load_runtime_settings(args.policy)
+    client = OfficialHHApiClient(
+        access_token=settings.hh_access_token,
+        hh_user_agent=settings.hh_user_agent,
+    )
+    vacs = client.fetch_vacancies_hydrated(
+        SearchQuerySpec(text=args.query, area=args.area, per_page=min(50, args.per_page)),
+        detail_limit=args.hydrate,
+    )
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(
+            policy,
+            repo,
+            args.review_dir,
+            policy_path=args.policy,
+            llm_mode=args.llm_mode,
+        )
+        results = pipeline.run_batch(vacs, profile)
+        stats = repo.get_funnel_stats()
+    print(
+        json.dumps(
+            {
+                "query": args.query,
+                "area": args.area,
+                "fetched": len(vacs),
+                "processed": len(results),
+                "items": [
+                    {
+                        "vacancy_id": r.vacancy_id,
+                        "employer_name": r.employer_name,
+                        "title": r.title,
+                        "state": r.state.value,
+                        "tier1_score": r.tier1_score,
+                        "judge_score": r.judge_score,
+                        "reason": r.reason,
+                    }
+                    for r in results
+                ],
+                "funnel": stats,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    from .web_dashboard import serve_web_dashboard
+
+    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
+    profile = load_candidate_profile(args.profile)
+    token = os.environ.get(args.auth_token_env) or None
+    serve_web_dashboard(
+        policy=policy,
+        profile=profile,
+        db_path=args.db,
+        review_dir=args.review_dir,
+        policy_path=args.policy,
+        host=args.host,
+        port=args.port,
+        enable_mcp=args.with_mcp,
+        auth_token=token,
+        allowed_origins=tuple(args.allowed_origin),
+        llm_mode=args.llm_mode,
+        open_browser=args.open_browser,
+    )
+    return 0
+
+
+def _cmd_bot_telegram(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
+    profile = load_candidate_profile(args.profile)
+    settings = load_runtime_settings(args.policy)
+    notifier = TelegramNotifier(settings.tg_bot_token, settings.tg_admin_chat_id)
+    client = OfficialHHApiClient(settings.hh_access_token, hh_user_agent=settings.hh_user_agent)
+    bot = TelegramInteractiveBot(notifier, hh_client=client)
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(
+            policy,
+            repo,
+            args.review_dir,
+            policy_path=args.policy,
+            llm_mode=args.llm_mode,
+            notifier=notifier,
+        )
+        bot.run_polling(
+            pipeline=pipeline,
+            repo=repo,
+            profile=profile,
+            poll_interval_sec=args.poll_interval,
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hh-agent", description="Комплаентный Co-Pilot откликов на hh.ru")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_doc = sub.add_parser("doctor", help="Проверить конфигурацию (JSON/TOML) и guard-флаги")
+    p_doc = sub.add_parser("doctor", help="Проверить конфигурацию (JSON/TOML), окружение и guard-флаги")
     p_doc.add_argument("--policy", default="config/config.example.toml")
     p_doc.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_doc.add_argument("--db", default="outputs/hh_agent.db")
+    p_doc.add_argument("--live", action="store_true", help="Проверить api.hh.ru, Telegram getMe, БД и аудит профиля")
     p_doc.set_defaults(func=_cmd_doctor)
 
     p_demo = sub.add_parser("demo", help="Запустить полный цикл на фикстурах")
@@ -1036,6 +1250,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--vacancies", default="data/fixtures/sample_vacancies.json")
     p_run.add_argument("--mode", choices=[m.value for m in ExecutionMode])
     p_run.add_argument("--fixture", action="store_true", help="Оффлайн-режим без пауз сна")
+    p_run.add_argument("--live", action="store_true", help="Загружать живые вакансии из публичного api.hh.ru")
+    p_run.add_argument("--query", default="Python FastAPI")
+    p_run.add_argument("--area", default="1")
+    p_run.add_argument("--per-page", type=int, default=12)
+    p_run.add_argument("--hydrate", type=int, default=5)
+    p_run.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
+    p_run.add_argument("--telegram", action="store_true", help="Отправлять уведомления через TelegramNotifier")
     p_run.add_argument("--db", default="outputs/run.db")
     p_run.add_argument("--review-dir", default="outputs/review_queue")
     p_run.add_argument("--lock-file", default="outputs/.hh-agent.lock")
@@ -1240,7 +1461,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_kb.set_defaults(func=_cmd_kanban)
 
-    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v0.9.0)")
+    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.0.0)")
     p_twin.add_argument("--vacancy-id", required=True)
     p_twin.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
@@ -1249,12 +1470,58 @@ def build_parser() -> argparse.ArgumentParser:
     p_twin.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_twin.set_defaults(func=_cmd_hh_twin)
 
+    p_init = sub.add_parser("init", help="Инициализировать локальное рабочее окружение (.env, config.local.toml, data/private/)")
+    p_init.add_argument("--force", action="store_true")
+    p_init.set_defaults(func=_cmd_init)
+
+    p_imp = sub.add_parser("import-resume", help="Zero-Fabrication импорт резюме (hh.ru JSON / Markdown / TXT)")
+    p_imp.add_argument("--file", required=True)
+    p_imp.add_argument("--out", default="data/private/candidate_profile.json")
+    p_imp.add_argument("--candidate-id", default="cand_local_001")
+    p_imp.set_defaults(func=_cmd_import_resume)
+
+    p_sync = sub.add_parser("sync-live", help="Разовая живая синхронизация с публичным api.hh.ru + прогон пайплайна")
+    p_sync.add_argument("--query", required=True)
+    p_sync.add_argument("--area", default="1")
+    p_sync.add_argument("--per-page", type=int, default=20)
+    p_sync.add_argument("--hydrate", type=int, default=8)
+    p_sync.add_argument("--policy", default="config/config.example.toml")
+    p_sync.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_sync.add_argument("--db", default="outputs/hh_agent.db")
+    p_sync.add_argument("--review-dir", default="outputs/review_queue")
+    p_sync.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
+    p_sync.set_defaults(func=_cmd_sync_live)
+
+    p_srv = sub.add_parser("serve", help="Запустить локальный Web Control Center (+ опционально совмещённый MCP)")
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8787)
+    p_srv.add_argument("--policy", default="config/config.example.toml")
+    p_srv.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_srv.add_argument("--db", default="outputs/hh_agent.db")
+    p_srv.add_argument("--review-dir", default="outputs/review_queue")
+    p_srv.add_argument("--with-mcp", action="store_true")
+    p_srv.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
+    p_srv.add_argument("--allowed-origin", action="append", default=[])
+    p_srv.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
+    p_srv.add_argument("--open-browser", action="store_true")
+    p_srv.set_defaults(func=_cmd_serve)
+
+    p_bot = sub.add_parser("bot-telegram", help="Запустить интерактивный Telegram HITL-бот (команды + пересылка постов)")
+    p_bot.add_argument("--policy", default="config/config.example.toml")
+    p_bot.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_bot.add_argument("--db", default="outputs/hh_agent.db")
+    p_bot.add_argument("--review-dir", default="outputs/review_queue")
+    p_bot.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
+    p_bot.add_argument("--poll-interval", type=float, default=2.0)
+    p_bot.set_defaults(func=_cmd_bot_telegram)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    load_dotenv_file()
     parser = build_parser()
     args = parser.parse_args(argv)
     setup_logging("DEBUG" if args.verbose else "INFO")

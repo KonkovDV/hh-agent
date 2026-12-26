@@ -1,0 +1,466 @@
+"""Загрузка .env, RuntimeSettings, фабрика LLM, bootstrap и Zero-Fabrication импорт резюме."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tomllib
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, tokenize_tech
+from hh_agent.domain.models import (
+    ApplicationPolicy,
+    CandidateProfile,
+    EvidenceFact,
+    ExperienceVariant,
+    ResumeSlot,
+    VerificationLevel,
+)
+from hh_agent.domain.ports import LLMProviderPort
+from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider, OpenAICompatibleLLMProvider
+
+_ENV_LINE_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
+_YEARS_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:лет|года|год|years?|yrs?)", re.IGNORECASE)
+_CITY_LINE_RE = re.compile(r"(?:город|city|локация|location)\s*[:\-—]\s*([А-Яа-яЁёA-Za-z\- ]{2,40})", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_TG_RE = re.compile(r"@[A-Za-z0-9_]{4,32}")
+_PHONE_RE = re.compile(r"\+?\d[\d\s()\-]{8,20}\d")
+
+
+def load_dotenv_file(path: str | Path = ".env") -> list[str]:
+    """Загружает KEY=VALUE из `.env` в `os.environ` (не перезаписывает уже заданные переменные).
+
+    Возвращает только имена загруженных ключей (значения секретов не возвращаются).
+    """
+    env_path = Path(path)
+    if not env_path.is_file():
+        return []
+    loaded: list[str] = []
+    for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = _ENV_LINE_RE.match(line)
+        if not match:
+            continue
+        key, val = match.group(1), match.group(2).strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+            val = val[1:-1]
+        if key not in os.environ:
+            os.environ[key] = val
+            loaded.append(key)
+    return loaded
+
+
+@dataclass(frozen=True)
+class RuntimeSettings:
+    hh_access_token: str | None = None
+    hh_user_agent: str = "hh-agent/1.0.0 (contact: local-user@example.invalid)"
+    hh_db_path: str = "outputs/hh_agent.db"
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "llama3"
+    llm_api_key: str = ""
+    llm_timeout_sec: int = 30
+    llm_max_retries: int = 2
+    llm_explicitly_configured: bool = False
+    tg_enabled: bool = False
+    tg_bot_token: str = ""
+    tg_admin_chat_id: str = ""
+
+
+def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSettings:
+    """Читает `[llm]`, `[telegram]`, `[hh]` из TOML-политики с переопределением из окружения."""
+    llm_cfg: dict[str, Any] = {}
+    tg_cfg: dict[str, Any] = {}
+    hh_cfg: dict[str, Any] = {}
+    if policy_path is not None:
+        p = Path(policy_path)
+        if p.is_file() and p.suffix.lower() == ".toml":
+            raw = tomllib.loads(p.read_text(encoding="utf-8"))
+            llm_cfg = dict(raw.get("llm") or {})
+            tg_cfg = dict(raw.get("telegram") or {})
+            hh_cfg = dict(raw.get("hh") or {})
+
+    llm_api_key_env = str(llm_cfg.get("api_key_env", "LLM_API_KEY"))
+    llm_api_key = os.environ.get(llm_api_key_env, "").strip()
+    env_base_url = os.environ.get("LLM_BASE_URL", "").strip()
+    llm_base_url = env_base_url or str(llm_cfg.get("base_url", "http://localhost:11434/v1"))
+    llm_model = os.environ.get("LLM_MODEL", "").strip() or str(llm_cfg.get("model", "llama3"))
+
+    tg_token_env = str(tg_cfg.get("bot_token_env", "TG_BOT_TOKEN"))
+    tg_chat_env = str(tg_cfg.get("admin_chat_id_env", "TG_ADMIN_CHAT_ID"))
+    tg_token = os.environ.get(tg_token_env, "").strip()
+    tg_chat = os.environ.get(tg_chat_env, "").strip()
+    tg_enabled = bool(tg_cfg.get("enabled", False)) or bool(tg_token and tg_chat)
+
+    hh_token = os.environ.get("HH_ACCESS_TOKEN", "").strip() or None
+    hh_ua = str(hh_cfg.get("user_agent", "hh-agent/1.0.0 (contact: local-user@example.invalid)"))
+    hh_db = os.environ.get("HH_AGENT_DB", "").strip() or str(hh_cfg.get("db_path", "outputs/hh_agent.db"))
+
+    return RuntimeSettings(
+        hh_access_token=hh_token,
+        hh_user_agent=hh_ua,
+        hh_db_path=hh_db,
+        llm_base_url=llm_base_url,
+        llm_model=llm_model,
+        llm_api_key=llm_api_key,
+        llm_timeout_sec=int(llm_cfg.get("timeout_sec", 30)),
+        llm_max_retries=int(llm_cfg.get("max_retries", 2)),
+        llm_explicitly_configured=bool(llm_api_key or env_base_url),
+        tg_enabled=tg_enabled,
+        tg_bot_token=tg_token,
+        tg_admin_chat_id=tg_chat,
+    )
+
+
+def build_llm_provider(
+    policy: ApplicationPolicy,
+    settings: RuntimeSettings,
+    *,
+    cache_repo: Any | None = None,
+    provider_mode: str = "auto",
+) -> LLMProviderPort:
+    """Создаёт LLM-провайдера с безопасным fallback на `LocalHeuristicLLMProvider`."""
+    mode = provider_mode.strip().lower()
+    if mode == "heuristic":
+        return LocalHeuristicLLMProvider()
+    if mode == "openai_compat" or (mode == "auto" and settings.llm_explicitly_configured):
+        return OpenAICompatibleLLMProvider(
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            model=settings.llm_model,
+            timeout=settings.llm_timeout_sec,
+            max_retries=settings.llm_max_retries,
+            allow_private_url=policy.allow_private_llm_url,
+            ru_cloud_only=policy.ru_cloud_only,
+            cache_repo=cache_repo,
+        )
+    return LocalHeuristicLLMProvider()
+
+
+def bootstrap_workspace(root: str | Path = ".", *, force: bool = False) -> dict[str, str]:
+    """Инициализирует локальные gitignored-файлы рабочего режима без перезаписи данных пользователя."""
+    base = Path(root).resolve()
+    outputs_dir = base / "outputs"
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+    private_dir = base / "data" / "private"
+    private_dir.mkdir(parents=True, exist_ok=True)
+
+    status: dict[str, str] = {"outputs_dir": str(outputs_dir)}
+    pairs = (
+        ("policy", base / "config" / "config.example.toml", base / "config" / "config.local.toml"),
+        ("profile", base / "data" / "fixtures" / "candidate_profile.example.json", private_dir / "candidate_profile.json"),
+        ("env", base / ".env.example", base / ".env"),
+    )
+    for key, src, dst in pairs:
+        if dst.exists() and not force:
+            status[key] = f"kept:{dst}"
+            continue
+        if src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            status[key] = f"created:{dst}"
+        else:
+            status[key] = f"missing_template:{src}"
+    return status
+
+
+def _extract_known_skills(text: str) -> tuple[str, ...]:
+    tokens = set(tokenize_tech(text))
+    matched: list[str] = []
+    seen: set[str] = set()
+    for term in sorted(KNOWN_TECH_TERMS):
+        if term in tokens and term not in seen:
+            matched.append(term)
+            seen.add(term)
+    for alias, canonical in sorted(SYNONYM_MAP.items()):
+        if canonical in KNOWN_TECH_TERMS and alias in text.lower() and canonical not in seen:
+            matched.append(canonical)
+            seen.add(canonical)
+    return tuple(matched[:25])
+
+
+def _import_from_hh_json(data: dict[str, Any], *, candidate_id: str) -> CandidateProfile:
+    first = str(data.get("first_name") or "").strip()
+    last = str(data.get("last_name") or "").strip()
+    full_name = f"{first} {last}".strip() or str(data.get("full_name") or "Кандидат")
+    title = str(data.get("title") or "Специалист").strip()
+    area_obj = data.get("area")
+    city = str(area_obj.get("name") if isinstance(area_obj, dict) else area_obj or "Москва").strip()
+
+    skills_raw = data.get("skill_set") or data.get("key_skills") or []
+    skills = tuple(
+        str(item.get("name") if isinstance(item, dict) else item).strip()
+        for item in skills_raw
+        if str(item.get("name") if isinstance(item, dict) else item).strip()
+    )[:25]
+
+    roles_raw = data.get("professional_roles") or []
+    prof_role = (
+        str(roles_raw[0].get("name", "")) if roles_raw and isinstance(roles_raw[0], dict) else str(data.get("professional_role") or title)
+    )
+    salary_obj = data.get("salary")
+    desired_salary: int | None = None
+    if isinstance(salary_obj, dict) and salary_obj.get("amount"):
+        desired_salary = int(salary_obj["amount"])
+
+    total_months = int(data.get("total_experience", {}).get("months", 0)) if isinstance(data.get("total_experience"), dict) else 0
+    variants: list[ExperienceVariant] = []
+    facts: list[EvidenceFact] = []
+    for idx, exp in enumerate(data.get("experience") or [], start=1):
+        if not isinstance(exp, dict):
+            continue
+        vid = f"exp_imp_{idx}"
+        company = str(exp.get("company") or "Компания").strip()
+        pos = str(exp.get("position") or title).strip()
+        start = str(exp.get("start") or "2023-01-01")
+        end = str(exp["end"]) if exp.get("end") else None
+        variants.append(
+            ExperienceVariant(
+                variant_id=vid,
+                company=company,
+                role_title=pos,
+                version_label="imported",
+                start_date=start,
+                end_date=end,
+                is_own_project=False,
+            )
+        )
+        desc = str(exp.get("description") or "").strip()
+        bullets = [ln.strip(" -•*\t") for ln in desc.splitlines() if len(ln.strip(" -•*\t")) >= 20]
+        if not bullets and desc:
+            bullets = [desc[:260]]
+        for b_idx, claim in enumerate(bullets[:8], start=1):
+            facts.append(
+                EvidenceFact(
+                    fact_id=f"fact_imp_{idx}_{b_idx}",
+                    experience_variant_id=vid,
+                    category="experience",
+                    exact_claim=claim[:320],
+                    personal_role="",
+                    skills=_extract_known_skills(claim),
+                    years_of_experience=0.0,
+                    verification_status=VerificationLevel.SELF_DECLARED,
+                )
+            )
+
+    if not variants:
+        variants.append(
+            ExperienceVariant(
+                variant_id="exp_imp_1",
+                company="Текущий опыт",
+                role_title=title,
+                version_label="imported",
+                start_date="2023-01-01",
+                end_date=None,
+            )
+        )
+
+    slot = ResumeSlot(
+        resume_id="res_imported_main",
+        title=title,
+        professional_role=prof_role or title,
+        visible_to_all=True,
+        experience_variant_ids=tuple(v.variant_id for v in variants),
+        key_skills=skills,
+        work_format="remote",
+        desired_salary_rub=desired_salary,
+        updated_at=datetime.now(UTC),
+    )
+
+    email = ""
+    phone = ""
+    telegram = ""
+    for contact in data.get("contact") or []:
+        if not isinstance(contact, dict):
+            continue
+        ctype = str((contact.get("type") or {}).get("id") or "").lower()
+        val = contact.get("value")
+        if ctype == "email" and isinstance(val, str):
+            email = val
+        elif ctype in {"cell", "phone"} and isinstance(val, dict):
+            phone = str(val.get("formatted") or "")
+        elif ctype == "telegram" and isinstance(val, str):
+            telegram = val
+
+    return CandidateProfile(
+        candidate_id=candidate_id,
+        full_name=full_name,
+        email=email,
+        phone=phone,
+        telegram=telegram,
+        city=city,
+        metro="",
+        education="",
+        total_years_experience=round(total_months / 12.0, 1) if total_months else 0.0,
+        gosuslugi_verified=False,
+        verified_skills=(),
+        experience_variants=tuple(variants),
+        resume_slots=(slot,),
+        evidence_facts=tuple(facts),
+    )
+
+
+def import_resume_to_profile(
+    source_path: str | Path,
+    *,
+    candidate_id: str = "cand_local_001",
+) -> CandidateProfile:
+    """Zero-Fabrication импорт резюме из hh.ru JSON или Markdown/TXT в `CandidateProfile`."""
+    path = Path(source_path)
+    raw = path.read_text(encoding="utf-8")
+    if path.suffix.lower() == ".json":
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("JSON-файл резюме должен содержать объект")
+        return _import_from_hh_json(data, candidate_id=candidate_id)
+
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    title = "Специалист"
+    full_name = "Кандидат"
+    if lines:
+        head = lines[0].lstrip("#").strip()
+        if "—" in head:
+            left, right = [p.strip() for p in head.split("—", 1)]
+            full_name = left or full_name
+            title = right or title
+        else:
+            title = head[:80] or title
+
+    city_match = _CITY_LINE_RE.search(raw)
+    city = city_match.group(1).strip() if city_match else "Москва"
+    years_match = _YEARS_RE.search(raw)
+    years = float(years_match.group(1).replace(",", ".")) if years_match else 0.0
+    email_match = _EMAIL_RE.search(raw)
+    phone_match = _PHONE_RE.search(raw)
+    tg_match = _TG_RE.search(raw)
+    if tg_match and email_match and tg_match.group(0) in email_match.group(0):
+        tg_val = ""
+    else:
+        tg_val = tg_match.group(0) if tg_match else ""
+
+    skills = _extract_known_skills(raw)
+    bullets = [
+        ln.lstrip("-•*").strip()
+        for ln in lines
+        if ln.startswith(("-", "•", "*")) and len(ln.lstrip("-•*").strip()) >= 18
+    ]
+    if not bullets:
+        bullets = [ln for ln in lines[1:] if len(ln) >= 25][:12]
+
+    variant = ExperienceVariant(
+        variant_id="exp_imp_1",
+        company="Импортированный опыт",
+        role_title=title,
+        version_label="imported",
+        start_date="2023-01-01",
+        end_date=None,
+        is_own_project=False,
+    )
+    facts = tuple(
+        EvidenceFact(
+            fact_id=f"fact_imp_{idx}",
+            experience_variant_id=variant.variant_id,
+            category="experience",
+            exact_claim=claim[:320],
+            personal_role="",
+            skills=_extract_known_skills(claim),
+            years_of_experience=0.0,
+            verification_status=VerificationLevel.SELF_DECLARED,
+        )
+        for idx, claim in enumerate(bullets[:20], start=1)
+    )
+    slot = ResumeSlot(
+        resume_id="res_imported_main",
+        title=title,
+        professional_role=title,
+        visible_to_all=True,
+        experience_variant_ids=(variant.variant_id,),
+        key_skills=skills,
+        work_format="remote",
+        desired_salary_rub=None,
+        updated_at=datetime.now(UTC),
+    )
+    return CandidateProfile(
+        candidate_id=candidate_id,
+        full_name=full_name,
+        email=email_match.group(0) if email_match else "",
+        phone=phone_match.group(0).strip() if phone_match else "",
+        telegram=tg_val,
+        city=city,
+        metro="",
+        education="",
+        total_years_experience=years,
+        gosuslugi_verified=False,
+        verified_skills=(),
+        experience_variants=(variant,),
+        resume_slots=(slot,),
+        evidence_facts=facts,
+    )
+
+
+def save_profile_json(profile: CandidateProfile, out_path: str | Path) -> Path:
+    """Сериализует `CandidateProfile` обратно в JSON-формат `loaders.load_candidate_profile`."""
+    payload = {
+        "candidate_id": profile.candidate_id,
+        "full_name": profile.full_name,
+        "email": profile.email,
+        "phone": profile.phone,
+        "telegram": profile.telegram,
+        "city": profile.city,
+        "metro": profile.metro,
+        "education": profile.education,
+        "total_years_experience": profile.total_years_experience,
+        "gosuslugi_verified": profile.gosuslugi_verified,
+        "verified_skills": [
+            {"skill": vs.skill, "source": vs.source.value} for vs in profile.verified_skills
+        ],
+        "experience_variants": [
+            {
+                "variant_id": v.variant_id,
+                "company": v.company,
+                "role_title": v.role_title,
+                "version_label": v.version_label,
+                "start_date": v.start_date,
+                "end_date": v.end_date,
+                "is_own_project": v.is_own_project,
+            }
+            for v in profile.experience_variants
+        ],
+        "resume_slots": [
+            {
+                "resume_id": s.resume_id,
+                "title": s.title,
+                "professional_role": s.professional_role,
+                "visible_to_all": s.visible_to_all,
+                "experience_variant_ids": list(s.experience_variant_ids),
+                "key_skills": list(s.key_skills),
+                "work_format": s.work_format,
+                "desired_salary_rub": s.desired_salary_rub,
+                "updated_at": s.updated_at.isoformat(),
+            }
+            for s in profile.resume_slots
+        ],
+        "evidence_facts": [
+            {
+                "fact_id": f.fact_id,
+                "experience_variant_id": f.experience_variant_id,
+                "category": f.category,
+                "exact_claim": f.exact_claim,
+                "personal_role": f.personal_role,
+                "skills": list(f.skills),
+                "years_of_experience": f.years_of_experience,
+                "verification_status": f.verification_status.value,
+            }
+            for f in profile.evidence_facts
+        ],
+    }
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return target

@@ -2,6 +2,21 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.0.0] — 2026-12-26
+
+### Добавлено
+- **Загрузчик `.env`, bootstrap и Zero-Fabrication импорт резюме** (`src/hh_agent/infrastructure/runtime_config.py`): `load_dotenv_file`, `RuntimeSettings`, `load_runtime_settings`, `build_llm_provider` (с безопасным fallback на `LocalHeuristicLLMProvider`), `bootstrap_workspace`, `import_resume_to_profile` (hh.ru JSON / Markdown / TXT) и `save_profile_json`.
+- **Локальный Web Control Center** (`src/hh_agent/interfaces/web_dashboard.py`, точка входа `hh-agent-web`): 5 вкладок (`Review Queue`, `Kanban & Funnel`, `Live Ingest`, `8-Reader Twin & ATS`, `Profile & System`), строгий CSP без inline `<script>`, безопасные DOM API (без `innerHTML`), `X-HH-Agent-CSRF` (`hmac.compare_digest`), проверка `Origin`, fail-closed Bearer-токен для не-loopback хостов и опциональный совмещённый `/mcp` + `/.well-known/agent.json` на общей SQLite WAL БД.
+- **Реальный Telegram HITL Bot API на stdlib** (`src/hh_agent/infrastructure/notifiers.py`): `TelegramNotifier` с inline-кнопками, одноразовыми nonce, `hmac.compare_digest`, проверкой `admin_chat_id`, маскированием токена в ошибках и `TelegramInteractiveBot` (`/start`, `/help`, `/stats`, `/queue`, `/profile`, `/approve`, `/reject`, пересылка постов и ссылок `hh.ru/vacancy/<id>`).
+- **2-стадийная живая загрузка `api.hh.ru`** (`src/hh_agent/infrastructure/hh_api_adapter.py`): `fetch_vacancies_hydrated()` и `health_check()`, а также `get_vacancy()` / `list_vacancies()` в `src/hh_agent/infrastructure/storage_sqlite.py`.
+- **Новые команды CLI** (`src/hh_agent/interfaces/cli.py`): `init`, `import-resume`, `sync-live`, `serve --with-mcp`, `bot-telegram`, `doctor --live`, расширенные флаги `run` (`--live`, `--query`, `--area`, `--per-page`, `--hydrate`, `--llm-mode`, `--telegram`), автозагрузка `.env` в `main()`.
+- **Одношаговые лаунчеры и preflight**: `start.ps1`, `start.bat`, `start.sh`, `check-launch.bat`, `check-launch.sh`, сервис `hh-agent-web` в `deploy/docker-compose.yml` (требует `HH_AGENT_MCP_TOKEN` для `--host 0.0.0.0`).
+- **Документация и тесты**: [`docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md`](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md) и `tests/test_live_operations_v100.py`.
+
+### Изменено
+- Версия проекта синхронизирована на `1.0.0` в `pyproject.toml`, `src/hh_agent/__init__.py`, `src/hh_agent/interfaces/mcp_server.py`, `src/hh_agent/interfaces/attestation_export.py`, `config/config.example.toml`, `SECURITY.md`, `LIMITS.md`, `README.md` и витрине `site/`.
+- В `.gitignore` добавлен `config/config.local.toml`.
+
 ## [0.10.0] — 2026-12-26
 
 ### Добавлено
