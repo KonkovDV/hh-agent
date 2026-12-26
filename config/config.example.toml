@@ -1,4 +1,4 @@
-# Конфигурация hh-agent v1.1.0 (безопасные дефолты)
+# Конфигурация hh-agent v1.2.0 (безопасные дефолты)
 # Реальная отправка выключена, пока явно не включены оба guard-флага в [app].
 
 [app]
@@ -73,7 +73,7 @@ admin_chat_id_env = "TG_ADMIN_CHAT_ID"
 
 [hh]
 # Только честный документированный HH-User-Agent (без спуфинга мобильных приложений)
-user_agent = "hh-agent/1.1.0 (contact: local-user@example.invalid)"
+user_agent = "hh-agent/1.2.0 (contact: local-user@example.invalid)"
 token_file = "~/.config/hh-agent/token.json"
 db_path = "outputs/demo.db"
 

@@ -21,7 +21,7 @@
   <a href="https://konkovdv.github.io/hh-agent/"><img alt="Pages" src="https://github.com/KonkovDV/hh-agent/actions/workflows/pages.yml/badge.svg?branch=main"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white">
   <img alt="Zero Runtime Deps" src="https://img.shields.io/badge/runtime%20deps-0-059669">
-  <img alt="MCP 21 tools" src="https://img.shields.io/badge/MCP-21%20read--only%20tools-0f4c81">
+  <img alt="MCP 24 tools" src="https://img.shields.io/badge/MCP-24%20read--only%20tools-0f4c81">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="CITATION.cff"><img alt="Cite: CITATION.cff" src="https://img.shields.io/badge/cite-CITATION.cff-orange"></a>
 </p>
@@ -30,7 +30,7 @@
 
 **hh-agent** is a compliant, **zero-runtime-dependency Python 3.12+ stdlib** HITL Assisted Co-Pilot for HeadHunter (`hh.ru`) vacancies. It models the two-sided `hh.ru` engine (8 resume readers, 5-wave Reverse Deep Search, and 10-rubric LLM-judge verification), plans precision-first daily portfolios (10–25 targeted applications instead of 200 blind blasts), adapts resumes for ATS **without fabricating experience**, isolates pass/fail verification inside an `OFF == ON` notary, signs approvals with HMAC-SHA256 mandates over an RFC 8785 / 6962 Merkle audit log, runs a local CSRF/CSP-hardened Web Control Center and Telegram HITL bot, and exposes **21 read-only MCP tools (`2025-11-25`)**.
 
-**Maturity & honesty:** Local working release **`v1.1.0`** (`Development Status :: 3 - Alpha`). Default mode is `approval` (human-in-the-loop). All published metrics and GitHub Pages artifacts come from **synthetic fixtures and simulator runs**, never from live commercial hiring campaigns. See [`LIMITS.md`](LIMITS.md) and [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md).
+**Maturity & honesty:** Local working release **`v1.2.0`** (`Development Status :: 3 - Alpha`). Default mode is `approval` (human-in-the-loop). All published metrics and GitHub Pages artifacts come from **synthetic fixtures and simulator runs**, never from live commercial hiring campaigns. See [`LIMITS.md`](LIMITS.md) and [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md).
 
 ## Architecture at a glance
 
@@ -117,10 +117,10 @@ Computed directly during GitHub Pages build into [`evidence-summary.json`](https
 
 | Metric | Value | Repro / reference |
 |---|---|---|
-| Automated tests (`pytest`) | **98 passed** (0 skips) | `pytest -v` |
-| Read-only MCP tools | **21** (`6` resources, `4` prompts) | `hh-agent mcp-tools` |
-| Verified claims registry | **65** (`C-01`–`C-65`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
-| Technical docs | **18** (`14` chapters + `4` ADRs) | [`docs/README.md`](docs/README.md) |
+| Automated tests (`pytest`) | **104 passed** (0 skips) | `pytest -v` |
+| Read-only MCP tools | **24** (`6` resources, `4` prompts) | `hh-agent mcp-tools` |
+| Verified claims registry | **73** (`C-01`–`C-73`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
+| Technical docs | **19** (`15` chapters + `4` ADRs) | [`docs/README.md`](docs/README.md) |
 | Mandatory runtime deps | **0** (Python 3.12+ stdlib) | [`pyproject.toml`](pyproject.toml) |
 | Fixture sandbox (`n=20, K=5`) | nDCG@5 `0.845 → 1.000`, LLM savings `35.0%` | `hh-agent eval-sandbox` |
 
@@ -151,6 +151,7 @@ tests/             98 deterministic tests + AST compliance suite
 Note: the deep engineering chapters under `docs/` are primarily in Russian.
 
 - Hub (Diátaxis): [`docs/README.md`](docs/README.md) · ADRs: [`docs/adr/README.md`](docs/adr/README.md)
+- FSP Talent, GitHub & Product Radar SOTA (`v1.2.0`): [`docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md`](docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md)
 - Career OS & Docker operations (`v1.1.0`): [`docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md`](docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md)
 - Live operations & competitor matrix (2026): [`docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md`](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)
 - MCP agent integration (`2025-11-25`): [`docs/12_MCP_AGENT_INTEGRATION.md`](docs/12_MCP_AGENT_INTEGRATION.md)

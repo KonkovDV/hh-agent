@@ -60,7 +60,7 @@ def load_dotenv_file(path: str | Path = ".env") -> list[str]:
 @dataclass(frozen=True)
 class RuntimeSettings:
     hh_access_token: str | None = None
-    hh_user_agent: str = "hh-agent/1.1.0 (contact: local-user@example.invalid)"
+    hh_user_agent: str = "hh-agent/1.2.0 (contact: local-user@example.invalid)"
     hh_db_path: str = "outputs/hh_agent.db"
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "llama3"
@@ -99,7 +99,7 @@ def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSetti
     tg_enabled = bool(tg_cfg.get("enabled", False)) or bool(tg_token and tg_chat)
 
     hh_token = os.environ.get("HH_ACCESS_TOKEN", "").strip() or None
-    hh_ua = str(hh_cfg.get("user_agent", "hh-agent/1.1.0 (contact: local-user@example.invalid)"))
+    hh_ua = str(hh_cfg.get("user_agent", "hh-agent/1.2.0 (contact: local-user@example.invalid)"))
     hh_db = os.environ.get("HH_AGENT_DB", "").strip() or str(hh_cfg.get("db_path", "outputs/hh_agent.db"))
 
     return RuntimeSettings(

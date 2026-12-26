@@ -1,4 +1,4 @@
-"""Локальный Web Control Center для hh-agent v1.1.0 (Career OS, чистый Python 3.12+ stdlib).
+"""Локальный Web Control Center для hh-agent v1.2.0 (Career OS, чистый Python 3.12+ stdlib).
 
 Объединяет в одном процессе и одной SQLite WAL БД:
 - защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
@@ -29,9 +29,14 @@ from enum import Enum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from hh_agent import __version__
+from hh_agent.application.ats_templates import (
+    export_adapted_resume_json_resume,
+    export_adapted_resume_latex,
+    preview_llm_payload,
+)
 from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
@@ -41,6 +46,12 @@ from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.interview_prep import InterviewPrepEngine, MockInterviewQuestion
+from hh_agent.application.market_intelligence import (
+    compare_offers,
+    compute_employer_responsiveness,
+    compute_funnel_pulse,
+    compute_salary_quartiles,
+)
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.application.online_quota import ActionableRecourseEngine
 from hh_agent.application.pipeline import ApplicationPipeline
@@ -56,6 +67,7 @@ from hh_agent.application.radar_tools import (
 )
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.models import (
     ApplicationPolicy,
     ApplicationState,
@@ -557,6 +569,50 @@ _DASHBOARD_JS: Final = """(() => {
     } catch (e) { setStatus("Ошибка plan-day: " + e.message, "err"); }
   });
 
+  document.getElementById("btn-scorecard").addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/scorecard", {});
+      document.getElementById("plan-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("A–F Scorecard готов (" + res.count + " вакансий)", "ok");
+    } catch (e) { setStatus("Ошибка scorecard: " + e.message, "err"); }
+  });
+
+  document.getElementById("btn-career-gap").addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/career-gap", {});
+      document.getElementById("plan-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Топ навык career_gap: " + (res.top_unlock_skill || "не выявлен"), "ok");
+    } catch (e) { setStatus("Ошибка career-gap: " + e.message, "err"); }
+  });
+
+  document.getElementById("btn-market-pulse").addEventListener("click", async () => {
+    try {
+      const res = await apiGet("/api/market-pulse");
+      document.getElementById("market-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Market Pulse и квартили ЗП обновлены", "ok");
+    } catch (e) { setStatus("Ошибка market-pulse: " + e.message, "err"); }
+  });
+
+  document.getElementById("btn-batch-ingest").addEventListener("click", async () => {
+    try {
+      const raw_batch = document.getElementById("batch-text").value;
+      const channel = document.getElementById("batch-channel").value || "@batch_jobs";
+      const res = await apiPost("/api/ingest/batch", { raw_batch, channel });
+      document.getElementById("ingest-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Batch обработан: " + res.count + " вакансий", "ok");
+      await refresh();
+    } catch (e) { setStatus("Ошибка batch ingest: " + e.message, "err"); }
+  });
+
+  document.getElementById("btn-prompt-preview").addEventListener("click", async () => {
+    try {
+      const text = document.getElementById("pp-text").value;
+      const res = await apiPost("/api/prompt-preview", { text });
+      document.getElementById("pp-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Очищено ПДн-фрагментов: " + res.pii_removed_count, "ok");
+    } catch (e) { setStatus("Ошибка prompt-preview: " + e.message, "err"); }
+  });
+
   document.getElementById("btn-hh-live").addEventListener("click", async () => {
     const query = document.getElementById("hh-query").value;
     const area = document.getElementById("hh-area").value;
@@ -611,6 +667,14 @@ _DASHBOARD_JS: Final = """(() => {
   document.getElementById("btn-open-ats").addEventListener("click", () => {
     const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
     if (vid) openProtectedBlob("/api/resume-html/" + encodeURIComponent(vid), "resume_" + vid + ".html", false);
+  });
+  document.getElementById("btn-dl-tex").addEventListener("click", () => {
+    const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
+    if (vid) openProtectedBlob("/api/resume-tex/" + encodeURIComponent(vid), "resume_" + vid + ".tex", true);
+  });
+  document.getElementById("btn-dl-jr").addEventListener("click", () => {
+    const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
+    if (vid) openProtectedBlob("/api/resume-json/" + encodeURIComponent(vid), "resume_" + vid + ".json", true);
   });
 
   document.getElementById("btn-run-prep").addEventListener("click", () => {
@@ -733,7 +797,9 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div class="card mb"><div class="grid">'
         '<div><h3>Быстрый запуск</h3><div class="row">'
         '<button type="button" class="primary" id="btn-demo-seed">Загрузить демо-кейсы</button>'
-        '<button type="button" id="btn-plan-day">План дня (Precision-First)</button></div></div>'
+        '<button type="button" id="btn-plan-day">План дня (Precision-First)</button>'
+        '<button type="button" id="btn-scorecard">A–F Scorecard</button>'
+        '<button type="button" id="btn-career-gap">Карьерный гэп</button></div></div>'
         '<div><label for="plan-regime">Режим портфеля</label>'
         '<select id="plan-regime"><option value="core_precision">core_precision (10–25/день)</option>'
         '<option value="niche_sniper">niche_sniper (2–6/день)</option>'
@@ -744,8 +810,12 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<pre id="plan-out"></pre></div>'
         '<div id="reminders-box"></div><div id="queue-list" class="grid"></div></section>'
         # Tab 2: Kanban & Funnel
-        '<section id="panel-kanban" class="panel"><h2>Воронка и интерактивный канбан</h2>'
-        '<div id="funnel-kpis" class="kpis"></div><div id="kanban-board" class="kanban"></div></section>'
+        '<section id="panel-kanban" class="panel"><h2>Воронка, интерактивный канбан и пульс рынка</h2>'
+        '<div id="funnel-kpis" class="kpis"></div>'
+        '<div class="card mb"><div class="row">'
+        '<button type="button" class="primary" id="btn-market-pulse">Market Pulse (30д) и квартили ЗП</button></div>'
+        '<pre id="market-out"></pre></div>'
+        '<div id="kanban-board" class="kanban"></div></section>'
         # Tab 3: Multi-Source Ingest
         '<section id="panel-ingest" class="panel"><h2>Multi-Source Ingest</h2><div class="grid">'
         '<div class="card"><h3>Публичный поиск api.hh.ru (2-stage)</h3>'
@@ -767,13 +837,20 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<option value="hybrid">hybrid</option><option value="office">office</option></select>'
         '<label for="jd-desc">Описание вакансии</label><textarea id="jd-desc" placeholder="Требования и задачи..."></textarea>'
         '<div class="row"><button type="button" class="primary" id="btn-jd-ingest">Оценить JD</button></div></div>'
+        '<div class="card"><h3>Пакетный разбор (---)</h3>'
+        '<label for="batch-channel">Источник / канал</label><input id="batch-channel" value="@batch_jobs">'
+        '<label for="batch-text">Несколько вакансий через строку ---</label>'
+        '<textarea id="batch-text" placeholder="Вакансия 1...&#10;---&#10;Вакансия 2..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-batch-ingest">Разобрать пакет (A–F)</button></div></div>'
         '</div><pre id="ingest-out"></pre></section>'
         # Tab 4: Twin, ATS & Recourse
         '<section id="panel-twin" class="panel"><h2>8-Reader Digital Twin, ATS и Actionable Recourse</h2>'
         '<div class="card"><label for="twin-vac-select">Сохранённая вакансия</label><select id="twin-vac-select"></select>'
         '<label for="twin-vac-id">Или введите vacancy_id</label><input id="twin-vac-id" placeholder="id из очереди или ingest">'
         '<div class="row"><button type="button" class="primary" id="btn-run-twin">Запустить Twin + ATS + Recourse</button>'
-        '<button type="button" id="btn-open-ats">Открыть ATS HTML</button></div></div>'
+        '<button type="button" id="btn-open-ats">Открыть ATS HTML</button>'
+        '<button type="button" id="btn-dl-tex">Скачать LaTeX (.tex)</button>'
+        '<button type="button" id="btn-dl-jr">Скачать JSON Resume</button></div></div>'
         '<pre id="twin-out"></pre></section>'
         # Tab 5: Interview Prep & Chat
         '<section id="panel-prep" class="panel"><h2>Предварительная подготовка к интервью и Chat Co-Pilot</h2>'
@@ -808,6 +885,11 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<button type="button" id="btn-export-csv">Скачать безопасный CSV</button>'
         '<button type="button" id="btn-export-sarif">Скачать SARIF 2.1.0</button></div>'
         '<pre id="imp-out"></pre></div>'
+        '<div class="card mb"><h3>Прозрачность LLM (152-ФЗ model_text preview)</h3>'
+        '<label for="pp-text">Текст перед отправкой во внешнюю модель</label>'
+        '<textarea id="pp-text" placeholder="Вставьте черновик письма или опыта с контактами..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-prompt-preview">Показать очищенный model_text</button></div>'
+        '<pre id="pp-out"></pre></div>'
         '<div id="profile-view" class="grid"></div></section>'
         '</main><script src="/app.js"></script></body></html>'
     )
@@ -1168,6 +1250,68 @@ def _make_handler(
                     {"Content-Disposition": 'attachment; filename="hh_agent_audit.sarif.json"'},
                 )
                 return
+            if path == "/api/market-pulse":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    vacs = repo.list_vacancies(limit=100)
+                    records = repo.list_applications()
+                target = next((s.desired_salary_rub for s in runtime.profile.resume_slots if s.desired_salary_rub), None)
+                resp_pairs = [
+                    (r.submitted_at or r.created_at, r.updated_at if r.state in {ApplicationState.VIEWED, ApplicationState.CHAT_AI_FOLLOWUP, ApplicationState.INVITED, ApplicationState.REJECTED} else None)
+                    for r in records
+                    if r.submitted_at is not None
+                ]
+                self._send_json(
+                    200,
+                    {
+                        "salary_quartiles": compute_salary_quartiles(vacs, candidate_target_rub=target),
+                        "funnel_pulse": compute_funnel_pulse(records, days=30),
+                        "employer_responsiveness": compute_employer_responsiveness(resp_pairs),
+                    },
+                )
+                return
+            if path.startswith("/api/resume-tex/"):
+                if not self._check_origin() or not self._check_auth():
+                    return
+                qs = parse_qs(urlsplit(self.path).query)
+                ch_raw = qs.get("channels", [""])[0]
+                ch_list = [c.strip() for c in ch_raw.split(",") if c.strip()] or None
+                vid = unquote(path[len("/api/resume-tex/") :]).strip()
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    vac = repo.get_vacancy(vid)
+                if vac is None:
+                    self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                    return
+                pkg = ZeroFabricationResumeAdapter().adapt(vac, runtime.profile)
+                tex = export_adapted_resume_latex(pkg, runtime.profile, contact_channels=ch_list)
+                self._send_bytes(
+                    200,
+                    tex.encode("utf-8"),
+                    "application/x-tex; charset=utf-8",
+                    {"Content-Disposition": f'attachment; filename="resume_{safe_slug(vid, "id")}.tex"'},
+                )
+                return
+            if path.startswith("/api/resume-json/"):
+                if not self._check_origin() or not self._check_auth():
+                    return
+                qs = parse_qs(urlsplit(self.path).query)
+                ch_raw = qs.get("channels", [""])[0]
+                ch_list = [c.strip() for c in ch_raw.split(",") if c.strip()] or None
+                vid = unquote(path[len("/api/resume-json/") :]).strip()
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    vac = repo.get_vacancy(vid)
+                if vac is None:
+                    self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                    return
+                pkg = ZeroFabricationResumeAdapter().adapt(vac, runtime.profile)
+                jr = export_adapted_resume_json_resume(pkg, runtime.profile, contact_channels=ch_list)
+                self._send_json(
+                    200,
+                    jr,
+                    {"Content-Disposition": f'attachment; filename="resume_{safe_slug(vid, "id")}.json"'},
+                )
+                return
             if path.startswith("/api/resume-html/"):
                 if not self._check_origin() or not self._check_auth():
                     return
@@ -1294,6 +1438,42 @@ def _make_handler(
                             "red_flags": dataclasses.asdict(rf),
                         },
                     )
+                    return
+
+                if path == "/api/career-gap":
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        vacs = repo.list_vacancies(limit=100)
+                    report = analyze_career_gap(runtime.profile, vacs)
+                    self._send_json(200, dataclasses.asdict(report))
+                    return
+
+                if path == "/api/scorecard":
+                    relocation = bool(body.get("relocation_ready", False))
+                    ids_filter = {str(x) for x in (body.get("vacancy_ids") or []) if str(x).strip()}
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        vacs = repo.list_vacancies(limit=100)
+                    if ids_filter:
+                        vacs = [v for v in vacs if v.vacancy_id in ids_filter]
+                    self._send_json(200, compare_offers(vacs, runtime.profile, relocation_ready=relocation))
+                    return
+
+                if path == "/api/prompt-preview":
+                    raw_text = str(body.get("text") or "")
+                    self._send_json(200, preview_llm_payload(raw_text, runtime.profile))
+                    return
+
+                if path == "/api/ingest/batch":
+                    raw_batch = str(body.get("raw_batch") or "").strip()
+                    channel = str(body.get("channel") or "@batch_jobs")
+                    if not raw_batch:
+                        self._send_json(400, {"error": "raw_batch is required"})
+                        return
+                    chunks = [c.strip() for c in raw_batch.split("\n---\n") if c.strip()][:25]
+                    parser = TelegramVacancyParser()
+                    parsed_vacs = [parser.parse_raw_post(ch, channel=channel).vacancy for ch in chunks]
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        runtime._build_pipeline(repo).run_batch(parsed_vacs, runtime.profile)
+                    self._send_json(200, compare_offers(parsed_vacs, runtime.profile))
                     return
 
                 if path == "/api/ingest/jd":

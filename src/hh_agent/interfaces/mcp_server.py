@@ -1,7 +1,7 @@
-"""MCPToolRegistry: JSON-RPC 2.0 MCP-сервер (stdio NDJSON/Content-Length + Streamable HTTP, v1.1.0).
+"""MCPToolRegistry: JSON-RPC 2.0 MCP-сервер (stdio NDJSON/Content-Length + Streamable HTTP, v1.2.0).
 
 Поддерживает версии спецификации MCP ``2025-11-25``, ``2025-06-18``, ``2025-03-26``, ``2024-11-05``:
-- 21 инструмент с ``annotations.readOnlyHint=True``, строгими ``inputSchema`` и ``structuredContent``;
+- 24 инструмента с ``annotations.readOnlyHint=True``, строгими ``inputSchema`` и ``structuredContent``;
 - 6 статических Zero-PII ресурсов и шаблон ``hh-agent://slots/{resume_id}``;
 - 4 готовых рабочих сценария (``prompts/list``, ``prompts/get``);
 - корректное игнорирование уведомлений (``notifications/initialized``, ``notifications/cancelled``);
@@ -30,6 +30,11 @@ from hh_agent.application.employer_osint import (
 from hh_agent.application.freshness import UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.interview_prep import InterviewPrepEngine
+from hh_agent.application.market_intelligence import (
+    compare_offers,
+    compute_funnel_pulse,
+    compute_salary_quartiles,
+)
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.application.online_quota import ActionableRecourseEngine, verify_tier1_monotonicity
 from hh_agent.application.precision_strategy import (
@@ -45,6 +50,7 @@ from hh_agent.application.radar_tools import (
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, ChatQuestion
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_policy, vacancy_from_dict
@@ -62,7 +68,7 @@ SUPPORTED_MCP_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
     "2024-11-05",
 )
 SERVER_NAME: Final = "hh-agent"
-SERVER_VERSION: Final = "1.1.0"
+SERVER_VERSION: Final = "1.2.0"
 _MAX_MESSAGE_BYTES: Final = 16 * 1024 * 1024
 _MAX_HEADER_LINES: Final = 32
 _LIMITS_FALLBACK_MD: Final = (
@@ -263,6 +269,9 @@ class MCPToolRegistry:
             "parse_telegram_vacancy": self._tool_parse_telegram_vacancy,
             "get_kanban_board": self._tool_get_kanban_board,
             "simulate_hh_8_readers": self._tool_simulate_hh_8_readers,
+            "analyze_career_gap": self._tool_analyze_career_gap,
+            "get_market_pulse_and_quartiles": self._tool_get_market_pulse_and_quartiles,
+            "compare_offers_and_scorecard": self._tool_compare_offers_and_scorecard,
         }
 
     def list_tools(self) -> list[dict[str, Any]]:
@@ -465,6 +474,40 @@ class MCPToolRegistry:
                     "required": ["vacancy"],
                 },
             },
+            {
+                "name": "analyze_career_gap",
+                "description": "Направленный граф навыков (SKILL_IMPLIES): находит единственный недостающий навык, открывающий максимум вакансий.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "vacancies": {"type": "array", "items": _VACANCY_SCHEMA},
+                    },
+                    "required": ["vacancies"],
+                },
+            },
+            {
+                "name": "get_market_pulse_and_quartiles",
+                "description": "Рыночные квартили net RUB (порог MIN_CELL=5, МРОТ 2026, wide fork >3.5x) и пульс воронки (текущее окно vs предыдущее).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "vacancies": {"type": "array", "items": _VACANCY_SCHEMA},
+                        "days": {"type": "integer", "minimum": 1, "maximum": 365},
+                    },
+                },
+            },
+            {
+                "name": "compare_offers_and_scorecard",
+                "description": "6-мерная оценка вакансий/офферов (1..5, A–F) с Net НДФЛ, направленным стеком, 8-Reader Twin и объяснением neighbor_edge.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "vacancies": {"type": "array", "items": _VACANCY_SCHEMA},
+                        "relocation_ready": {"type": "boolean"},
+                    },
+                    "required": ["vacancies"],
+                },
+            },
         ]
         for tool in tools:
             tool["annotations"] = dict(_READ_ONLY_ANNOTATIONS)
@@ -516,9 +559,9 @@ class MCPToolRegistry:
                         "resources": {"subscribe": False, "listChanged": False},
                         "prompts": {"listChanged": False},
                     },
-                    "serverInfo": {"name": "hh-agent", "version": "1.1.0"},
+                    "serverInfo": {"name": "hh-agent", "version": "1.2.0"},
                     "instructions": (
-                        "Read-only & advisory hh-agent MCP server. All 21 tools analyze vacancies, "
+                        "Read-only & advisory hh-agent MCP server. All 24 tools analyze vacancies, "
                         "simulate hh.ru readers, and draft zero-fabrication artifacts without mutating "
                         "hh.ru state or submitting applications. Final submission requires explicit human HITL approval."
                     ),
@@ -1056,7 +1099,7 @@ class MCPToolRegistry:
         raw_state = args.get("by_state")
         if raw_state is not None:
             diagnostics = self._diagnostics.diagnose({str(k): int(v) for k, v in raw_state.items()})
-        return build_sarif_report(profile_findings=findings, diagnostics=diagnostics, tool_version="1.1.0")
+        return build_sarif_report(profile_findings=findings, diagnostics=diagnostics, tool_version="1.2.0")
 
     def _tool_audit_system_seams(self, args: dict[str, Any]) -> dict[str, Any]:
         profile = self._require_profile()
@@ -1076,7 +1119,7 @@ class MCPToolRegistry:
             with SQLiteStateRepository(self.db_path) as repo:
                 db_ok, mismatches = repo.verify_state_event_consistency()
         return {
-            "version": "1.1.0",
+            "version": "1.2.0",
             "monotonicity_certified": mono.certified,
             "monotonicity_checked_pairs": mono.checked_pairs,
             "monotonicity_counterexamples": mono.counterexamples,
@@ -1163,6 +1206,33 @@ class MCPToolRegistry:
         slot = profile.get_slot(str(resume_id)) if resume_id else None
         report = self._hh_twin.evaluate(vacancy, profile, slot=slot)
         return asdict(report)
+
+    def _tool_analyze_career_gap(self, args: dict[str, Any]) -> dict[str, Any]:
+        profile = self._require_profile()
+        vacs = [vacancy_from_dict(v) for v in args.get("vacancies", [])]
+        return asdict(analyze_career_gap(profile, vacs))
+
+    def _tool_get_market_pulse_and_quartiles(self, args: dict[str, Any]) -> dict[str, Any]:
+        profile = self._require_profile()
+        days = int(args.get("days", 30))
+        vacs = [vacancy_from_dict(v) for v in args.get("vacancies", [])]
+        records = []
+        if self.db_path and Path(self.db_path).exists():
+            with SQLiteStateRepository(self.db_path) as repo:
+                if not vacs:
+                    vacs = repo.list_vacancies(limit=100)
+                records = repo.list_applications()
+        target = next((s.desired_salary_rub for s in profile.resume_slots if s.desired_salary_rub), None)
+        return {
+            "salary_quartiles": compute_salary_quartiles(vacs, candidate_target_rub=target),
+            "funnel_pulse": compute_funnel_pulse(records, days=days),
+        }
+
+    def _tool_compare_offers_and_scorecard(self, args: dict[str, Any]) -> dict[str, Any]:
+        profile = self._require_profile()
+        vacs = [vacancy_from_dict(v) for v in args.get("vacancies", [])]
+        relocation_ready = bool(args.get("relocation_ready", False))
+        return compare_offers(vacs, profile, relocation_ready=relocation_ready)
 
 
 def read_jsonrpc_message(stream: BinaryIO) -> tuple[dict[str, Any], bool] | None:

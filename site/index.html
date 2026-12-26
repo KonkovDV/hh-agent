@@ -10,7 +10,7 @@
     <title>hh-agent v{{version}} — комплаентный Co-Pilot и цифровой двойник 8 читателей hh.ru</title>
     <meta
       name="description"
-      content="Комплаентный Python 3.12+ stdlib Co-Pilot для hh.ru: цифровой двойник 8 читателей, precision-first стратегия, zero-fabrication ATS-адаптация, 21 MCP-инструмент, независимый нотариус OFF == ON."
+      content="Комплаентный Python 3.12+ stdlib Co-Pilot для hh.ru: цифровой двойник 8 читателей, precision-first стратегия, zero-fabrication ATS-адаптация, {{mcp_tools_count}} MCP-инструмента, независимый нотариус OFF == ON."
     />
     <meta name="color-scheme" content="light dark" />
     <link rel="canonical" href="https://konkovdv.github.io/hh-agent/" />
@@ -19,7 +19,7 @@
     <meta property="og:title" content="hh-agent — compliant Co-Pilot &amp; 8-reader digital twin for hh.ru" />
     <meta
       property="og:description"
-      content="Zero runtime deps, precision-first portfolio, independent notary (OFF == ON), 21 MCP tools, SARIF 2.1.0, and in-toto v1 receipts."
+      content="Zero runtime deps, precision-first portfolio, independent notary (OFF == ON), {{mcp_tools_count}} MCP tools, SARIF 2.1.0, and in-toto v1 receipts."
     />
     <meta property="og:url" content="https://konkovdv.github.io/hh-agent/" />
     <meta property="og:image" content="https://konkovdv.github.io/hh-agent/assets/og-card.svg" />
@@ -368,7 +368,7 @@
             <div class="card pillar"><h3>5. Dual Mirror Descent</h3><p>Онлайн-квотирование тиров, Actionable Recourse и сертификат монотонности Tier 1.</p></div>
             <div class="card pillar"><h3>6. Calibration &amp; Bandit</h3><p>PAVA, Wilson CI, Split Conformal Abstention и Discounted Thompson Sampling.</p></div>
             <div class="card pillar"><h3>7. 152-FZ &amp; OWASP</h3><p>PIIRedactor, OutputLeakGuard, SSRF/ru_cloud_only, CSV guard и crypto-shredding.</p></div>
-            <div class="card pillar"><h3>8. Open Standards</h3><p>21 MCP tool (stdio + HTTP, Resources, Prompts), A2A Card, W3C VC 2.0, SARIF 2.1.0, in-toto v1.</p></div>
+            <div class="card pillar"><h3>8. Open Standards</h3><p>{{mcp_tools_count}} MCP tools (stdio + HTTP, Resources, Prompts), A2A Card, W3C VC 2.0, SARIF 2.1.0, in-toto v1.</p></div>
           </div>
         </div>
       </section>
@@ -404,7 +404,7 @@ hh-agent serve --with-mcp --policy config/config.local.toml --profile data/priva
 hh-agent-mcp --transport stdio
 hh-agent-mcp --transport http --host 127.0.0.1 --port 8765
 hh-agent mcp-config --client claude-desktop
-# MCP 2025-11-25: 21 read-only tools, 6 Zero-PII resources, 4 prompts</code></pre>
+# MCP 2025-11-25: {{mcp_tools_count}} read-only tools, 6 Zero-PII resources, 4 prompts</code></pre>
               <pre id="code-docker" class="hidden"><code># Автогенерация HH_AGENT_MCP_TOKEN в .env + сборка + --wait (healthy)
 .\start-docker.ps1
 # Linux / macOS:

@@ -11,6 +11,11 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
+from hh_agent.application.ats_templates import (
+    export_adapted_resume_json_resume,
+    export_adapted_resume_latex,
+    preview_llm_payload,
+)
 from hh_agent.application.bandit import DEFAULT_LETTER_STYLES, ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
@@ -24,6 +29,11 @@ from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.interview_prep import InterviewPrepEngine
+from hh_agent.application.market_intelligence import (
+    compare_offers,
+    compute_funnel_pulse,
+    compute_salary_quartiles,
+)
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.application.online_quota import ActionableRecourseEngine, verify_tier1_monotonicity
 from hh_agent.application.pipeline import ApplicationPipeline
@@ -44,6 +54,7 @@ from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem
 from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import HHAgentError
 from hh_agent.domain.models import (
     ApplicationPolicy,
@@ -810,7 +821,7 @@ def _cmd_export_sarif(args: argparse.Namespace) -> int:
         with SQLiteStateRepository(args.db) as repo:
             by_state = repo.get_funnel_stats().get("by_state", {})
         diagnostics = FunnelDiagnosticsEngine().diagnose(by_state)
-    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.1.0")
+    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.2.0")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(sarif_text, encoding="utf-8")
@@ -835,7 +846,7 @@ def _cmd_attest_bundle(args: argparse.Namespace) -> int:
         bundle_dir=bundle_dir,
         subject_files=files,
         run_id=args.run_id,
-        code_version="1.1.0",
+        code_version="1.2.0",
         merkle_root_hex=merkle_hex,
     )
     out_path = Path(args.out)
@@ -912,7 +923,7 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
         }
     print(json.dumps(
         {
-            "version": "1.1.0",
+            "version": "1.2.0",
             "monotonicity_certified": mono.certified,
             "monotonicity_checked_pairs": mono.checked_pairs,
             "monotonicity_counterexamples": mono.counterexamples,
@@ -943,10 +954,30 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
         print(f"Вакансия {args.vacancy_id} не найдена", file=sys.stderr)
         return 1
     pkg = ZeroFabricationResumeAdapter().adapt(target, profile, now=ref_now)
+    scope_list = [c.strip() for c in args.contact_scope.split(",") if c.strip()] if args.contact_scope else None
     if args.out_html:
         out = Path(args.out_html)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(pkg.single_column_html, encoding="utf-8")
+    if args.out_tex:
+        out_tex = Path(args.out_tex)
+        out_tex.parent.mkdir(parents=True, exist_ok=True)
+        out_tex.write_text(
+            export_adapted_resume_latex(pkg, profile, contact_channels=scope_list),
+            encoding="utf-8",
+        )
+    if args.out_json_resume:
+        out_jr = Path(args.out_json_resume)
+        out_jr.parent.mkdir(parents=True, exist_ok=True)
+        out_jr.write_text(
+            json.dumps(
+                export_adapted_resume_json_resume(pkg, profile, contact_channels=scope_list),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     print(json.dumps(
         {
             "vacancy_id": pkg.vacancy_id,
@@ -967,6 +998,8 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
                 "warnings": list(pkg.ats_score.warnings),
             },
             "out_html": str(Path(args.out_html).resolve()) if args.out_html else None,
+            "out_tex": str(Path(args.out_tex).resolve()) if args.out_tex else None,
+            "out_json_resume": str(Path(args.out_json_resume).resolve()) if args.out_json_resume else None,
         },
         ensure_ascii=False,
         indent=2,
@@ -1067,6 +1100,8 @@ def _cmd_kanban(args: argparse.Namespace) -> int:
             "counts_by_column": {k: len(v) for k, v in board.columns.items()},
             "reminders": [dataclasses.asdict(r) for r in board.reminders],
             "out_html": str(Path(args.out_html).resolve()) if args.out_html else None,
+            "out_tex": str(Path(args.out_tex).resolve()) if args.out_tex else None,
+            "out_json_resume": str(Path(args.out_json_resume).resolve()) if args.out_json_resume else None,
         },
         ensure_ascii=False,
         indent=2,
@@ -1216,6 +1251,57 @@ def _cmd_bot_telegram(args: argparse.Namespace) -> int:
             profile=profile,
             poll_interval_sec=args.poll_interval,
         )
+    return 0
+
+
+def _cmd_career_gap(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            vacancies = repo.list_vacancies(limit=100)
+    else:
+        vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    report = analyze_career_gap(profile, vacancies)
+    print(json.dumps(dataclasses.asdict(report), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_market_pulse(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies() if args.vacancies else []
+    records = []
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            if not vacancies:
+                vacancies = repo.list_vacancies(limit=100)
+            records = repo.list_applications()
+    target = next((s.desired_salary_rub for s in profile.resume_slots if s.desired_salary_rub), None)
+    payload = {
+        "salary_quartiles": compute_salary_quartiles(vacancies, candidate_target_rub=target),
+        "funnel_pulse": compute_funnel_pulse(records, days=args.days),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_compare_offers(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    result = compare_offers(
+        vacancies,
+        profile,
+        relocation_ready=args.relocation_ready,
+        now=ref_now,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_prompt_preview(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile) if args.profile and Path(args.profile).is_file() else None
+    text = args.text if args.text is not None else Path(args.file).read_text(encoding="utf-8")
+    print(json.dumps(preview_llm_payload(text, profile), ensure_ascii=False, indent=2))
     return 0
 
 
@@ -1439,6 +1525,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_adapt.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_adapt.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_adapt.add_argument("--out-html")
+    p_adapt.add_argument("--out-tex")
+    p_adapt.add_argument("--out-json-resume")
+    p_adapt.add_argument("--contact-scope", help="Подмножество каналов: email,telegram,phone,github")
     p_adapt.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_adapt.set_defaults(func=_cmd_adapt_resume)
 
@@ -1463,7 +1552,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_kb.set_defaults(func=_cmd_kanban)
 
-    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.1.0)")
+    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.2.0)")
     p_twin.add_argument("--vacancy-id", required=True)
     p_twin.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
@@ -1517,6 +1606,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_bot.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
     p_bot.add_argument("--poll-interval", type=float, default=2.0)
     p_bot.set_defaults(func=_cmd_bot_telegram)
+
+    p_gap = sub.add_parser("career-gap", help="Направленный граф навыков: единственный навык, открывающий максимум вакансий")
+    p_gap.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_gap.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_gap.add_argument("--db")
+    p_gap.set_defaults(func=_cmd_career_gap)
+
+    p_mp = sub.add_parser("market-pulse", help="Рыночные квартили ЗП (net RUB, МРОТ 2026, fork_span) и пульс воронки")
+    p_mp.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_mp.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_mp.add_argument("--db")
+    p_mp.add_argument("--days", type=int, default=30)
+    p_mp.set_defaults(func=_cmd_market_pulse)
+
+    p_cmp = sub.add_parser("compare-offers", help="6-мерный A–F scorecard и сравнение вакансий с neighbor_edge")
+    p_cmp.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_cmp.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_cmp.add_argument("--relocation-ready", action="store_true")
+    p_cmp.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_cmp.set_defaults(func=_cmd_compare_offers)
+
+    p_pp = sub.add_parser("prompt-preview", help="Предпросмотр очищенного текста model_text перед вызовом внешней LLM (152-ФЗ)")
+    pp_grp = p_pp.add_mutually_exclusive_group(required=True)
+    pp_grp.add_argument("--text")
+    pp_grp.add_argument("--file")
+    p_pp.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_pp.set_defaults(func=_cmd_prompt_preview)
 
     return parser
 

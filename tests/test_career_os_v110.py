@@ -1,4 +1,4 @@
-"""Оффлайн-тесты Personal Career OS и Docker-стека hh-agent v1.1.0."""
+"""Оффлайн-тесты Personal Career OS и Docker-стека hh-agent v1.2.0."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def test_career_os_web_bearer_auth_demo_seed_plan_day_and_recourse(tmp_path: Pat
         st_h, _, body_h = _http_call(f"{base}/health")
         assert st_h == 200
         health = json.loads(body_h)
-        assert health["version"] == "1.1.0"
+        assert health["version"] == "1.2.0"
         assert health["auth_required"] is True
         assert token not in body_h
 
@@ -266,7 +266,7 @@ def test_career_os_web_ui_resume_import_and_csv_sarif_exports(tmp_path: Path) ->
         assert "sarif" in sarif_hdrs.get("Content-Type", "")
         sarif = json.loads(sarif_body)
         assert sarif["version"] == "2.1.0"
-        assert sarif["runs"][0]["tool"]["driver"]["version"] == "1.1.0"
+        assert sarif["runs"][0]["tool"]["driver"]["version"] == "1.2.0"
     finally:
         server.shutdown()
         server.server_close()

@@ -249,6 +249,13 @@ _RED_FLAG_RULES: tuple[tuple[str, str, float, re.Pattern[str], str], ...] = (
         "Как в команде устроена обратная связь, ревью и отношение к праву на отдых после рабочего дня?",
     ),
     (
+        "PAYMENT_FROM_CANDIDATE",
+        "high",
+        0.45,
+        re.compile(r"(оплатите\s+рассмотрение|взнос\s+за\s+рассмотрение|переведите\s+на\s+карту|предоплата\s+от\s+кандидата)", re.IGNORECASE),
+        "Почему от кандидата запрашиваются денежные средства (законный найм не требует оплаты)?",
+    ),
+    (
         "GHOST_RESERVE_POOL",
         "warning",
         0.20,
@@ -289,6 +296,29 @@ class VacancyRedFlagDetector:
                     question_to_ask="Какой ориентировочный диапазон компенсации (net/gross) заложен в бюджет роли?",
                 )
             )
+        elif vacancy.salary.currency.upper() in {"RUR", "RUB"}:
+            s_lo = vacancy.salary.from_amount
+            s_hi = vacancy.salary.to_amount
+            if (s_lo is not None and 0 < s_lo < 27_093) or (s_hi is not None and 0 < s_hi < 27_093):
+                raw_score += 0.35
+                findings.append(
+                    RedFlagFinding(
+                        code="BELOW_MROT_2026",
+                        severity="high",
+                        evidence=f"salary={s_lo}..{s_hi}",
+                        question_to_ask="Указанная сумма ниже МРОТ 2026 (27 093 ₽, 429-ФЗ) — это неполная ставка или опечатка?",
+                    )
+                )
+            if s_lo and s_hi and s_lo > 0 and s_hi > s_lo * 3.5:
+                raw_score += 0.14
+                findings.append(
+                    RedFlagFinding(
+                        code="WIDE_SALARY_FORK",
+                        severity="warning",
+                        evidence=f"ratio={s_hi / s_lo:.2f}x",
+                        question_to_ask="Вилка шире 3.5× — какой реалистичный диапазон заложен именно под ваш грейд?",
+                    )
+                )
 
         for sig in detect_tk_rf_risk_signals(text):
             if sig.startswith("TK_RF_ADVISORY:"):

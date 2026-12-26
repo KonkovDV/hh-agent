@@ -70,6 +70,9 @@ def test_mcp_tool_registry_executes_all_tools() -> None:
         "parse_telegram_vacancy",
         "get_kanban_board",
         "simulate_hh_8_readers",
+        "analyze_career_gap",
+        "get_market_pulse_and_quartiles",
+        "compare_offers_and_scorecard",
     }
 
     scored = registry.call_tool("score_vacancy", {"vacancy": vac_raw})

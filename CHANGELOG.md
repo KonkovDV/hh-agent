@@ -2,6 +2,20 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.2.0] — 2026-12-26
+
+### Добавлено
+- **Направленный граф навыков, `career_gap` и `neighbor_edge`** (`src/hh_agent/application/skill_graph.py`, портировано из `KonkovDV/fsp-talent`): асимметричные рёбра `SKILL_IMPLIES`, веса доверия по силе доказательства (`verified_badge=1.00`, `fact_quoted=0.80`, `self_declared=0.55`), `analyze_career_gap()` и `explain_neighbor_edge()`.
+- **Рыночная аналитика и 6-мерный `A–F` scorecard** (`src/hh_agent/application/market_intelligence.py`, из `fsp-talent` + `santifer/career-ops`): `compute_employer_responsiveness()` (нижняя граница Уилсона `z=1.64`, right-censoring `<7д`), `compute_salary_quartiles()` (`MIN_CELL=5`, МРОТ 2026 `27 093 ₽`, `fork_span > 3.5×`, `below_market`/`suspicious`), `compute_funnel_pulse()`, `select_contact_scope()` (152-ФЗ минимизация каналов), `score_vacancy_multidim()` и `compare_offers()`.
+- **ATS-экспорт LaTeX / JSON Resume v1 и прозрачность `model_text`** (`src/hh_agent/application/ats_templates.py`, из `srbhr/Resume-Matcher` + `fsp-talent`): `escape_latex()`, `export_adapted_resume_latex()`, `export_adapted_resume_json_resume()`, `preview_llm_payload()`.
+- **Расширенный `VacancyRedFlagDetector`** (`src/hh_agent/application/radar_tools.py`): правила `PAYMENT_FROM_CANDIDATE`, `BELOW_MROT_2026` (429-ФЗ) и `WIDE_SALARY_FORK` (`>3.5×`).
+- **3 новых read-only MCP-инструмента (всего 24)**: `analyze_career_gap`, `get_market_pulse_and_quartiles`, `compare_offers_and_scorecard`.
+- **Новые CLI-команды и Web API**: `career-gap`, `market-pulse`, `compare-offers`, `prompt-preview`, флаги `adapt-resume --out-tex --out-json-resume --contact-scope`; эндпоинты `/api/career-gap`, `/api/market-pulse`, `/api/scorecard`, `/api/prompt-preview`, `/api/ingest/batch`, `/api/resume-tex/{id}`, `/api/resume-json/{id}`.
+- **Документация и тесты**: [`docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md`](docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md), `tests/test_fsp_talent_and_competitor_sota_v120.py` (6 тестов).
+
+### Изменено
+- Версия синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `mcp_server.py`, `CITATION.cff`) на `1.2.0`.
+
 ## [1.1.0] — 2026-12-26
 
 ### Добавлено

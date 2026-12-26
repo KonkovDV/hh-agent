@@ -1,4 +1,4 @@
-"""Тесты подключения внешних ИИ-агентов через MCP (v1.1.0)."""
+"""Тесты подключения внешних ИИ-агентов через MCP (v1.2.0)."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def test_mcp_protocol_negotiation_notifications_and_structured_content() -> None
         )
         assert resp is not None
         assert resp["result"]["protocolVersion"] == ver
-        assert resp["result"]["serverInfo"]["version"] == "1.1.0"
+        assert resp["result"]["serverInfo"]["version"] == "1.2.0"
 
     fallback = registry.handle_message(
         {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}
@@ -90,9 +90,9 @@ def test_mcp_protocol_negotiation_notifications_and_structured_content() -> None
     )
     assert out.getvalue() == ""
 
-    # 3. Все 21 инструмент имеют readOnlyHint=True и строгие схемы (каждый array имеет items)
+    # 3. Все 24 инструмента имеют readOnlyHint=True и строгие схемы (каждый array имеет items)
     tools = registry.list_tools()
-    assert len(tools) == 21
+    assert len(tools) == 24
     for tool in tools:
         assert tool["annotations"]["readOnlyHint"] is True
         assert tool["annotations"]["destructiveHint"] is False
@@ -241,8 +241,8 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         st_h, _, body_h = _http_request(f"{base}/health")
         assert st_h == 200
         health = json.loads(body_h)
-        assert health["version"] == "1.1.0"
-        assert health["tools_count"] == 21
+        assert health["version"] == "1.2.0"
+        assert health["tools_count"] == 24
         assert health["read_only"] is True
 
         st_a, _, body_a = _http_request(f"{base}/.well-known/agent.json")
@@ -261,7 +261,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         assert st_init == 200
         sid = hdrs.get("Mcp-Session-Id")
         assert sid
-        assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.1.0"
+        assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.2.0"
 
         st_n, _, body_n = _http_request(
             f"{base}/mcp",

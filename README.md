@@ -21,7 +21,7 @@
   <a href="https://konkovdv.github.io/hh-agent/"><img alt="Pages" src="https://github.com/KonkovDV/hh-agent/actions/workflows/pages.yml/badge.svg?branch=main"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white">
   <img alt="Zero Runtime Deps" src="https://img.shields.io/badge/runtime%20deps-0-059669">
-  <img alt="MCP 21 tools" src="https://img.shields.io/badge/MCP-21%20read--only%20tools-0f4c81">
+  <img alt="MCP 24 tools" src="https://img.shields.io/badge/MCP-24%20read--only%20tools-0f4c81">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="CITATION.cff"><img alt="Cite: CITATION.cff" src="https://img.shields.io/badge/cite-CITATION.cff-orange"></a>
 </p>
@@ -30,9 +30,9 @@
 
 **Проблема.** Массовый слепой спам на `hh.ru` перестал работать: резюме проходит через **восемь независимых «читателей»** (булев поиск, ML-отбор со свежестью 42 дня, сортировка откликов, 10-рубричный LLM-судья, 5-волновый Глубокий поиск, ML-стаж в профессии, превью рекрутера за 6–8 секунд и антифрод Единого профиля). Размытые навыки снижают позицию, провал одного жёсткого условия обнуляет входящий Pull-канал, а придуманные LLM метрики ломают доверие на интервью.
 
-**Что делает `hh-agent`.** Это комплаентный **HITL Assisted Co-Pilot** на **чистом Python 3.12+ stdlib** (ноль обязательных внешних зависимостей). Система моделирует двусторонний движок `hh.ru` (`HH8ReaderDigitalTwin`), строит precision-first портфель (10–25 точечных откликов вместо 200 слепых), переупаковывает резюме под ATS **без фабрикации опыта**, готовит черновики писем и ответов для ИИ-чата, проверяет пакеты изолированным нотариусом **`OFF == ON`**, ведёт журнал RFC 8785 / 6962 Merkle, запускает локальный Web Control Center и Telegram HITL-бот и отдаёт **21 read-only MCP-инструмент** (`2025-11-25`).
+**Что делает `hh-agent`.** Это комплаентный **HITL Assisted Co-Pilot** на **чистом Python 3.12+ stdlib** (ноль обязательных внешних зависимостей). Система моделирует двусторонний движок `hh.ru` (`HH8ReaderDigitalTwin`), строит precision-first портфель (10–25 точечных откликов вместо 200 слепых), переупаковывает резюме под ATS **без фабрикации опыта** (HTML, LaTeX `.tex`, JSON Resume v1), считает направленный граф навыков (`SKILL_IMPLIES`), `career_gap`, квартили рынка и 6-мерный `A–F` scorecard, проверяет пакеты изолированным нотариусом **`OFF == ON`**, ведёт журнал RFC 8785 / 6962 Merkle, запускает Docker Career OS + Telegram HITL-бот и отдаёт **24 read-only MCP-инструмента** (`2025-11-25`).
 
-**Стадия.** Рабочий локальный релиз **`v1.1.0`** (`Development Status :: 3 - Alpha`). Режим по умолчанию — `approval` (ручное подтверждение через Web UI, Telegram или карточки `outputs/review_queue/`). Все метрики в витрине и песочнице получены на **синтетических фикстурах и симуляторе**, а не на коммерческих живых откликах. Чего система не делает — [границы](LIMITS.md), как устроены решения — [ADR](docs/adr/README.md).
+**Стадия.** Рабочий локальный релиз **`v1.2.0`** (`Development Status :: 3 - Alpha`). Режим по умолчанию — `approval` (ручное подтверждение через Web UI, Telegram или карточки `outputs/review_queue/`). Все метрики в витрине и песочнице получены на **синтетических фикстурах и симуляторе**, а не на коммерческих живых откликах. Чего система не делает — [границы](LIMITS.md), как устроены решения — [ADR](docs/adr/README.md).
 
 ## Содержание
 
@@ -99,7 +99,7 @@ flowchart LR
 | Конечное предложение релевантных вакансий и выгорание ATS | `PrecisionPortfolioPlanner`, `StrategySimulator` (`blind_spam_200` vs `precision_first_18` vs `pure_sniper_3`), `FunnelDiagnosticsEngine` ([docs/07](docs/07_PRECISION_FIRST_STRATEGY_2026_2028.md)) |
 | OWASP LLM01 (indirect prompt injection) и 152-ФЗ (ПДн, трансграничность) | `PalermoVetoGate`, `PIIRedactor`, `OutputLeakGuard`, SSRF/`ru_cloud_only`, `purge_expired_data` с crypto-shredding ([docs/05](docs/05_AUDIT_REDTEAM_MURDER_BOARD.md), [SECURITY.md](SECURITY.md)) |
 | RFC 8785 (JCS), RFC 6962/9162 (Merkle), OASIS SARIF 2.1.0, in-toto v1, A2A / W3C VC 2.0 | `jcs_merkle.py`, `mandate_outbox.py`, `notary.py`, `attestation_export.py`, `protocol_2027.py` ([docs/08](docs/08_KONKOVDV_SOTA_INTEGRATION.md), [docs/09](docs/09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md)) |
-| Разбор «К Собесу!» и сервисов Product Radar | `ZeroFabricationResumeAdapter` (ATS `/10`), `InterviewPrepEngine` (без live-подсказок), `TelegramVacancyParser`, 8-факторный `VacancyRedFlagDetector`, `KanbanTrackerEngine` ([docs/10](docs/10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md)) |
+| `KonkovDV/fsp-talent`, `career-ops`, `Resume-Matcher` и Product Radar | Направленный граф `SKILL_IMPLIES`, `career_gap`, `neighbor_edge`, отзывчивость Уилсона, квартили ЗП / МРОТ 2026 / `fork_span`, 6-мерный `A–F` scorecard, экспорт LaTeX (`.tex`) / JSON Resume v1, предпросмотр `model_text` ([docs/15](docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md)) |
 | Model Context Protocol (`2025-11-25`) | `MCPToolRegistry` (21 read-only инструмент, 6 Zero-PII ресурсов, 4 промпта, stdio `Content-Length`/NDJSON + Streamable HTTP) ([docs/12](docs/12_MCP_AGENT_INTEGRATION.md), [ADR-004](docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md)) |
 | Сравнение опенсорс-решений 2026 (`hh-bot`, `hh-applicant-tool`, `job-autopilot`, `applymate-jobcopilot`, `job-application-bot`) | Локальный Web Control Center + совмещённый `/mcp`, stdlib Telegram HITL-бот, 2-stage `api.hh.ru`, одношаговые лаунчеры ([docs/13](docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)) |
 
@@ -196,10 +196,10 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 
 | Метрика | Значение | Проверка / источник |
 |---|---|---|
-| Автотесты `pytest` | **98 passed** (0 skips) | `pytest -v` |
-| Read-only MCP-инструменты | **21** (`6` ресурсов, `4` промпта) | `python -m hh_agent mcp-tools` / `C-42`–`C-52` |
-| Реестр проверяемых утверждений | **65** (`C-01`–`C-65`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
-| Техническая документация | **18** (`14` глав + `4` ADR) | [`docs/README.md`](docs/README.md) |
+| Автотесты `pytest` | **104 passed** (0 skips) | `pytest -v` |
+| Read-only MCP-инструменты | **24** (`6` ресурсов, `4` промпта) | `python -m hh_agent mcp-tools` / `C-42`–`C-52` |
+| Реестр проверяемых утверждений | **73** (`C-01`–`C-73`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
+| Техническая документация | **19** (`15` глав + `4` ADR) | [`docs/README.md`](docs/README.md) |
 | Обязательные runtime-зависимости | **0** (чистый Python 3.12+ stdlib) | [`pyproject.toml`](pyproject.toml) / `ADR-003` |
 | Песочница `n=20, K=5` (фикстуры) | nDCG@5 `0.845 → 1.000`, экономия LLM-вызовов `35.0%` | `python -m hh_agent eval-sandbox` |
 | Адаптация резюме (фикстура) | ATS `8.51 / 10` (`osint_fintech_fresh`) | `python -m hh_agent adapt-resume --vacancy-id osint_fintech_fresh` |
@@ -243,11 +243,11 @@ src/hh_agent/
 config/            шаблон политики config.example.toml
 data/fixtures/     синтетические фикстуры (без реальных ПДн)
 deploy/            Dockerfile и docker-compose.yml (hh-agent-web + cli profile)
-docs/              Diátaxis-карта (docs/README.md), главы 01–14, ADR-001–004, SVG-логотипы
+docs/              Diátaxis-карта (docs/README.md), главы 01–15, ADR-001–004, SVG-логотипы
 examples/mcp/      готовые шаблоны подключения для MCP-клиентов
 scripts/           build_site.py, verify_site.py, lint_claims.py, check_markdown_links.py
 site/              исходники доказательного сайта GitHub Pages (zero external CDN, strict CSP)
-tests/             98 детерминированных тестов + AST-проверки комплаенса
+tests/             104 детерминированных теста + AST-проверки комплаенса
 ```
 
 ## С чего начать

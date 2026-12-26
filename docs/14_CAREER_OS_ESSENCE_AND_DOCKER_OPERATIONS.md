@@ -6,7 +6,7 @@ version: "1.1.0"
 last_updated: "2026-12-26"
 ---
 
-[← Карта документов](README.md) · [README](../README.md) · [← 13](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)
+[← Карта документов](README.md) · [README](../README.md) · [← 13](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md) · [15 →](15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md)
 
 # 14. Глубокая суть `hh-agent`: замкнутая Personal Career OS (`v1.1.0`) и работа в Docker
 
