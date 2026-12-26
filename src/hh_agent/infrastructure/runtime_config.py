@@ -60,7 +60,7 @@ def load_dotenv_file(path: str | Path = ".env") -> list[str]:
 @dataclass(frozen=True)
 class RuntimeSettings:
     hh_access_token: str | None = None
-    hh_user_agent: str = "hh-agent/1.0.0 (contact: local-user@example.invalid)"
+    hh_user_agent: str = "hh-agent/1.1.0 (contact: local-user@example.invalid)"
     hh_db_path: str = "outputs/hh_agent.db"
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "llama3"
@@ -99,7 +99,7 @@ def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSetti
     tg_enabled = bool(tg_cfg.get("enabled", False)) or bool(tg_token and tg_chat)
 
     hh_token = os.environ.get("HH_ACCESS_TOKEN", "").strip() or None
-    hh_ua = str(hh_cfg.get("user_agent", "hh-agent/1.0.0 (contact: local-user@example.invalid)"))
+    hh_ua = str(hh_cfg.get("user_agent", "hh-agent/1.1.0 (contact: local-user@example.invalid)"))
     hh_db = os.environ.get("HH_AGENT_DB", "").strip() or str(hh_cfg.get("db_path", "outputs/hh_agent.db"))
 
     return RuntimeSettings(
@@ -306,15 +306,18 @@ def _import_from_hh_json(data: dict[str, Any], *, candidate_id: str) -> Candidat
     )
 
 
-def import_resume_to_profile(
-    source_path: str | Path,
+def import_resume_text_to_profile(
+    raw_text: str,
     *,
+    fmt: str = "auto",
     candidate_id: str = "cand_local_001",
 ) -> CandidateProfile:
-    """Zero-Fabrication импорт резюме из hh.ru JSON или Markdown/TXT в `CandidateProfile`."""
-    path = Path(source_path)
-    raw = path.read_text(encoding="utf-8")
-    if path.suffix.lower() == ".json":
+    """Zero-Fabrication импорт резюме из текста (hh.ru JSON или Markdown/TXT) в `CandidateProfile`."""
+    raw = raw_text.strip()
+    if not raw:
+        raise ValueError("Текст резюме пуст")
+    chosen = fmt.strip().lower()
+    if chosen == "json" or (chosen == "auto" and raw.startswith("{")):
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("JSON-файл резюме должен содержать объект")
@@ -402,6 +405,18 @@ def import_resume_to_profile(
         resume_slots=(slot,),
         evidence_facts=facts,
     )
+
+
+def import_resume_to_profile(
+    source_path: str | Path,
+    *,
+    candidate_id: str = "cand_local_001",
+) -> CandidateProfile:
+    """Zero-Fabrication импорт резюме из файла (hh.ru JSON / Markdown / TXT) в `CandidateProfile`."""
+    path = Path(source_path)
+    raw = path.read_text(encoding="utf-8")
+    fmt = "json" if path.suffix.lower() == ".json" else "text"
+    return import_resume_text_to_profile(raw, fmt=fmt, candidate_id=candidate_id)
 
 
 def save_profile_json(profile: CandidateProfile, out_path: str | Path) -> Path:

@@ -1,3 +1,13 @@
+---
+title: "03. Алгоритмы, формулы, псевдокод и краевые случаи"
+doc_id: "03"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 02](02_ARCHITECTURE_AND_SCHEMAS.md) · [04 →](04_MVP_ROADMAP_2027_2028.md)
+
 # 03. Алгоритмы, формулы, псевдокод и краевые случаи
 
 В этом документе зафиксирована точная математика и логика всех 9 алгоритмов, реализованных в [src/hh_agent/application/](../src/hh_agent/application/).

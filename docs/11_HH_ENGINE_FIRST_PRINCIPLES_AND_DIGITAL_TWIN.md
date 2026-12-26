@@ -1,3 +1,13 @@
+---
+title: "11. Фундаментальные смыслы движка hh.ru и цифровой двойник 8 читателей"
+doc_id: "11"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 10](10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md) · [12 →](12_MCP_AGENT_INTEGRATION.md)
+
 # 11. Фундаментальные смыслы движка hh.ru и цифровой двойник 8 читателей (`v0.9.0`)
 
 Документ фиксирует first-principles модель работы движка HeadHunter (`hh.ru`) конца 2026 года на основе первичных материалов (техническая документация движка hh.ru и материалы лекции команды hh.ru «Глубокий поиск» от 22.11.2026) и описывает архитектуру цифрового двойника [`hh_engine_twin.py`](../src/hh_agent/application/hh_engine_twin.py).

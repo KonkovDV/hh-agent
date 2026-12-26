@@ -1,3 +1,13 @@
+---
+title: "12. Интеграция внешних ИИ-агентов через MCP"
+doc_id: "12"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 11](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) · [13 →](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)
+
 # 12. Интеграция внешних ИИ-агентов через MCP (`v0.10.0`)
 
 Документ описывает подключение любых внешних MCP-совместимых хостов и агентов (`Claude Desktop`, `Cursor`, `VS Code Copilot`, `Antigravity`, `Codex`, `Gemini CLI`, `LangGraph`/`CrewAI`, собственные Python/TS-клиенты) к `hh-agent` через протокол **Model Context Protocol** (`2025-11-25`, обратная совместимость с `2025-06-18`, `2025-03-26`, `2024-11-05`) на чистом Python 3.12+ stdlib.

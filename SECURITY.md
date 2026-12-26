@@ -1,4 +1,6 @@
-# Security Policy (`hh-agent v1.0.0`)
+# Security Policy (`hh-agent v1.1.0`)
+
+[README](README.md) · [English](README.en.md) · [Границы](LIMITS.md) · [Поддержка](SUPPORT.md) · [AGENTS](AGENTS.md) · [ADR](docs/adr/README.md)
 
 `hh-agent` — комплаентный **HITL Assisted Co-Pilot** для работы с вакансиями `hh.ru`. Проект принципиально не содержит кода обхода CAPTCHA, anti-bot систем, stealth-патчинга браузеров, спуфинга `User-Agent`, реверс-инжиниринга приватных API, live-подсказок на собеседованиях или фабрикации опыта.
 
@@ -19,6 +21,18 @@
 | 11 | DNS-rebinding и неавторизованный доступ к MCP HTTP | Проверка `Origin`, fail-closed Bearer-токен для не-loopback хостов, `hmac.compare_digest`, лимит тела 16 МиБ, Zero-PII ресурсы, `readOnlyHint=true` | `tests/test_mcp_agents.py` |
 | 12 | CSRF / XSS / неавторизованный доступ в Web Control Center | Строгий CSP без inline `<script>`, безопасные DOM API без `innerHTML`, `X-HH-Agent-CSRF` (`hmac.compare_digest`), проверка `Origin`, fail-closed Bearer-токен для не-loopback хостов (включая Docker `--host 0.0.0.0`) | `tests/test_live_operations_v100.py` |
 | 13 | Подделка одобрений и утечка токена в Telegram HITL | Изоляция строго по `TG_ADMIN_CHAT_ID`, одноразовые callback nonce (`ok:<nonce>`/`no:<nonce>`) через `hmac.compare_digest`, маскирование `bot_token` в текстах ошибок | `tests/test_live_operations_v100.py` |
+
+## Проверка целостности и приватности (152-ФЗ)
+
+```bash
+python -m hh_agent verify-audit --db outputs/hh_agent.db
+python -m hh_agent verify-consistency --db outputs/hh_agent.db
+python -m hh_agent audit-merkle --db outputs/hh_agent.db --event-id 1
+python -m hh_agent attest-bundle --dir outputs/review_queue --db outputs/hh_agent.db --out outputs/attestation.intoto.json
+python -m hh_agent purge --db outputs/hh_agent.db --retention-days 14
+```
+
+`PIIRedactor` редактирует ФИО, email, телефон и ссылки до обращения к внешним LLM и до записи в Merkle-лог; `purge_expired_data` поддерживает crypto-shredding ключа `retention_hmac_key` без нарушения хэш-цепочки.
 
 ## Сообщение об уязвимостях
 

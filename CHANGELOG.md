@@ -2,6 +2,21 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.1.0] — 2026-12-26
+
+### Добавлено
+- **Замкнутая Personal Career OS в Web Control Center** (`src/hh_agent/interfaces/web_dashboard.py`): 6 вкладок (`Mission & Queue`, `Kanban & Funnel`, `Multi-Source Ingest`, `Twin, ATS & Recourse`, `Interview Prep & Chat`, `Profile, Import & System`), браузерная разблокировка Bearer-токеном в `sessionStorage` и авторизованные Blob-выгрузки.
+- **Новые API-маршруты (все защищены `Origin` / Bearer / `X-HH-Agent-CSRF`)**: `POST /api/demo/seed`, `POST /api/ingest/jd`, `POST /api/plan-day`, `POST /api/recourse`, `POST /api/prep/pack`, `POST /api/prep/evaluate`, `GET/POST /api/clarifications`, `POST /api/profile/import`, `GET /api/export/csv`, `GET /api/export/sarif`.
+- **Интерактивные FSM-переходы на канбан-доске** с атомарной записью в `state_events` и инкрементальным обновлением `ThompsonSamplingRouter`.
+- **Zero-Fabrication импорт из текста** (`import_resume_text_to_profile` в `src/hh_agent/infrastructure/runtime_config.py`) и сохранение профиля в Docker volume (`--fallback-profile`).
+- **Docker-стек и одношаговые лаунчеры**: `deploy/Dockerfile` (копирует `data/fixtures`, добавляет `HEALTHCHECK` на `/health`, непривилегированный пользователь `hhagent`), обновлённый `deploy/docker-compose.yml` (`hh-agent-web`, профиль `telegram` для `hh-agent-bot`, профиль `cli`), `start-docker.ps1` и `start-docker.sh` с автогенерацией `HH_AGENT_MCP_TOKEN` без вывода в консоль.
+- **Документация в стиле `KonkovDV/*`**: [`README.en.md`](README.en.md), [`AGENTS.md`](AGENTS.md), [`SUPPORT.md`](SUPPORT.md), [`CITATION.cff`](CITATION.cff), двусторонние SVG-логотипы `docs/assets/logo*.svg`, Diátaxis-хаб [`docs/README.md`](docs/README.md), [`docs/adr/ADR-001..004`](docs/adr/README.md) и [`docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md`](docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md).
+- **Тесты**: `tests/test_career_os_v110.py` (4 оффлайн-теста Career OS и Docker-артефактов).
+
+### Изменено
+- Версия проекта синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `src/hh_agent/interfaces/mcp_server.py`, `CITATION.cff`) на `1.1.0` и проверяется в `scripts/lint_claims.py`.
+- `scripts/build_site.py` считает все технические документы в `docs/` (кроме индексных `README.md`) — 18 документов (14 глав + 4 ADR).
+
 ## [1.0.0] — 2026-12-26
 
 ### Добавлено

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hh-agent"
-version = "1.0.0"
+version = "1.1.0"
 description = "Архитектура и комплаентный MVP-скелет системы интеллектуальных автооткликов на hh.ru (модели 2026–2028)"
 readme = "README.md"
 requires-python = ">=3.12"

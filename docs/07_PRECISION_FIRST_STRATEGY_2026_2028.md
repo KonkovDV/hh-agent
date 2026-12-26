@@ -1,3 +1,13 @@
+---
+title: "07. Precision-First стратегия откликов на hh.ru (2026–2028)"
+doc_id: "07"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 06](06_OSINT_SOTA_2027_MASTERPLAN.md) · [08 →](08_KONKOVDV_SOTA_INTEGRATION.md)
+
 # Precision-First стратегия откликов на hh.ru (2026–2028)
 
 Этот документ формализует вывод: **«в 2026–2028 выигрывает precision-first стратегия (10–25 высокорелевантных адресных откликов в день вместо 200 слепых)»** — не как лозунг, а как задачу теории решений с измеримыми ограничениями, формулами и кодом ([precision_strategy.py](../src/hh_agent/application/precision_strategy.py)).

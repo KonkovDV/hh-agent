@@ -3,7 +3,7 @@
 Проверяет без сторонних зависимостей:
 1. Отсутствие запрещённых формулировок из `BANNED_CLAIMS.txt` в `.md/.py/.toml/.txt`
    (а при передаче путей аргументами, например `_site`, также `.html/.json/.js/.css`).
-2. Трёхстороннюю синхронность версии: `pyproject.toml == src/hh_agent/__init__.py == mcp_server.py`.
+2. Четырёхсторонняя синхронность версии: `pyproject.toml == src/hh_agent/__init__.py == mcp_server.py == CITATION.cff`.
 3. Отсутствие пропущенных тестов (`@pytest.mark.skip`, `pytest.skip(`) в `tests/`.
 """
 
@@ -80,15 +80,18 @@ def check_version_sync() -> list[str]:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     init_py = (ROOT / "src" / "hh_agent" / "__init__.py").read_text(encoding="utf-8")
     mcp = (ROOT / "src" / "hh_agent" / "interfaces" / "mcp_server.py").read_text(encoding="utf-8")
+    citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
     m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
     m_init = re.search(r'^__version__\s*=\s*"([^"]+)"', init_py, re.MULTILINE)
     m_mcp = re.search(r'"serverInfo":\s*\{"name":\s*"hh-agent",\s*"version":\s*"([^"]+)"\}', mcp)
-    if not m_py or not m_init or not m_mcp:
-        return ["Не удалось извлечь версию из pyproject.toml, __init__.py или mcp_server.py"]
+    m_cit = re.search(r'^version:\s*"([^"]+)"', citation, re.MULTILINE)
+    if not m_py or not m_init or not m_mcp or not m_cit:
+        return ["Не удалось извлечь версию из pyproject.toml, __init__.py, mcp_server.py или CITATION.cff"]
     versions = {
         "pyproject.toml": m_py.group(1),
         "src/hh_agent/__init__.py": m_init.group(1),
         "mcp_server.py": m_mcp.group(1),
+        "CITATION.cff": m_cit.group(1),
     }
     if len(set(versions.values())) != 1:
         return [f"Рассинхрон версий: {versions}"]

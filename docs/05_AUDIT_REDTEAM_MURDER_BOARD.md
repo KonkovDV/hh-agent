@@ -1,3 +1,13 @@
+---
+title: "05. Аудит, Триаж, Red Team и Murder Board (6 ролей)"
+doc_id: "05"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 04](04_MVP_ROADMAP_2027_2028.md) · [06 →](06_OSINT_SOTA_2027_MASTERPLAN.md)
+
 # 05. Аудит, Триаж, Red Team и Murder Board (6 ролей) — `hh-agent v0.3.0`
 
 > Проведено по результатам аудита архитектуры `hh-agent`, а также лучших практик открытых репозиториев (`KonkovDV/fsp-talent`, `KonkovDV/Provero`, `KonkovDV/Mandat`, `KonkovDV/RailBreak`, `KonkovDV/SynAPS`) и открытых ATS/job-search решений (`diktator06-fsp-scout`, `Digital-platform-aggregator-of-IT-vacancies-FSP-`, `hh-but-it-works`, `andercat2-fsp-career`, `invite-match`).

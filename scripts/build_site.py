@@ -210,7 +210,7 @@ def build_site(out_dir: Path) -> dict[str, Any]:
     # 6. Repo counts computed from checkout
     tests_count = _count_pytest_functions()
     mcp_tools_count = len(MCPToolRegistry().list_tools())
-    docs_count = len(list((ROOT / "docs").glob("*.md")))
+    docs_count = len([p for p in (ROOT / "docs").rglob("*.md") if p.name != "README.md"])
     claims_text = (ROOT / "CLAIMS_REGISTRY.md").read_text(encoding="utf-8")
     claims_count = len(CLAIM_ROW_RE.findall(claims_text))
 

@@ -1,25 +1,31 @@
-"""Локальный Web Control Center для hh-agent v1.0.0 (чистый Python 3.12+ stdlib).
+"""Локальный Web Control Center для hh-agent v1.1.0 (Career OS, чистый Python 3.12+ stdlib).
 
 Объединяет в одном процессе и одной SQLite WAL БД:
-- защищённый UI (5 вкладок: Review Queue, Kanban & Funnel, Live Ingest, 8-Reader Twin & ATS, Profile & System);
-- строгий CSP без inline `<script>`, CSRF-токен `X-HH-Agent-CSRF`, проверка `Origin` и fail-closed Bearer для не-loopback;
-- опционально совмещённый MCP-сервер (`POST/DELETE /mcp`, `GET /.well-known/agent.json`) для внешних ИИ-агентов.
+- защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
+  Twin/ATS/Recourse, Interview Prep & Chat, Profile/Import/System);
+- строгий CSP без inline `<script>`, безопасные DOM API (без `innerHTML`), CSRF-токен
+  `X-HH-Agent-CSRF` (`hmac.compare_digest`), проверку `Origin`, fail-closed Bearer для
+  не-loopback привязки и браузерную разблокировку токеном через `sessionStorage`;
+- опционально совмещённый MCP-сервер (`POST/DELETE /mcp`, `GET /.well-known/agent.json`).
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import hmac
 import html
 import json
 import os
 import secrets
 import sys
+import tempfile
 import threading
 import webbrowser
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
+from enum import Enum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Final
@@ -34,10 +40,15 @@ from hh_agent.application.employer_osint import EmployerOSINTEngine
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
-from hh_agent.application.interview_prep import InterviewPrepEngine
+from hh_agent.application.interview_prep import InterviewPrepEngine, MockInterviewQuestion
 from hh_agent.application.mirror_judge import MirrorHHJudge
+from hh_agent.application.online_quota import ActionableRecourseEngine
 from hh_agent.application.pipeline import ApplicationPipeline
-from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine
+from hh_agent.application.precision_strategy import (
+    FunnelDiagnosticsEngine,
+    PrecisionPortfolioPlanner,
+    SearchRegime,
+)
 from hh_agent.application.radar_tools import (
     KanbanTrackerEngine,
     TelegramVacancyParser,
@@ -51,15 +62,18 @@ from hh_agent.domain.models import (
     CandidateProfile,
     ChatQuestion,
     SearchQuerySpec,
+    Vacancy,
     utc_now,
 )
-from hh_agent.domain.state_machine import ApplicationStateMachine
+from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateMachine
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
-from hh_agent.infrastructure.loaders import load_candidate_profile, load_policy
+from hh_agent.infrastructure.loaders import load_candidate_profile, load_policy, load_vacancies
 from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
+    import_resume_text_to_profile,
     load_dotenv_file,
     load_runtime_settings,
+    save_profile_json,
 )
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.infrastructure.submitter_hitl import HITLAssistedSubmitter
@@ -72,8 +86,10 @@ from hh_agent.safety import (
     PacingProfile,
     RollingDailyLimiter,
     WorkWindow,
+    safe_slug,
 )
 
+from .attestation_export import render_sarif_json
 from .mcp_http import is_loopback_host, is_origin_allowed
 from .mcp_server import DEFAULT_MCP_PROTOCOL_VERSION, MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card
@@ -81,7 +97,7 @@ from .protocol_2027 import build_a2a_agent_card
 _MAX_BODY_BYTES: Final = 8 * 1024 * 1024
 _CSP_HEADER: Final = (
     "default-src 'self'; script-src 'self'; style-src 'self'; "
-    "img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+    "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
 )
 _ALLOWED_OUTCOMES: Final[frozenset[str]] = frozenset(
     {"VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED", "WITHDRAWN"}
@@ -102,42 +118,49 @@ _DASHBOARD_CSS: Final = """:root{
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10;flex-wrap:wrap}
-.brand{font-weight:800;font-size:16px}
-.tabs{display:flex;gap:6px;flex-wrap:wrap}
-button,.btn{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--ink);border-radius:7px;padding:6px 11px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:4px}
+.brand{font-weight:800;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tabs{display:flex;gap:5px;flex-wrap:wrap}
+button,.btn{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--ink);border-radius:7px;padding:6px 10px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:4px;font-size:13px}
+button.sm{padding:3px 7px;font-size:11px}
 button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-[data-theme="dark"] button.primary{color:#0b1120}
+[data-theme="dark"] button.primary,[data-theme="dark"] .btn.primary{color:#0b1120}
 button.tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
 [data-theme="dark"] button.tab.active{color:#0b1120}
-main{max-width:1180px;margin:0 auto;padding:18px 20px}
+main{max-width:1240px;margin:0 auto;padding:16px 20px}
 .panel{display:none}.panel.active{display:block}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.grid-1{display:grid;grid-template-columns:1fr;gap:12px;margin-top:12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px}
-.kpi-val{font-family:var(--mono);font-size:22px;font-weight:800;color:var(--accent)}
+.kpi-val{font-family:var(--mono);font-size:21px;font-weight:800;color:var(--accent)}
 .kpi-lbl{font-size:12px;color:var(--muted)}
 .meta{font-size:12px;color:var(--muted);font-family:var(--mono)}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
-textarea,input,select{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:var(--alt);color:var(--ink);font-family:var(--sans);margin-top:4px}
+.row{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:8px}
+textarea,input,select{width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:7px;background:var(--alt);color:var(--ink);font-family:var(--sans);margin-top:4px;font-size:13px}
 textarea{min-height:110px;font-family:var(--mono);font-size:12px}
-pre{background:var(--alt);border:1px solid var(--border);border-radius:8px;padding:10px;overflow:auto;font-family:var(--mono);font-size:12px;white-space:pre-wrap;max-height:360px}
+pre{background:var(--alt);border:1px solid var(--border);border-radius:8px;padding:10px;overflow:auto;font-family:var(--mono);font-size:12px;white-space:pre-wrap;max-height:420px;margin:8px 0 0}
 .chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;font-family:var(--mono)}
 .ok{background:var(--pass-bg);color:var(--pass)}.warn{background:var(--warn-bg);color:var(--warn)}.err{background:var(--fail-bg);color:var(--fail)}
 .status-bar{padding:8px 12px;border-radius:8px;background:var(--alt);border:1px solid var(--border);margin-bottom:12px;font-size:13px}
+.auth-bar{padding:12px 14px;border-radius:10px;background:var(--warn-bg);border:1px solid var(--warn);margin-bottom:12px}
 .hidden{display:none}
 label{display:block;font-weight:600;margin-top:8px;font-size:12px;color:var(--muted)}
 h2{margin:0 0 10px;font-size:18px}
 h3{margin:0 0 6px;font-size:15px}
-.kanban{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.kanban{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
 .col{background:var(--alt);border:1px solid var(--border);border-radius:9px;padding:10px}
 .col-item{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:8px;margin-top:6px;font-size:12px}
+.reminders{margin-bottom:12px}
+.mb{margin-bottom:12px}
 """
 
 _DASHBOARD_JS: Final = """(() => {
   "use strict";
   const csrfMeta = document.querySelector('meta[name="hh-csrf"]');
   const CSRF = csrfMeta ? csrfMeta.content : "";
+  const TOKEN_KEY = "hh_agent_bearer";
   let currentState = null;
+  let lastPrepPack = null;
 
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -146,35 +169,126 @@ _DASHBOARD_JS: Final = """(() => {
     return node;
   };
 
-  function setStatus(msg, isErr) {
+  function getToken() {
+    try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+  }
+  function setToken(tok) {
+    try {
+      if (tok) sessionStorage.setItem(TOKEN_KEY, tok.trim());
+      else sessionStorage.removeItem(TOKEN_KEY);
+    } catch (_) { /* ignore */ }
+  }
+  function authHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    const tok = getToken();
+    if (tok) h.Authorization = "Bearer " + tok;
+    return h;
+  }
+  function setStatus(msg, tone) {
     const bar = document.getElementById("status-bar");
     bar.textContent = msg;
-    bar.className = "status-bar " + (isErr ? "err" : "ok");
+    bar.className = "status-bar " + (tone === "err" ? "err" : tone === "warn" ? "warn" : "ok");
+  }
+  function showAuthBar(show) {
+    const bar = document.getElementById("auth-bar");
+    if (bar) bar.classList.toggle("hidden", !show);
   }
 
   async function apiGet(path) {
-    const res = await fetch(path, { headers: { Accept: "application/json" } });
+    const res = await fetch(path, { headers: authHeaders({ Accept: "application/json" }) });
+    if (res.status === 401) {
+      showAuthBar(true);
+      throw new Error("Требуется Bearer-токен (HH_AGENT_MCP_TOKEN из .env)");
+    }
     if (!res.ok) throw new Error(await res.text());
+    showAuthBar(false);
     return res.json();
   }
 
   async function apiPost(path, body) {
     const res = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-HH-Agent-CSRF": CSRF },
+      headers: authHeaders({ "Content-Type": "application/json", "X-HH-Agent-CSRF": CSRF }),
       body: JSON.stringify(body || {}),
     });
+    if (res.status === 401) {
+      showAuthBar(true);
+      throw new Error("Требуется Bearer-токен (HH_AGENT_MCP_TOKEN из .env)");
+    }
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || JSON.stringify(data));
+    showAuthBar(false);
     return data;
   }
 
+  async function openProtectedBlob(path, filename, download) {
+    try {
+      const res = await fetch(path, { headers: authHeaders({}) });
+      if (res.status === 401) {
+        showAuthBar(true);
+        setStatus("Введите Bearer-токен для доступа к " + path, "warn");
+        return;
+      }
+      if (!res.ok) throw new Error(await res.text());
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (download) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+    } catch (e) {
+      setStatus("Ошибка выгрузки: " + e.message, "err");
+    }
+  }
+
+  function populateVacancySelects(state) {
+    const vacs = state.vacancies || [];
+    ["twin-vac-select", "prep-vac-select"].forEach((id) => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.textContent = "";
+      if (!vacs.length) {
+        sel.appendChild(el("option", "", "— загрузите вакансии —"));
+        return;
+      }
+      vacs.forEach((v) => {
+        const opt = el("option", "", v.vacancy_id + " · " + v.title + " (" + v.employer_name + ")");
+        opt.value = v.vacancy_id;
+        sel.appendChild(opt);
+      });
+      if (prev && vacs.some((v) => v.vacancy_id === prev)) sel.value = prev;
+    });
+  }
+
   function renderQueue(state) {
+    const remBox = document.getElementById("reminders-box");
+    remBox.textContent = "";
+    const reminders = (state.kanban && state.kanban.reminders) || [];
+    if (reminders.length) {
+      const rCard = el("div", "card reminders");
+      rCard.appendChild(el("h3", "", "SLA-напоминания (" + reminders.length + ")"));
+      reminders.forEach((r) => {
+        const line = el("div", "row");
+        line.appendChild(el("span", "chip " + (r.severity === "critical" ? "err" : "warn"), r.code));
+        line.appendChild(el("span", "", r.vacancy_id + ": " + r.message));
+        rCard.appendChild(line);
+      });
+      remBox.appendChild(rCard);
+    }
+
     const box = document.getElementById("queue-list");
     box.textContent = "";
     const items = state.review_items || [];
     if (!items.length) {
-      box.appendChild(el("div", "card", "Очередь ревью пуста. Загрузите вакансии во вкладке Live Ingest."));
+      box.appendChild(el("div", "card", "Очередь ревью пуста. Нажмите «Загрузить демо-кейсы» выше или добавьте вакансию во вкладке Multi-Source Ingest."));
       return;
     }
     items.forEach((it) => {
@@ -182,36 +296,54 @@ _DASHBOARD_JS: Final = """(() => {
       card.appendChild(el("h3", "", it.vacancy_id + " — " + (it.title || it.employer_id)));
       card.appendChild(el("div", "meta", it.state + " · slot=" + (it.resume_id || "-") + " · T1=" + (it.tier1_score ?? "-") + " · Judge=" + (it.judge_score ?? "-")));
       if (it.pause_reason) card.appendChild(el("div", "chip warn", it.pause_reason));
-      if (it.cover_letter) {
-        const pre = el("pre", "", it.cover_letter);
-        card.appendChild(pre);
-      }
+      if (it.cover_letter) card.appendChild(el("pre", "", it.cover_letter));
       const row = el("div", "row");
       if (it.state === "AWAITING_APPROVAL") {
         const bOk = el("button", "primary", "Одобрить (HITL)");
         bOk.addEventListener("click", async () => {
           try {
             const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", {});
-            setStatus("Одобрено: " + r.vacancy_id + " -> " + r.state, false);
+            setStatus("Одобрено: " + r.vacancy_id + " -> " + r.state, "ok");
             await refresh();
-          } catch (e) { setStatus("Ошибка одобрения: " + e.message, true); }
+          } catch (e) { setStatus("Ошибка одобрения: " + e.message, "err"); }
         });
         row.appendChild(bOk);
       }
-      const bTwin = el("button", "", "8-Reader Twin + ATS");
-      bTwin.addEventListener("click", () => runTwin(it.vacancy_id));
+      if (it.cover_letter) {
+        const bCopy = el("button", "sm", "Копировать письмо");
+        bCopy.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(it.cover_letter);
+            setStatus("Письмо скопировано для " + it.vacancy_id, "ok");
+          } catch (_) {
+            setStatus("Буфер обмена недоступен", "warn");
+          }
+        });
+        row.appendChild(bCopy);
+      }
+      if (it.hh_url && it.hh_url.startsWith("https://hh.ru/")) {
+        const aHh = el("a", "btn", "hh.ru");
+        aHh.href = it.hh_url;
+        aHh.target = "_blank";
+        aHh.rel = "noopener noreferrer";
+        row.appendChild(aHh);
+      }
+      const bTwin = el("button", "sm", "Twin + Recourse");
+      bTwin.addEventListener("click", () => runTwinAndRecourse(it.vacancy_id));
       row.appendChild(bTwin);
-      const bHtml = el("a", "btn", "ATS HTML");
-      bHtml.href = "/api/resume-html/" + encodeURIComponent(it.vacancy_id);
-      bHtml.target = "_blank";
+      const bPrep = el("button", "sm", "Prep Pack");
+      bPrep.addEventListener("click", () => runPrepPack(it.vacancy_id));
+      row.appendChild(bPrep);
+      const bHtml = el("button", "sm", "ATS HTML");
+      bHtml.addEventListener("click", () => openProtectedBlob("/api/resume-html/" + encodeURIComponent(it.vacancy_id), "resume_" + it.vacancy_id + ".html", false));
       row.appendChild(bHtml);
-      const bRej = el("button", "", "Отклонить");
+      const bRej = el("button", "sm", "Отклонить");
       bRej.addEventListener("click", async () => {
         try {
           await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/outcome", { outcome: "WITHDRAWN" });
-          setStatus("Переведено в WITHDRAWN: " + it.vacancy_id, false);
+          setStatus("Переведено в WITHDRAWN: " + it.vacancy_id, "ok");
           await refresh();
-        } catch (e) { setStatus("Ошибка: " + e.message, true); }
+        } catch (e) { setStatus("Ошибка: " + e.message, "err"); }
       });
       row.appendChild(bRej);
       card.appendChild(row);
@@ -219,17 +351,27 @@ _DASHBOARD_JS: Final = """(() => {
     });
   }
 
+  function nextOutcomesFor(stateName) {
+    if (stateName === "SUBMITTED" || stateName === "UNCERTAIN") return ["VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED", "WITHDRAWN"];
+    if (stateName === "VIEWED") return ["CHAT_AI_FOLLOWUP", "INVITED", "REJECTED", "WITHDRAWN"];
+    if (stateName === "CHAT_AI_FOLLOWUP") return ["VIEWED", "INVITED", "REJECTED", "WITHDRAWN"];
+    if (stateName === "AWAITING_APPROVAL" || stateName === "PAUSED_HUMAN_ACTION") return ["WITHDRAWN"];
+    return [];
+  }
+
   function renderKanban(state) {
     const kpis = document.getElementById("funnel-kpis");
     kpis.textContent = "";
     const byState = (state.funnel && state.funnel.by_state) || {};
     [
+      ["Вакансий в БД", (state.vacancies || []).length],
       ["Всего карточек", state.kanban.total_cards],
       ["На ревью", (state.kanban.columns.TO_REVIEW || []).length],
       ["Отправлено", byState.SUBMITTED || 0],
       ["Приглашений", byState.INVITED || 0],
-      ["Цепочка аудита", state.integrity.audit_chain_ok ? "OK" : "ERR"],
-      ["Согласованность", state.integrity.state_event_consistency_ok ? "OK" : "ERR"],
+      ["Clarifications", state.clarifications_count || 0],
+      ["Audit Chain", state.integrity.audit_chain_ok ? "OK" : "ERR"],
+      ["Consistency", state.integrity.state_event_consistency_ok ? "OK" : "ERR"],
     ].forEach(([lbl, val]) => {
       const box = el("div", "card");
       box.appendChild(el("div", "kpi-val", val));
@@ -246,6 +388,22 @@ _DASHBOARD_JS: Final = """(() => {
         const item = el("div", "col-item");
         item.appendChild(el("strong", "", cd.vacancy_id));
         item.appendChild(el("div", "meta", cd.state + " · J=" + (cd.judge_score ?? "-")));
+        const actions = nextOutcomesFor(cd.state);
+        if (actions.length) {
+          const row = el("div", "row");
+          actions.forEach((out) => {
+            const btn = el("button", "sm", out);
+            btn.addEventListener("click", async () => {
+              try {
+                await apiPost("/api/applications/" + encodeURIComponent(cd.vacancy_id) + "/outcome", { outcome: out });
+                setStatus(cd.vacancy_id + " -> " + out + " (Bandit обновлён)", "ok");
+                await refresh();
+              } catch (e) { setStatus("Ошибка перехода: " + e.message, "err"); }
+            });
+            row.appendChild(btn);
+          });
+          item.appendChild(row);
+        }
         c.appendChild(item);
       });
       board.appendChild(c);
@@ -256,12 +414,14 @@ _DASHBOARD_JS: Final = """(() => {
     const box = document.getElementById("profile-view");
     box.textContent = "";
     const info = el("div", "card");
-    info.appendChild(el("h3", "", "Сводка системы (v" + state.version + ")"));
+    info.appendChild(el("h3", "", "Сводка Career OS (v" + state.version + ")"));
     info.appendChild(el("pre", "", JSON.stringify({
+      profile_meta: state.profile_meta,
       db_path: state.db_path,
       mcp_enabled: state.mcp_enabled,
       integrity: state.integrity,
       slots: state.slots,
+      bandit_arms: state.bandit_arms,
       diagnostics: state.diagnostics,
     }, null, 2)));
     box.appendChild(info);
@@ -277,59 +437,138 @@ _DASHBOARD_JS: Final = """(() => {
     box.appendChild(fCard);
   }
 
-  async function runTwin(vid) {
+  async function loadClarifications() {
+    try {
+      const data = await apiGet("/api/clarifications");
+      const box = document.getElementById("clarifications-list");
+      box.textContent = "";
+      const items = data.items || [];
+      if (!items.length) {
+        box.appendChild(el("div", "meta", "Память разъяснений (Svod loop) пока пуста."));
+        return;
+      }
+      items.forEach((c) => {
+        const row = el("div", "col-item");
+        row.appendChild(el("strong", "", c.question_pattern));
+        row.appendChild(el("div", "", c.answer_text));
+        row.appendChild(el("div", "meta", "active=" + c.active + " · id=" + c.clarification_id));
+        if (c.active) {
+          const bRev = el("button", "sm", "Отозвать");
+          bRev.addEventListener("click", async () => {
+            await apiPost("/api/clarifications", { action: "revoke", clarification_id: c.clarification_id });
+            await loadClarifications();
+            await refresh();
+          });
+          row.appendChild(bRev);
+        }
+        box.appendChild(row);
+      });
+    } catch (_) { /* handled in refresh */ }
+  }
+
+  async function runTwinAndRecourse(vid) {
     switchTab("twin");
     document.getElementById("twin-vac-id").value = vid;
     try {
-      const res = await apiPost("/api/analyze/twin", { vacancy_id: vid });
-      document.getElementById("twin-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("Twin + ATS + Prep готовы для " + vid, false);
+      const twin = await apiPost("/api/analyze/twin", { vacancy_id: vid });
+      const rec = await apiPost("/api/recourse", { vacancy_id: vid, target_score: 0.75 });
+      document.getElementById("twin-out").textContent = JSON.stringify({ twin_and_ats: twin, recourse: rec }, null, 2);
+      setStatus("Twin + ATS + Recourse готовы для " + vid, "ok");
     } catch (e) {
-      setStatus("Ошибка анализа: " + e.message, true);
+      setStatus("Ошибка анализа: " + e.message, "err");
+    }
+  }
+
+  async function runPrepPack(vid) {
+    switchTab("prep");
+    document.getElementById("prep-vac-id").value = vid;
+    try {
+      const pack = await apiPost("/api/prep/pack", { vacancy_id: vid });
+      lastPrepPack = pack;
+      document.getElementById("prep-out").textContent = JSON.stringify(pack, null, 2);
+      const qSel = document.getElementById("mock-q-select");
+      qSel.textContent = "";
+      (pack.mock_questions || []).forEach((q) => {
+        const opt = el("option", "", q.question_id + " · " + q.question);
+        opt.value = q.question_id;
+        qSel.appendChild(opt);
+      });
+      setStatus("Prep Pack построен: тем=" + (pack.topic_map || []).length + ", вопросов=" + (pack.mock_questions || []).length, "ok");
+    } catch (e) {
+      setStatus("Ошибка prep-pack: " + e.message, "err");
     }
   }
 
   async function refresh() {
     try {
       currentState = await apiGet("/api/state");
+      populateVacancySelects(currentState);
       renderQueue(currentState);
       renderKanban(currentState);
       renderProfile(currentState);
     } catch (e) {
-      setStatus("Ошибка загрузки состояния: " + e.message, true);
+      setStatus(e.message, "warn");
     }
   }
 
   function switchTab(id) {
     document.querySelectorAll("button.tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
     document.querySelectorAll("section.panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + id));
+    if (id === "prep") loadClarifications();
   }
 
-  document.querySelectorAll("button.tab").forEach((b) => {
-    b.addEventListener("click", () => switchTab(b.dataset.tab));
-  });
-
+  document.querySelectorAll("button.tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   document.getElementById("theme-btn").addEventListener("click", () => {
     const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", cur);
   });
-
   document.getElementById("refresh-btn").addEventListener("click", refresh);
+
+  document.getElementById("btn-save-token").addEventListener("click", async () => {
+    setToken(document.getElementById("bearer-input").value);
+    document.getElementById("bearer-input").value = "";
+    await refresh();
+  });
+  document.getElementById("btn-clear-token").addEventListener("click", () => {
+    setToken("");
+    showAuthBar(true);
+    setStatus("Токен очищен из sessionStorage", "warn");
+  });
+
+  async function seedDemo() {
+    setStatus("Загрузка демонстрационных фикстур...", "ok");
+    try {
+      const res = await apiPost("/api/demo/seed", {});
+      document.getElementById("plan-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Загружено демо-вакансий: " + res.count, "ok");
+      await refresh();
+    } catch (e) { setStatus("Ошибка seed: " + e.message, "err"); }
+  }
+  document.getElementById("btn-demo-seed").addEventListener("click", seedDemo);
+  document.getElementById("btn-demo-seed-2").addEventListener("click", seedDemo);
+
+  document.getElementById("btn-plan-day").addEventListener("click", async () => {
+    try {
+      const regime = document.getElementById("plan-regime").value;
+      const activeInterviews = Number(document.getElementById("plan-interviews").value || 0);
+      const res = await apiPost("/api/plan-day", { regime, active_interviews_week: activeInterviews });
+      document.getElementById("plan-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("План дня готов (режим=" + regime + ", выбрано=" + (res.selected || []).length + ")", "ok");
+    } catch (e) { setStatus("Ошибка plan-day: " + e.message, "err"); }
+  });
 
   document.getElementById("btn-hh-live").addEventListener("click", async () => {
     const query = document.getElementById("hh-query").value;
     const area = document.getElementById("hh-area").value;
     const perPage = Number(document.getElementById("hh-per-page").value || 5);
     const hydrate = Number(document.getElementById("hh-hydrate").value || 3);
-    setStatus("Загрузка живых вакансий из api.hh.ru...", false);
+    setStatus("Загрузка живых вакансий из api.hh.ru...", "ok");
     try {
       const res = await apiPost("/api/ingest/hh-live", { query, area, per_page: perPage, hydrate_limit: hydrate });
       document.getElementById("ingest-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("Обработано вакансий: " + res.count, false);
+      setStatus("Обработано вакансий: " + res.count, "ok");
       await refresh();
-    } catch (e) {
-      setStatus("Ошибка live sync: " + e.message, true);
-    }
+    } catch (e) { setStatus("Ошибка live sync: " + e.message, "err"); }
   });
 
   document.getElementById("btn-tg-ingest").addEventListener("click", async () => {
@@ -338,16 +577,56 @@ _DASHBOARD_JS: Final = """(() => {
     try {
       const res = await apiPost("/api/ingest/telegram", { raw_text, channel });
       document.getElementById("ingest-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("Пост обработан: " + res.vacancy_id + " -> " + res.state, false);
+      setStatus("Пост обработан: " + res.vacancy_id + " -> " + res.state, "ok");
       await refresh();
-    } catch (e) {
-      setStatus("Ошибка разбора: " + e.message, true);
-    }
+    } catch (e) { setStatus("Ошибка разбора: " + e.message, "err"); }
+  });
+
+  document.getElementById("btn-jd-ingest").addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/ingest/jd", {
+        title: document.getElementById("jd-title").value,
+        employer_name: document.getElementById("jd-employer").value,
+        area: document.getElementById("jd-area").value,
+        work_format: document.getElementById("jd-format").value,
+        description: document.getElementById("jd-desc").value,
+      });
+      document.getElementById("ingest-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Вакансия разобрана: " + res.vacancy_id + " -> " + res.state, "ok");
+      await refresh();
+    } catch (e) { setStatus("Ошибка JD ingest: " + e.message, "err"); }
+  });
+
+  document.getElementById("twin-vac-select").addEventListener("change", (ev) => {
+    document.getElementById("twin-vac-id").value = ev.target.value;
+  });
+  document.getElementById("prep-vac-select").addEventListener("change", (ev) => {
+    document.getElementById("prep-vac-id").value = ev.target.value;
   });
 
   document.getElementById("btn-run-twin").addEventListener("click", () => {
-    const vid = document.getElementById("twin-vac-id").value.trim();
-    if (vid) runTwin(vid);
+    const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
+    if (vid) runTwinAndRecourse(vid);
+  });
+  document.getElementById("btn-open-ats").addEventListener("click", () => {
+    const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
+    if (vid) openProtectedBlob("/api/resume-html/" + encodeURIComponent(vid), "resume_" + vid + ".html", false);
+  });
+
+  document.getElementById("btn-run-prep").addEventListener("click", () => {
+    const vid = document.getElementById("prep-vac-id").value.trim() || document.getElementById("prep-vac-select").value;
+    if (vid) runPrepPack(vid);
+  });
+  document.getElementById("btn-eval-mock").addEventListener("click", async () => {
+    const vid = document.getElementById("prep-vac-id").value.trim() || document.getElementById("prep-vac-select").value;
+    const qid = document.getElementById("mock-q-select").value;
+    const answer_text = document.getElementById("mock-answer").value;
+    if (!vid || !answer_text.trim()) return;
+    try {
+      const res = await apiPost("/api/prep/evaluate", { vacancy_id: vid, question_id: qid, answer_text });
+      document.getElementById("prep-out").textContent = JSON.stringify({ mock_evaluation: res, pack_summary: lastPrepPack ? lastPrepPack.vacancy_id : vid }, null, 2);
+      setStatus("Тренировочный ответ оценён: " + res.score_10 + "/10", "ok");
+    } catch (e) { setStatus("Ошибка оценки ответа: " + e.message, "err"); }
   });
 
   document.getElementById("btn-chat-draft").addEventListener("click", async () => {
@@ -356,16 +635,66 @@ _DASHBOARD_JS: Final = """(() => {
     if (!question) return;
     try {
       const res = await apiPost("/api/chat-draft", { vacancy_id, question });
-      document.getElementById("twin-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("Черновик ответа для чата готов", false);
-    } catch (e) {
-      setStatus("Ошибка chat-draft: " + e.message, true);
-    }
+      document.getElementById("prep-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Черновик ответа для чата готов", "ok");
+    } catch (e) { setStatus("Ошибка chat-draft: " + e.message, "err"); }
   });
+
+  document.getElementById("btn-add-clarify").addEventListener("click", async () => {
+    const question_pattern = document.getElementById("clr-q").value.trim();
+    const answer_text = document.getElementById("clr-a").value.trim();
+    if (!question_pattern || !answer_text) return;
+    try {
+      await apiPost("/api/clarifications", { question_pattern, answer_text });
+      document.getElementById("clr-q").value = "";
+      document.getElementById("clr-a").value = "";
+      await loadClarifications();
+      await refresh();
+      setStatus("Разъяснение сохранено (Svod loop)", "ok");
+    } catch (e) { setStatus("Ошибка сохранения: " + e.message, "err"); }
+  });
+
+  document.getElementById("btn-import-profile").addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/profile/import", {
+        raw_text: document.getElementById("imp-text").value,
+        format: document.getElementById("imp-format").value,
+        persist: true,
+      });
+      document.getElementById("imp-out").textContent = JSON.stringify(res, null, 2);
+      setStatus("Профиль обновлён без фабрикации (слотов=" + res.slots_count + ", фактов=" + res.facts_count + ")", "ok");
+      await refresh();
+    } catch (e) { setStatus("Ошибка импорта профиля: " + e.message, "err"); }
+  });
+
+  document.getElementById("btn-export-csv").addEventListener("click", () => openProtectedBlob("/api/export/csv", "hh_agent_funnel.csv", true));
+  document.getElementById("btn-export-sarif").addEventListener("click", () => openProtectedBlob("/api/export/sarif", "hh_agent_audit.sarif.json", true));
 
   refresh();
 })();
 """
+
+
+def _json_default(obj: Any) -> Any:
+    if isinstance(obj, Enum):
+        return obj.value
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    if isinstance(obj, (set, frozenset, tuple)):
+        return list(obj)
+    return str(obj)
+
+
+def _resolve_fixture_path(filename: str) -> Path:
+    candidates = (
+        Path("data/fixtures") / filename,
+        Path(__file__).resolve().parents[3] / "data" / "fixtures" / filename,
+        Path("/app/data/fixtures") / filename,
+    )
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(f"Fixture not found: {filename}")
 
 
 def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
@@ -375,45 +704,111 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<meta name="hh-csrf" content="{esc_csrf}">'
-        f"<title>hh-agent v{__version__} — Control Center</title>"
+        f"<title>hh-agent v{__version__} — Personal Career OS</title>"
         '<link rel="stylesheet" href="/styles.css"></head><body>'
         "<header>"
         f'<div class="brand">hh-agent v{__version__} <span class="chip ok">{mcp_note}</span></div>'
         '<nav class="tabs">'
-        '<button type="button" class="tab active" data-tab="queue">Review Queue</button>'
+        '<button type="button" class="tab active" data-tab="queue">Mission &amp; Queue</button>'
         '<button type="button" class="tab" data-tab="kanban">Kanban &amp; Funnel</button>'
-        '<button type="button" class="tab" data-tab="ingest">Live Ingest</button>'
-        '<button type="button" class="tab" data-tab="twin">8-Reader Twin &amp; ATS</button>'
-        '<button type="button" class="tab" data-tab="profile">Profile &amp; System</button>'
+        '<button type="button" class="tab" data-tab="ingest">Multi-Source Ingest</button>'
+        '<button type="button" class="tab" data-tab="twin">Twin, ATS &amp; Recourse</button>'
+        '<button type="button" class="tab" data-tab="prep">Interview Prep &amp; Chat</button>'
+        '<button type="button" class="tab" data-tab="profile">Profile, Import &amp; System</button>'
         "</nav>"
         '<div class="row"><button type="button" id="refresh-btn">Обновить</button>'
         '<button type="button" id="theme-btn">Тема</button></div>'
         "</header>"
-        '<main><div id="status-bar" class="status-bar">Готов к работе (HITL, Zero-Fabrication, OFF == ON).</div>'
-        '<section id="panel-queue" class="panel active"><h2>Очередь HITL-ревью</h2><div id="queue-list" class="grid"></div></section>'
-        '<section id="panel-kanban" class="panel"><h2>Воронка и канбан</h2><div id="funnel-kpis" class="kpis"></div><div id="kanban-board" class="kanban"></div></section>'
-        '<section id="panel-ingest" class="panel"><h2>Live Ingest</h2><div class="grid">'
-        '<div class="card"><h3>Публичный поиск api.hh.ru</h3>'
+        '<main>'
+        '<div id="auth-bar" class="auth-bar hidden">'
+        '<strong>Вход в защищённый режим (Docker / non-loopback)</strong>'
+        '<div class="meta">Введите значение <code>HH_AGENT_MCP_TOKEN</code> из вашего локального <code>.env</code> (хранится только в sessionStorage вкладки).</div>'
+        '<div class="row"><input id="bearer-input" type="password" placeholder="Bearer token">'
+        '<button type="button" class="primary" id="btn-save-token">Войти</button>'
+        '<button type="button" id="btn-clear-token">Очистить</button></div></div>'
+        '<div id="status-bar" class="status-bar">Career OS готова (HITL, Zero-Fabrication, OFF == ON).</div>'
+        # Tab 1: Mission & Queue
+        '<section id="panel-queue" class="panel active">'
+        '<h2>Mission Control &amp; очередь HITL-ревью</h2>'
+        '<div class="card mb"><div class="grid">'
+        '<div><h3>Быстрый запуск</h3><div class="row">'
+        '<button type="button" class="primary" id="btn-demo-seed">Загрузить демо-кейсы</button>'
+        '<button type="button" id="btn-plan-day">План дня (Precision-First)</button></div></div>'
+        '<div><label for="plan-regime">Режим портфеля</label>'
+        '<select id="plan-regime"><option value="core_precision">core_precision (10–25/день)</option>'
+        '<option value="niche_sniper">niche_sniper (2–6/день)</option>'
+        '<option value="cold_start_explore">cold_start_explore (20–45/день)</option>'
+        '<option value="passive_upgrade">passive_upgrade</option></select></div>'
+        '<div><label for="plan-interviews">Активных интервью на неделе</label>'
+        '<input id="plan-interviews" type="number" min="0" max="20" value="0"></div></div>'
+        '<pre id="plan-out"></pre></div>'
+        '<div id="reminders-box"></div><div id="queue-list" class="grid"></div></section>'
+        # Tab 2: Kanban & Funnel
+        '<section id="panel-kanban" class="panel"><h2>Воронка и интерактивный канбан</h2>'
+        '<div id="funnel-kpis" class="kpis"></div><div id="kanban-board" class="kanban"></div></section>'
+        # Tab 3: Multi-Source Ingest
+        '<section id="panel-ingest" class="panel"><h2>Multi-Source Ingest</h2><div class="grid">'
+        '<div class="card"><h3>Публичный поиск api.hh.ru (2-stage)</h3>'
         '<label for="hh-query">Запрос</label><input id="hh-query" value="Python FastAPI">'
         '<label for="hh-area">area ID (1=Москва, 2=СПб)</label><input id="hh-area" value="1">'
         '<label for="hh-per-page">Вакансий за запрос</label><input id="hh-per-page" type="number" min="1" max="50" value="5">'
         '<label for="hh-hydrate">Догрузить полных карточек</label><input id="hh-hydrate" type="number" min="0" max="20" value="3">'
-        '<div class="row"><button type="button" class="primary" id="btn-hh-live">Загрузить из api.hh.ru</button></div></div>'
+        '<div class="row"><button type="button" class="primary" id="btn-hh-live">Загрузить из api.hh.ru</button>'
+        '<button type="button" id="btn-demo-seed-2">Демо-фикстуры</button></div></div>'
         '<div class="card"><h3>Вставка поста из Telegram</h3>'
         '<label for="tg-channel">Канал</label><input id="tg-channel" value="@python_jobs_ru">'
         '<label for="tg-text">Текст вакансии</label><textarea id="tg-text" placeholder="Вставьте текст вакансии..."></textarea>'
         '<div class="row"><button type="button" class="primary" id="btn-tg-ingest">Разобрать и оценить</button></div></div>'
+        '<div class="card"><h3>Прямая вставка JD (сайт компании / почта)</h3>'
+        '<label for="jd-title">Должность</label><input id="jd-title" placeholder="Senior Python Backend">'
+        '<label for="jd-employer">Компания</label><input id="jd-employer" placeholder="Acme Tech">'
+        '<label for="jd-area">Город</label><input id="jd-area" value="Москва">'
+        '<label for="jd-format">Формат</label><select id="jd-format"><option value="remote">remote</option>'
+        '<option value="hybrid">hybrid</option><option value="office">office</option></select>'
+        '<label for="jd-desc">Описание вакансии</label><textarea id="jd-desc" placeholder="Требования и задачи..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-jd-ingest">Оценить JD</button></div></div>'
         '</div><pre id="ingest-out"></pre></section>'
-        '<section id="panel-twin" class="panel"><h2>8-Reader Digital Twin, ATS и Chat Co-Pilot</h2><div class="grid">'
-        '<div class="card"><h3>Анализ сохранённой вакансии</h3>'
-        '<label for="twin-vac-id">vacancy_id</label><input id="twin-vac-id" placeholder="id из очереди или ingest">'
-        '<div class="row"><button type="button" class="primary" id="btn-run-twin">Запустить Twin + ATS + Prep</button></div></div>'
+        # Tab 4: Twin, ATS & Recourse
+        '<section id="panel-twin" class="panel"><h2>8-Reader Digital Twin, ATS и Actionable Recourse</h2>'
+        '<div class="card"><label for="twin-vac-select">Сохранённая вакансия</label><select id="twin-vac-select"></select>'
+        '<label for="twin-vac-id">Или введите vacancy_id</label><input id="twin-vac-id" placeholder="id из очереди или ingest">'
+        '<div class="row"><button type="button" class="primary" id="btn-run-twin">Запустить Twin + ATS + Recourse</button>'
+        '<button type="button" id="btn-open-ats">Открыть ATS HTML</button></div></div>'
+        '<pre id="twin-out"></pre></section>'
+        # Tab 5: Interview Prep & Chat
+        '<section id="panel-prep" class="panel"><h2>Предварительная подготовка к интервью и Chat Co-Pilot</h2>'
+        '<div class="grid">'
+        '<div class="card"><h3>Пакет подготовки (без live-подсказок)</h3>'
+        '<label for="prep-vac-select">Сохранённая вакансия</label><select id="prep-vac-select"></select>'
+        '<label for="prep-vac-id">Или vacancy_id</label><input id="prep-vac-id" placeholder="id вакансии">'
+        '<div class="row"><button type="button" class="primary" id="btn-run-prep">Собрать Prep Pack</button></div>'
+        '<label for="mock-q-select">Вопрос для тренировки</label><select id="mock-q-select"></select>'
+        '<label for="mock-answer">Ваш тренировочный ответ (STAR)</label>'
+        '<textarea id="mock-answer" placeholder="Опишите ситуацию, ваши личные действия и результат с цифрами..."></textarea>'
+        '<div class="row"><button type="button" id="btn-eval-mock">Оценить ответ (/10)</button></div></div>'
         '<div class="card"><h3>Ответ для ИИ-чата работодателя</h3>'
         '<label for="chat-vac-id">vacancy_id</label><input id="chat-vac-id" value="vac_chat">'
         '<label for="chat-q">Вопрос</label><input id="chat-q" placeholder="Расскажите про опыт с Docker и Python?">'
-        '<div class="row"><button type="button" class="primary" id="btn-chat-draft">Подготовить черновик</button></div></div>'
-        '</div><pre id="twin-out"></pre></section>'
-        '<section id="panel-profile" class="panel"><h2>Профиль и диагностика</h2><div id="profile-view" class="grid"></div></section>'
+        '<div class="row"><button type="button" class="primary" id="btn-chat-draft">Подготовить черновик</button></div>'
+        '<h3>Память разъяснений (Svod loop)</h3>'
+        '<label for="clr-q">Шаблон вопроса</label><input id="clr-q" placeholder="Готовы к гибриду?">'
+        '<label for="clr-a">Ваш честный ответ</label><input id="clr-a" placeholder="Предпочитаю удалёнку, гибрид в Москве обсуждаем.">'
+        '<div class="row"><button type="button" id="btn-add-clarify">Сохранить разъяснение</button></div>'
+        '<div id="clarifications-list" class="grid-1"></div></div>'
+        '</div><pre id="prep-out"></pre></section>'
+        # Tab 6: Profile, Import & System
+        '<section id="panel-profile" class="panel"><h2>Профиль, Zero-Fabrication импорт и экспорт</h2>'
+        '<div class="card mb"><h3>Zero-Fabrication импорт своего резюме</h3>'
+        '<label for="imp-format">Формат</label>'
+        '<select id="imp-format"><option value="auto">auto (hh.ru JSON или MD/TXT)</option>'
+        '<option value="json">hh.ru JSON</option><option value="text">Markdown / TXT</option></select>'
+        '<label for="imp-text">Вставьте текст или JSON резюме (сохраняется локально в volume)</label>'
+        '<textarea id="imp-text" placeholder="# ФИО — Python Backend Developer&#10;Город: Москва&#10;Опыт: 4 года&#10;- Разработал сервис на FastAPI..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-import-profile">Импортировать без фабрикации</button>'
+        '<button type="button" id="btn-export-csv">Скачать безопасный CSV</button>'
+        '<button type="button" id="btn-export-sarif">Скачать SARIF 2.1.0</button></div>'
+        '<pre id="imp-out"></pre></div>'
+        '<div id="profile-view" class="grid"></div></section>'
         '</main><script src="/app.js"></script></body></html>'
     )
 
@@ -427,6 +822,7 @@ class _DashboardRuntime:
         db_path: str | Path,
         review_dir: str | Path,
         policy_path: str | Path | None = None,
+        profile_path: str | Path | None = None,
         enable_mcp: bool = False,
         llm_mode: str = "auto",
         hh_client: OfficialHHApiClient | None = None,
@@ -437,6 +833,7 @@ class _DashboardRuntime:
         self.review_dir = Path(review_dir)
         self.review_dir.mkdir(parents=True, exist_ok=True)
         self.policy_path = policy_path
+        self.profile_path = Path(profile_path) if profile_path is not None else None
         self.settings = load_runtime_settings(policy_path)
         self.enable_mcp = enable_mcp
         self.llm_mode = llm_mode
@@ -493,14 +890,18 @@ class _DashboardRuntime:
     def get_state(self) -> dict[str, Any]:
         with self.lock, SQLiteStateRepository(self.db_path) as repo:
             records = repo.list_applications()
+            vacs = repo.list_vacancies(limit=100)
             funnel = repo.get_funnel_stats()
             chain_ok, chain_detail, _ = repo.verify_audit_chain()
             cons_ok, mismatches = repo.verify_state_event_consistency()
             merkle_root, tree_size = repo.get_audit_merkle_root()
+            clarifications = repo.list_clarifications()
+            bandit_arms = repo.bandit_get_arms()
             review_items: list[dict[str, Any]] = []
+            vac_map = {v.vacancy_id: v for v in vacs}
             for rec in records:
                 if rec.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}:
-                    vac = repo.get_vacancy(rec.vacancy_id)
+                    vac = vac_map.get(rec.vacancy_id) or repo.get_vacancy(rec.vacancy_id)
                     review_items.append(
                         {
                             "vacancy_id": rec.vacancy_id,
@@ -523,6 +924,25 @@ class _DashboardRuntime:
             "version": __version__,
             "db_path": self.db_path,
             "mcp_enabled": self.enable_mcp,
+            "profile_meta": {
+                "city": self.profile.city,
+                "total_years_experience": self.profile.total_years_experience,
+                "slots_count": len(self.profile.resume_slots),
+                "facts_count": len(self.profile.evidence_facts),
+                "persisted_path": str(self.profile_path) if self.profile_path else None,
+            },
+            "vacancies": [
+                {
+                    "vacancy_id": v.vacancy_id,
+                    "title": v.title,
+                    "employer_name": v.employer_name,
+                    "area": v.area,
+                    "work_format": v.work_format,
+                }
+                for v in vacs
+            ],
+            "clarifications_count": sum(1 for c in clarifications if c.get("active")),
+            "bandit_arms": [dataclasses.asdict(a) for a in bandit_arms],
             "funnel": funnel,
             "kanban": {
                 "total_cards": kanban_board.total_cards,
@@ -551,6 +971,37 @@ class _DashboardRuntime:
                 "merkle_tree_size": tree_size,
             },
         }
+
+
+def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
+    title = str(body.get("title") or "").strip()
+    employer_name = str(body.get("employer_name") or "Не указан").strip()
+    area = str(body.get("area") or "Москва").strip()
+    work_format = str(body.get("work_format") or "remote").strip().lower()
+    if work_format not in {"remote", "hybrid", "office", "field"}:
+        work_format = "remote"
+    desc = str(body.get("description") or body.get("raw_text") or "").strip()
+    if not title or not desc:
+        raise ValueError("title and description are required")
+    digest = hashlib.sha256(f"{title}|{employer_name}|{desc}".encode()).hexdigest()
+    vid = safe_slug(f"jd_{digest[:12]}", "vacancy_id")
+    emp_digest = hashlib.sha256(employer_name.casefold().encode()).hexdigest()[:10]
+    emp_id = safe_slug(f"emp_jd_{emp_digest}", "employer_id")
+    resp_url_raw = str(body.get("url") or "").strip()
+    resp_url = resp_url_raw if resp_url_raw.startswith(("https://", "http://")) else None
+    return Vacancy(
+        vacancy_id=vid,
+        employer_id=emp_id,
+        employer_name=employer_name,
+        title=title,
+        area=area,
+        work_format=work_format,
+        professional_role=title,
+        key_skills=(),
+        description=desc,
+        published_at=utc_now(),
+        response_url=resp_url,
+    )
 
 
 def _make_handler(
@@ -584,7 +1035,7 @@ def _make_handler(
             self.wfile.write(body)
 
         def _send_json(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
-            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            raw = json.dumps(payload, ensure_ascii=False, default=_json_default).encode("utf-8")
             self._send_bytes(status, raw, "application/json; charset=utf-8", extra_headers)
 
         def _check_origin(self) -> bool:
@@ -647,6 +1098,7 @@ def _make_handler(
                         "version": __version__,
                         "db_path": runtime.db_path,
                         "mcp_enabled": runtime.enable_mcp,
+                        "auth_required": bool(auth_token),
                         "read_only_mcp": True,
                     },
                 )
@@ -675,6 +1127,46 @@ def _make_handler(
                 if not self._check_origin() or not self._check_auth():
                     return
                 self._send_json(200, runtime.get_state())
+                return
+            if path == "/api/clarifications":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    items = repo.list_clarifications()
+                self._send_json(200, {"items": items})
+                return
+            if path == "/api/export/csv":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                with runtime.lock, tempfile.TemporaryDirectory() as tmp_dir, SQLiteStateRepository(runtime.db_path) as repo:
+                    csv_path = Path(tmp_dir) / "funnel.csv"
+                    repo.export_funnel_csv(csv_path)
+                    csv_bytes = csv_path.read_bytes()
+                self._send_bytes(
+                    200,
+                    csv_bytes,
+                    "text/csv; charset=utf-8",
+                    {"Content-Disposition": 'attachment; filename="hh_agent_funnel.csv"'},
+                )
+                return
+            if path == "/api/export/sarif":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    funnel = repo.get_funnel_stats()
+                findings = UnifiedProfileAuditor(ResumeFreshnessScheduler()).audit(runtime.profile)
+                diagnostics = FunnelDiagnosticsEngine().diagnose(funnel.get("by_state", {}))
+                sarif_text = render_sarif_json(
+                    profile_findings=findings,
+                    diagnostics=diagnostics,
+                    tool_version=__version__,
+                )
+                self._send_bytes(
+                    200,
+                    sarif_text.encode("utf-8"),
+                    "application/sarif+json; charset=utf-8",
+                    {"Content-Disposition": 'attachment; filename="hh_agent_audit.sarif.json"'},
+                )
                 return
             if path.startswith("/api/resume-html/"):
                 if not self._check_origin() or not self._check_auth():
@@ -756,6 +1248,30 @@ def _make_handler(
                 return
 
             try:
+                if path == "/api/demo/seed":
+                    vac_file = _resolve_fixture_path("sample_vacancies_osint.json")
+                    vacs = load_vacancies(vac_file)
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        results = runtime._build_pipeline(repo).run_batch(vacs, runtime.profile)
+                    self._send_json(
+                        200,
+                        {
+                            "count": len(results),
+                            "results": [
+                                {
+                                    "vacancy_id": r.vacancy_id,
+                                    "title": r.title,
+                                    "state": r.state.value,
+                                    "tier1_score": r.tier1_score,
+                                    "judge_score": r.judge_score,
+                                    "reason": r.reason,
+                                }
+                                for r in results
+                            ],
+                        },
+                    )
+                    return
+
                 if path == "/api/ingest/telegram":
                     raw_text = str(body.get("raw_text") or "").strip()
                     channel = str(body.get("channel") or "@tg_jobs")
@@ -766,6 +1282,25 @@ def _make_handler(
                     rf = VacancyRedFlagDetector().analyze(parsed_tg.vacancy)
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                         res = runtime._build_pipeline(repo).process_vacancy(parsed_tg.vacancy, runtime.profile)
+                    self._send_json(
+                        200,
+                        {
+                            "vacancy_id": res.vacancy_id,
+                            "title": res.title,
+                            "state": res.state.value,
+                            "reason": res.reason,
+                            "tier1_score": res.tier1_score,
+                            "judge_score": res.judge_score,
+                            "red_flags": dataclasses.asdict(rf),
+                        },
+                    )
+                    return
+
+                if path == "/api/ingest/jd":
+                    jd_vac = _build_jd_vacancy(body)
+                    rf = VacancyRedFlagDetector().analyze(jd_vac)
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        res = runtime._build_pipeline(repo).process_vacancy(jd_vac, runtime.profile)
                     self._send_json(
                         200,
                         {
@@ -811,6 +1346,135 @@ def _make_handler(
                     )
                     return
 
+                if path == "/api/plan-day":
+                    regime_raw = str(body.get("regime") or SearchRegime.CORE_PRECISION.value).strip()
+                    regime = SearchRegime(regime_raw)
+                    active_interviews = max(0, int(body.get("active_interviews_week", 0)))
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        vacs = repo.list_vacancies(limit=100)
+                        pending = sum(
+                            1
+                            for r in repo.list_applications()
+                            if r.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}
+                        )
+                    plan = PrecisionPortfolioPlanner().build_daily_plan(
+                        vacs,
+                        runtime.profile,
+                        regime=regime,
+                        active_interviews_week=active_interviews,
+                        active_pending_reviews=int(body.get("active_pending_reviews", pending)),
+                    )
+                    self._send_json(200, dataclasses.asdict(plan))
+                    return
+
+                if path == "/api/recourse":
+                    vid = str(body.get("vacancy_id") or "").strip()
+                    target_score = float(body.get("target_score", 0.75))
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        vac = repo.get_vacancy(vid)
+                    if vac is None:
+                        self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                        return
+                    rec_out = ActionableRecourseEngine().find_recourse(
+                        vac, runtime.profile, target_score=target_score
+                    )
+                    self._send_json(200, dataclasses.asdict(rec_out))
+                    return
+
+                if path == "/api/prep/pack":
+                    vid = str(body.get("vacancy_id") or "").strip()
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        vac = repo.get_vacancy(vid)
+                        if vac is None:
+                            self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                            return
+                        llm = build_llm_provider(runtime.policy, runtime.settings, cache_repo=repo, provider_mode=runtime.llm_mode)
+                        rf = VacancyRedFlagDetector().analyze(vac)
+                        pack = InterviewPrepEngine(llm).build_prep_pack(vac, runtime.profile, red_flag_report=rf)
+                    self._send_json(200, dataclasses.asdict(pack))
+                    return
+
+                if path == "/api/prep/evaluate":
+                    answer_text = str(body.get("answer_text") or "").strip()
+                    vid = str(body.get("vacancy_id") or "").strip()
+                    qid = str(body.get("question_id") or "").strip()
+                    if not answer_text:
+                        self._send_json(400, {"error": "answer_text is required"})
+                        return
+                    question_obj: MockInterviewQuestion | None = None
+                    if vid:
+                        with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                            vac = repo.get_vacancy(vid)
+                            if vac is None:
+                                self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                                return
+                            llm = build_llm_provider(runtime.policy, runtime.settings, cache_repo=repo, provider_mode=runtime.llm_mode)
+                            pack = InterviewPrepEngine(llm).build_prep_pack(vac, runtime.profile)
+                        for mq in pack.mock_questions:
+                            if mq.question_id == qid:
+                                question_obj = mq
+                                break
+                        if question_obj is None and pack.mock_questions:
+                            question_obj = pack.mock_questions[0]
+                    if question_obj is None:
+                        question_obj = MockInterviewQuestion(
+                            question_id=qid or "q_custom",
+                            category="technical",
+                            topic=str(body.get("topic") or "backend"),
+                            question=str(body.get("question") or "Расскажите о вашем опыте"),
+                            evaluation_rubric=tuple(str(x) for x in (body.get("evaluation_rubric") or ())),
+                            anchor_fact_ids=tuple(str(x) for x in (body.get("anchor_fact_ids") or ())),
+                        )
+                    eval_res = InterviewPrepEngine().evaluate_mock_answer(question_obj, answer_text, runtime.profile)
+                    self._send_json(200, eval_res)
+                    return
+
+                if path == "/api/clarifications":
+                    action = str(body.get("action") or "add").strip().lower()
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        if action == "revoke":
+                            cid = str(body.get("clarification_id") or "").strip()
+                            ok = repo.revoke_clarification(cid)
+                            self._send_json(200, {"revoked": ok, "clarification_id": cid})
+                            return
+                        q_pat = str(body.get("question_pattern") or "").strip()
+                        ans = str(body.get("answer_text") or "").strip()
+                        if not q_pat or not ans:
+                            self._send_json(400, {"error": "question_pattern and answer_text are required"})
+                            return
+                        cid = repo.add_clarification(q_pat, ans, source="web_ui")
+                    self._send_json(200, {"clarification_id": cid})
+                    return
+
+                if path == "/api/profile/import":
+                    raw_text = str(body.get("raw_text") or "").strip()
+                    fmt = str(body.get("format") or "auto").strip().lower()
+                    cand_id = str(body.get("candidate_id") or "cand_local_001").strip()
+                    persist = bool(body.get("persist", True))
+                    new_profile = import_resume_text_to_profile(raw_text, fmt=fmt, candidate_id=cand_id)
+                    persisted_to: str | None = None
+                    with runtime.lock:
+                        if persist and runtime.profile_path is not None:
+                            saved = save_profile_json(new_profile, runtime.profile_path)
+                            persisted_to = str(saved)
+                        runtime.profile = new_profile
+                        runtime.mcp_registry = MCPToolRegistry(
+                            policy=runtime.policy,
+                            profile=new_profile,
+                            db_path=runtime.db_path,
+                        )
+                    self._send_json(
+                        200,
+                        {
+                            "city": new_profile.city,
+                            "total_years_experience": new_profile.total_years_experience,
+                            "slots_count": len(new_profile.resume_slots),
+                            "facts_count": len(new_profile.evidence_facts),
+                            "persisted_path": persisted_to,
+                        },
+                    )
+                    return
+
                 if path.startswith("/api/applications/") and path.endswith("/approve"):
                     vid = unquote(path[len("/api/applications/") : -len("/approve")]).strip()
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
@@ -840,6 +1504,9 @@ def _make_handler(
                             self._send_json(404, {"error": f"Application not found: {vid}"})
                             return
                         from_state = rec.state
+                        if target_state not in ALLOWED_TRANSITIONS.get(from_state, frozenset()):
+                            self._send_json(400, {"error": f"Illegal transition: {from_state.value} -> {target_state.value}"})
+                            return
                         event = ApplicationStateMachine.transition(
                             rec,
                             target_state,
@@ -913,6 +1580,7 @@ def create_web_dashboard_server(
     db_path: str | Path,
     review_dir: str | Path = "outputs/review_queue",
     policy_path: str | Path | None = None,
+    profile_path: str | Path | None = None,
     host: str = "127.0.0.1",
     port: int = 8787,
     enable_mcp: bool = False,
@@ -930,6 +1598,7 @@ def create_web_dashboard_server(
         db_path=db_path,
         review_dir=review_dir,
         policy_path=policy_path,
+        profile_path=profile_path,
         enable_mcp=enable_mcp,
         llm_mode=llm_mode,
         hh_client=hh_client,
@@ -952,6 +1621,7 @@ def serve_web_dashboard(
     db_path: str | Path,
     review_dir: str | Path = "outputs/review_queue",
     policy_path: str | Path | None = None,
+    profile_path: str | Path | None = None,
     host: str = "127.0.0.1",
     port: int = 8787,
     enable_mcp: bool = False,
@@ -966,6 +1636,7 @@ def serve_web_dashboard(
         db_path=db_path,
         review_dir=review_dir,
         policy_path=policy_path,
+        profile_path=profile_path,
         host=host,
         port=port,
         enable_mcp=enable_mcp,
@@ -992,11 +1663,12 @@ def serve_web_dashboard(
 def main_cli(argv: list[str] | None = None) -> int:
     """Точка входа `hh-agent-web`."""
     load_dotenv_file()
-    parser = argparse.ArgumentParser(prog="hh-agent-web", description="hh-agent local Web Control Center")
+    parser = argparse.ArgumentParser(prog="hh-agent-web", description="hh-agent Career OS Web Control Center")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--policy", default=os.environ.get("HH_AGENT_POLICY") or "config/config.example.toml")
     parser.add_argument("--profile", default=os.environ.get("HH_AGENT_PROFILE") or "data/fixtures/candidate_profile.example.json")
+    parser.add_argument("--fallback-profile", default="data/fixtures/candidate_profile.example.json")
     parser.add_argument("--db", default=os.environ.get("HH_AGENT_DB") or "outputs/hh_agent.db")
     parser.add_argument("--review-dir", default="outputs/review_queue")
     parser.add_argument("--with-mcp", action="store_true")
@@ -1007,7 +1679,8 @@ def main_cli(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
-    profile = load_candidate_profile(args.profile)
+    prof_src = args.profile if Path(args.profile).is_file() else args.fallback_profile
+    profile = load_candidate_profile(prof_src)
     token = os.environ.get(args.auth_token_env) or None
     serve_web_dashboard(
         policy=policy,
@@ -1015,6 +1688,7 @@ def main_cli(argv: list[str] | None = None) -> int:
         db_path=args.db,
         review_dir=args.review_dir,
         policy_path=args.policy,
+        profile_path=args.profile,
         host=args.host,
         port=args.port,
         enable_mcp=args.with_mcp,

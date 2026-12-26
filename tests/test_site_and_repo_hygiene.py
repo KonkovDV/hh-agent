@@ -25,10 +25,25 @@ def _load_script(name: str):
 def test_version_sync_three_way() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     mcp = (ROOT / "src" / "hh_agent" / "interfaces" / "mcp_server.py").read_text(encoding="utf-8")
+    citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
     m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
     m_mcp = re.search(r'"serverInfo":\s*\{"name":\s*"hh-agent",\s*"version":\s*"([^"]+)"\}', mcp)
-    assert m_py is not None and m_mcp is not None
-    assert hh_agent.__version__ == m_py.group(1) == m_mcp.group(1)
+    m_cit = re.search(r'^version:\s*"([^"]+)"', citation, re.MULTILINE)
+    assert m_py is not None and m_mcp is not None and m_cit is not None
+    assert hh_agent.__version__ == m_py.group(1) == m_mcp.group(1) == m_cit.group(1)
+    for rel in (
+        "README.en.md",
+        "AGENTS.md",
+        "SUPPORT.md",
+        "CITATION.cff",
+        "docs/README.md",
+        "docs/adr/README.md",
+        "docs/assets/logo.svg",
+        "docs/assets/logo-on-dark.svg",
+        "start-docker.ps1",
+        "start-docker.sh",
+    ):
+        assert (ROOT / rel).is_file(), f"Missing expected repo asset: {rel}"
 
 
 def test_markdown_links_and_lint_claims_pass() -> None:

@@ -155,7 +155,7 @@ class OfficialHHApiClient:
     def __init__(
         self,
         access_token: str | None,
-        hh_user_agent: str = "hh-agent/1.0.0 (contact: local-user@example.invalid)",
+        hh_user_agent: str = "hh-agent/1.1.0 (contact: local-user@example.invalid)",
         rate_limiter: TokenBucketRateLimiter | None = None,
         max_retries: int = 3,
     ) -> None:

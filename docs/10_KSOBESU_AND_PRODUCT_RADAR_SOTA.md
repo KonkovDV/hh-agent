@@ -1,3 +1,13 @@
+---
+title: "10. «К Собесу!» и экосистема Product Radar: перенос SOTA-решений"
+doc_id: "10"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 09](09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md) · [11 →](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md)
+
 # «К Собесу!» и экосистема Product Radar: перенос SOTA-решений в `hh-agent v0.8.0`
 
 Документ подводит итог исследования проекта **«К Собесу!»** (`roadtosobes.ru` / `к-собесу.рф`, основатель Георгий Баканов — ex-Product ВТБ и Door407, **«Продукт недели #1»** в 161-м наборе Product Radar, декабрь 2026) и смежных продуктов поиска работы на **Product Radar** и российском HR-Tech рынке.

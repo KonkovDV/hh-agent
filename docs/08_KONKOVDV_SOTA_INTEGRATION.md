@@ -1,3 +1,13 @@
+---
+title: "08. Интеграция лучших SOTA-решений из репозиториев KonkovDV"
+doc_id: "08"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 07](07_PRECISION_FIRST_STRATEGY_2026_2028.md) · [09 →](09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md)
+
 # Интеграция лучших SOTA-решений из репозиториев `github.com/KonkovDV` (`hh-agent v0.6.0`)
 
 На 26.12.2026 выполнен аудит **всех 35 репозиториев** аккаунта `github.com/KonkovDV` (публичных и приватных, через `gh` CLI и локальные чекауты). В `hh-agent v0.6.0` отобраны и перенесены **8 ортогональных SOTA-механизмов** на чистом **Python 3.12 stdlib** без добавления обязательных внешних зависимостей.

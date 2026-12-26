@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you cite hh-agent in engineering notes or research, reference this repository and commit SHA."
+title: "hh-agent: Compliant Co-Pilot, 8-Reader hh.ru Digital Twin, and Read-Only MCP Server"
+type: software
+authors:
+  - alias: "KonkovDV"
+    name: "KonkovDV"
+license: MIT
+repository-code: "https://github.com/KonkovDV/hh-agent"
+url: "https://konkovdv.github.io/hh-agent/"
+version: "1.1.0"
+date-released: "2026-12-26"
+keywords:
+  - hh
+  - headhunter
+  - ats
+  - job-search
+  - hitl
+  - mcp
+  - precision-first
+  - digital-twin
+  - merkle-tree
+  - sarif
+  - in-toto
+  - fail-closed
+abstract: >-
+  hh-agent is a zero-runtime-dependency Python 3.12+ stdlib HITL Assisted
+  Co-Pilot for hh.ru vacancies. It models the two-sided hh.ru engine (eight
+  resume readers, five-wave Reverse Deep Search, and 10-rubric LLM-judge
+  verification), plans precision-first daily portfolios, performs
+  zero-fabrication ATS resume adaptation, verifies packages with an isolated
+  OFF == ON notary, binds approvals with HMAC-SHA256 mandates and RFC 8785 /
+  6962 Merkle audit logs, runs a local CSRF/CSP-hardened Web Control Center and
+  Telegram HITL bot, and exposes 21 read-only MCP tools (2025-11-25) over stdio
+  and Streamable HTTP. All benchmark and GitHub Pages metrics come from
+  synthetic fixtures and simulator runs, not live hiring measurements.

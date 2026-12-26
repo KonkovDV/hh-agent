@@ -1,3 +1,13 @@
+---
+title: "06. Интернет-OSINT, SOTA-алгоритмы и Мастер-план 2027"
+doc_id: "06"
+status: active
+version: "1.0.0"
+last_updated: "2026-12-26"
+---
+
+[← Карта документов](README.md) · [README](../README.md) · [← 05](05_AUDIT_REDTEAM_MURDER_BOARD.md) · [07 →](07_PRECISION_FIRST_STRATEGY_2026_2028.md)
+
 # 06. Интернет-OSINT, SOTA-алгоритмы и Мастер-план 2027 (`hh-agent v0.4.0`)
 
 > Синтез веб-OSINT (декабрь 2026), корпоративного блога `hh.ru` на Habr, аналитики ATS (`Talantix`, `Huntflow`, `Potok`, `Skillaz`), исследований ArXiv 2025–2026 (`BM25 + RRF`, `LLM-as-a-Judge Consistency-Bias Paradox`, `Isotonic Calibration / PAVA`), анализа группы открытых вакансий одного работодателя и архитектур 2027 (`Thompson Sampling`, `MCP`, `A2A`, `W3C Verifiable Credentials 2.0`).
