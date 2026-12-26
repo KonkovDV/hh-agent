@@ -1,4 +1,4 @@
-# Конфигурация hh-agent v1.3.1 (безопасные дефолты)
+# Конфигурация hh-agent v1.4.0 (безопасные дефолты)
 # Реальная отправка выключена, пока явно не включены оба guard-флага в [app].
 
 [app]
@@ -60,6 +60,7 @@ rest_after_applies = [10, 12]
 rest_seconds = [180.0, 300.0]
 
 [llm]
+# На хосте: http://localhost:11434/v1 | Из Docker: http://host.docker.internal:11434/v1 (через allow_private_llm_url=true)
 base_url = "http://localhost:11434/v1"
 model = "llama3"
 api_key_env = "LLM_API_KEY"
@@ -73,7 +74,7 @@ admin_chat_id_env = "TG_ADMIN_CHAT_ID"
 
 [hh]
 # Только честный документированный HH-User-Agent (без спуфинга мобильных приложений)
-user_agent = "hh-agent/1.3.1 (contact: local-user@example.invalid)"
+user_agent = "hh-agent/1.4.0 (contact: local-user@example.invalid)"
 token_file = "~/.config/hh-agent/token.json"
 db_path = "outputs/demo.db"
 

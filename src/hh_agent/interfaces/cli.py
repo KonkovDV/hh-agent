@@ -576,6 +576,24 @@ def _cmd_mcp_config(args: argparse.Namespace) -> int:
             }
         }
         rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    elif args.client == "antigravity-live":
+        env_abs = str((Path(args.env_file)).resolve()) if args.env_file else ""
+        bridge_env: dict[str, str] = {
+            "HH_AGENT_MCP_URL": http_url,
+            "PYTHONUTF8": "1",
+        }
+        if env_abs:
+            bridge_env["HH_AGENT_ENV_FILE"] = env_abs
+        payload = {
+            "mcpServers": {
+                "hh-agent": {
+                    "command": "hh-agent",
+                    "args": ["mcp-bridge"],
+                    "env": bridge_env,
+                }
+            }
+        }
+        rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     elif args.client == "antigravity":
         payload = {
             "mcpServers": {
@@ -614,6 +632,17 @@ def _cmd_mcp_config(args: argparse.Namespace) -> int:
         out_path.write_text(rendered, encoding="utf-8")
     sys.stdout.write(rendered)
     return 0
+
+
+def _cmd_mcp_bridge(args: argparse.Namespace) -> int:
+    from .mcp_bridge import serve_stdio_bridge
+
+    env_path = Path(args.env_file) if args.env_file else None
+    return serve_stdio_bridge(
+        mcp_url=args.url,
+        env_file=env_path,
+        token_env=args.auth_token_env,
+    )
 
 
 def _cmd_osint(args: argparse.Namespace) -> int:
@@ -853,7 +882,7 @@ def _cmd_export_sarif(args: argparse.Namespace) -> int:
         with SQLiteStateRepository(args.db) as repo:
             by_state = repo.get_funnel_stats().get("by_state", {})
         diagnostics = FunnelDiagnosticsEngine().diagnose(by_state)
-    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.3.1")
+    sarif_text = render_sarif_json(profile_findings=findings, diagnostics=diagnostics, tool_version="1.4.0")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(sarif_text, encoding="utf-8")
@@ -878,7 +907,7 @@ def _cmd_attest_bundle(args: argparse.Namespace) -> int:
         bundle_dir=bundle_dir,
         subject_files=files,
         run_id=args.run_id,
-        code_version="1.3.1",
+        code_version="1.4.0",
         merkle_root_hex=merkle_hex,
     )
     out_path = Path(args.out)
@@ -955,7 +984,7 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
         }
     print(json.dumps(
         {
-            "version": "1.3.1",
+            "version": "1.4.0",
             "monotonicity_certified": mono.certified,
             "monotonicity_checked_pairs": mono.checked_pairs,
             "monotonicity_counterexamples": mono.counterexamples,
@@ -1458,7 +1487,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc = sub.add_parser("mcp-config", help="Сгенерировать готовый конфиг подключения MCP-клиента")
     p_mc.add_argument(
         "--client",
-        choices=("claude-desktop", "cursor", "vscode", "antigravity", "codex", "http"),
+        choices=("claude-desktop", "cursor", "vscode", "antigravity", "antigravity-live", "codex", "http"),
         required=True,
     )
     p_mc.add_argument("--policy", default="config/config.example.toml")
@@ -1467,8 +1496,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc.add_argument("--host", default="127.0.0.1")
     p_mc.add_argument("--port", type=int, default=8765)
     p_mc.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
+    p_mc.add_argument("--env-file", default=".env")
     p_mc.add_argument("--out")
     p_mc.set_defaults(func=_cmd_mcp_config)
+
+    p_mb = sub.add_parser("mcp-bridge", help="Stdio <-> Streamable HTTP мост к живому hh-agent /mcp (без секретов в конфиге)")
+    p_mb.add_argument("--url", default=os.environ.get("HH_AGENT_MCP_URL", "http://127.0.0.1:8787/mcp"))
+    p_mb.add_argument("--env-file", default=os.environ.get("HH_AGENT_ENV_FILE", ".env"))
+    p_mb.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
+    p_mb.set_defaults(func=_cmd_mcp_bridge)
 
     p_osint = sub.add_parser("osint", help="OSINT-досье работодателя по соседним вакансиям и ИНН ФНС")
     p_osint.add_argument("--employer-id", required=True)
@@ -1596,7 +1632,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_kb.set_defaults(func=_cmd_kanban)
 
-    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.3.1)")
+    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.4.0)")
     p_twin.add_argument("--vacancy-id", required=True)
     p_twin.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")

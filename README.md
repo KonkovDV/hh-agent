@@ -32,7 +32,7 @@
 
 **Что делает `hh-agent`.** Это комплаентный **HITL Assisted Co-Pilot** на **чистом Python 3.12+ stdlib** (ноль обязательных внешних зависимостей). Система моделирует двусторонний движок `hh.ru` (`HH8ReaderDigitalTwin`), строит precision-first портфель (10–25 точечных откликов вместо 200 слепых), переупаковывает резюме под ATS **без фабрикации опыта** (HTML, LaTeX `.tex`, JSON Resume v1), считает направленный граф навыков (`SKILL_IMPLIES`), `career_gap`, квартили рынка и 6-мерный `A–F` scorecard, проверяет пакеты изолированным нотариусом **`OFF == ON`**, ведёт журнал RFC 8785 / 6962 Merkle, запускает Docker Career OS + Telegram HITL-бот и отдаёт **24 read-only MCP-инструмента** (`2025-11-25`).
 
-**Стадия.** Рабочий локальный релиз **`v1.3.1`** (`Development Status :: 3 - Alpha`). Режим по умолчанию — `approval` (двухшаговый HITL: одобрение черновика `APPROVED` → явное подтверждение отправки `SUBMITTED`). Все метрики в витрине и песочнице получены на **синтетических фикстурах и симуляторе**, а не на коммерческих живых откликах. Чего система не делает — [границы](LIMITS.md), как устроены решения — [ADR](docs/adr/README.md).
+**Стадия.** Рабочий локальный релиз **`v1.4.0`** (`Development Status :: 3 - Alpha`). Режим по умолчанию — `approval` (двухшаговый HITL: одобрение черновика `APPROVED` → явное подтверждение отправки `SUBMITTED`). Все метрики в витрине и песочнице получены на **синтетических фикстурах и симуляторе**, а не на коммерческих живых откликах. Чего система не делает — [границы](LIMITS.md), как устроены решения — [ADR](docs/adr/README.md).
 
 ## Содержание
 
@@ -188,7 +188,7 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 | Поверхность | Адрес / транспорт | Ключевые возможности и защита |
 |---|---|---|
 | **Web Control Center** (`hh-agent-web`) | `http://127.0.0.1:8787/` | 6 вкладок Career OS (`Mission & Queue`, `Kanban & Funnel`, `Multi-Source Ingest`, `Twin, ATS & Recourse`, `Interview Prep & Chat`, `Profile, Import & System`); строгий CSP без inline `<script>`, без `innerHTML`, проверка `Host` (`421` против DNS-rebinding), `Origin`, Unicode-safe `X-HH-Agent-CSRF`, двухшаговый HITL и fail-closed Bearer в `sessionStorage` |
-| **MCP-сервер** (`hh-agent-mcp` или `/mcp`) | `stdio` (`Content-Length` / NDJSON) и Streamable HTTP (`POST/DELETE /mcp`) | MCP `2025-11-25`: **24 read-only инструмента**, 6 Zero-PII ресурсов (`hh-agent://...`), шаблон `hh-agent://slots/{resume_id}`, 4 промпта, `GET /mcp -> 405`, валидация `Mcp-Session-Id` (`404`), без JSON-RPC batch (`400`), `GET /health`, `GET /.well-known/agent.json` |
+| **MCP-сервер** (`hh-agent-mcp`, `hh-agent mcp-bridge` или `/mcp`) | `stdio` (`Content-Length` / NDJSON) и Streamable HTTP (`POST/DELETE /mcp`) | MCP `2025-11-25`: **24 read-only инструмента**, 6 Zero-PII ресурсов (`hh-agent://...`), шаблон `hh-agent://slots/{resume_id}`, 4 промпта, мост `mcp-bridge` с авто-reinit (`404`), `GET /mcp -> 405`, валидация `Mcp-Session-Id` (`404`), без JSON-RPC batch (`400`), `GET /health`, `GET /.well-known/agent.json` |
 | **Telegram HITL Bot** (`bot-telegram`) | Bot API long-polling (`urllib`) | Команды `/start`, `/help`, `/stats`, `/queue`, `/profile`, `/approve`, `/reject`, пересылка постов/фото (`caption`) и ссылок `hh.ru`; проверка `TG_ADMIN_CHAT_ID` / `TG_ADMIN_USER_ID`, запрет approval в группах и `_poll_lock` |
 
 ## Цифры, которые можно проверить
@@ -197,10 +197,10 @@ hh-agent bot-telegram --policy config/config.local.toml --profile data/private/c
 
 | Метрика | Значение | Проверка / источник |
 |---|---|---|
-| Автотесты `pytest` | **113 passed** (0 skips) | `pytest -v` |
+| Автотесты `pytest` | **119 passed** (0 skips) | `pytest -v` |
 | Read-only MCP-инструменты | **24** (`6` ресурсов, `4` промпта) | `python -m hh_agent mcp-tools` / `C-42`–`C-52` |
-| Реестр проверяемых утверждений | **85** (`C-01`–`C-85`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
-| Техническая документация | **20** (`16` глав + `4` ADR) | [`docs/README.md`](docs/README.md) |
+| Реестр проверяемых утверждений | **90** (`C-01`–`C-90`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
+| Техническая документация | **21** (`17` глав + `4` ADR) | [`docs/README.md`](docs/README.md) |
 | Обязательные runtime-зависимости | **0** (чистый Python 3.12+ stdlib) | [`pyproject.toml`](pyproject.toml) / `ADR-003` |
 | Песочница `n=20, K=5` (фикстуры) | nDCG@5 `0.845 → 1.000`, экономия LLM-вызовов `35.0%` | `python -m hh_agent eval-sandbox` |
 | Адаптация резюме (фикстура) | ATS `8.51 / 10` (`osint_fintech_fresh`) | `python -m hh_agent adapt-resume --vacancy-id osint_fintech_fresh` |

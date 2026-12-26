@@ -1,4 +1,4 @@
-"""Локальный Web Control Center для hh-agent v1.3.1 (Career OS, чистый Python 3.12+ stdlib).
+"""Локальный Web Control Center для hh-agent v1.4.0 (Career OS, чистый Python 3.12+ stdlib).
 
 Объединяет в одном процессе и одной SQLite WAL БД:
 - защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
@@ -1025,6 +1025,7 @@ class _DashboardRuntime:
                         {
                             "vacancy_id": rec.vacancy_id,
                             "employer_id": rec.employer_id,
+                            "employer_name": vac.employer_name if vac else None,
                             "title": vac.title if vac else None,
                             "hh_url": vac.hh_url if vac else None,
                             "state": rec.state.value,

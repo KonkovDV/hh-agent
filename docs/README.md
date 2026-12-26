@@ -69,6 +69,7 @@ tags: [hh-agent, documentation, diataxis, architecture, mcp]
 | 14 | [14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md](14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md) | `v1.1.0` | 4-контурная Personal Career OS, 6-вкладочный UI, Bearer-разблокировка, Docker-стек |
 | 15 | [15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md](15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md) | `v1.2.0` | SOTA из `FSP Talent`, GitHub и Product Radar: `SKILL_IMPLIES`, `career_gap`, пульс рынка, A–F, LaTeX/JSON Resume, 24 MCP |
 | 16 | [16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md](16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md) | `v1.3.0` | Закрытие всех пунктов внешнего аудита: `Host`/DNS-rebinding, обязательные мандаты, двухшаговый HITL, нотариус, Telegram authz, MCP `2025-11-25` |
+| 17 | [17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md](17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md) | `v1.4.0` | Живой мост `hh-agent mcp-bridge`, локальная Ollama в Docker (`host.docker.internal`), уточнённый аудитор профиля, `employer_name` и Zero-PII подпись |
 
 ## Архитектурные решения (`docs/adr/`)
 

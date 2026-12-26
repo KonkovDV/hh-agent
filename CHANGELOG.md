@@ -2,6 +2,22 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.4.0] — 2026-12-27
+
+### Добавлено (по итогам живой эксплуатации `hh.ru` + Docker + Ollama)
+- **Официальный мост `hh-agent mcp-bridge` (`src/hh_agent/interfaces/mcp_bridge.py`):** чистый Python 3.12+ stdlib stdio ↔ Streamable HTTP (`2025-11-25`) мост для подключения Antigravity, Claude Desktop, Cursor и VS Code к живому Docker `/mcp` без хранения Bearer-токена в JSON-конфигах (`NDJSON` + `Content-Length`, авто-переинициализация сессии при `HTTP 404`, перечитывание `.env` при `HTTP 401`, чистый `DELETE /mcp` на `EOF`). Добавлен профиль `mcp-config --client antigravity-live`.
+- **Новые проверки в `UnifiedProfileAuditor` (`src/hh_agent/application/freshness.py`):** `MISSING_DESIRED_SALARY` (незаполненная зарплата снижает полноту резюме) и `CROSS_SLOT_METRIC_CONFLICT` (противоречивые счётчики платформ/рейтингов между фактами профиля).
+- **Документация и тесты:** [`docs/17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md`](docs/17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md) (строго Zero-PII), утверждения `C-86`–`C-90` (всего `90`) и `6` регрессионных оффлайн-тестов в `tests/test_live_deployment_v140.py` (всего `119` тестов, `0` пропусков).
+
+### Исправлено и улучшено
+- **Локальная Ollama в Docker (`url_guard.py`, `docker-compose.yml`, `.env.example`):** точечно разрешён `host.docker.internal` строго при `allow_private=True` с обязательной DNS-проверкой частного/loopback IP (при сохранении жёсткой блокировки `metadata.google.internal` и любых других `*.internal`); добавлен `extra_hosts: ["host.docker.internal:host-gateway"]` для Linux Docker Engine.
+- **Точность `MULTI_ROLE_TITLE` (`freshness.py`):** устранены ложные срабатывания на запятые внутри скобок со стеком (например, `Инженер-программист (Python, C++, ROS 2)`), добавлена проверка слишком длинных SEO-заголовков (`> 70` символов).
+- **Web API и Zero-PII черновики:** в `review_items` (`/api/state`) добавлен `employer_name`; `_safe_signature()` в `llm_providers.py` подставляет `[Ваше имя]` вместо пустого имени или плейсхолдеров (`"Кандидат"`, `"candidate"`, `"user"`, `"demo"`).
+- **Синхронизация fallback-текста MCP:** в `_LIMITS_FALLBACK_MD` (`mcp_server.py`) исправлено `21` → `24` инструмента.
+
+### Изменено
+- Версия синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `mcp_server.py`, `CITATION.cff`) на `1.4.0`.
+
 ## [1.3.1] — 2026-12-27
 
 ### Безопасность и исправления (остаточные замечания верификации `v1.3.0`)

@@ -8,6 +8,8 @@ services:
         required: false
     ports:
       - "127.0.0.1:8787:8787"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command:
       [
         "serve",
@@ -39,6 +41,8 @@ services:
     env_file:
       - path: ../.env
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command:
       [
         "bot-telegram",
@@ -64,6 +68,8 @@ services:
     env_file:
       - path: ../.env
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
       - hh-agent-state:/home/hhagent/outputs

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+from typing import Final
 from urllib.parse import urlsplit
 
 from hh_agent.domain.errors import UnsafeUrlError
@@ -21,6 +22,8 @@ RU_LLM_ALLOWLIST_HOSTS: frozenset[str] = frozenset(
         "gpt.mwsapis.ru",
     }
 )
+
+_DOCKER_HOST_ALIAS: Final = "host.docker.internal"
 
 _BLOCKED_HOSTS: frozenset[str] = frozenset(
     {
@@ -64,7 +67,8 @@ def check_url_syntax(
     if require_https and parts.scheme != "https" and not allow_private:
         raise UnsafeUrlError(f"Требуется HTTPS: {raw[:80]}")
     host = parts.hostname.lower()
-    if host in _BLOCKED_HOSTS or host.endswith((".internal", ".localhost")):
+    is_docker_alias = allow_private and host == _DOCKER_HOST_ALIAS
+    if host in _BLOCKED_HOSTS or (host.endswith((".internal", ".localhost")) and not is_docker_alias):
         raise UnsafeUrlError(f"Запрещённый внутренний хост: {host}")
     if host == "localhost" and not allow_private:
         raise UnsafeUrlError("Обращение к localhost запрещено без allow_private=True")
@@ -97,8 +101,9 @@ def ensure_safe_url(
     host = (parts.hostname or "").lower()
 
     is_local_allowed = False
+    is_docker_alias = allow_private and host == _DOCKER_HOST_ALIAS
     if allow_private:
-        if host == "localhost":
+        if host == "localhost" or is_docker_alias:
             is_local_allowed = True
         else:
             try:
@@ -113,7 +118,21 @@ def ensure_safe_url(
             f"Разрешены: {', '.join(sorted(RU_LLM_ALLOWLIST_HOSTS))}"
         )
 
-    if resolve_dns and not is_local_allowed:
+    if resolve_dns and is_docker_alias:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise UnsafeUrlError(f"Не удалось разрешить DNS для '{host}': {exc}") from exc
+        if not infos:
+            raise UnsafeUrlError(f"DNS-резолв '{host}' вернул пустой результат")
+        for info in infos:
+            ip = _normalize_ip(str(info[4][0]))
+            if _is_blocked_ip(ip, allow_private=True) or not (ip.is_private or ip.is_loopback):
+                raise UnsafeUrlError(
+                    f"DNS-резолв '{host}' ведёт на небезопасный или публичный адрес: {ip}"
+                )
+    elif resolve_dns and not is_local_allowed:
         port = parts.port or (443 if parts.scheme == "https" else 80)
         try:
             infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)

@@ -30,7 +30,7 @@
 
 **hh-agent** is a compliant, **zero-runtime-dependency Python 3.12+ stdlib** HITL Assisted Co-Pilot for HeadHunter (`hh.ru`) vacancies. It models the two-sided `hh.ru` engine (8 resume readers, 5-wave Reverse Deep Search, and 10-rubric LLM-judge verification), plans precision-first daily portfolios (10–25 targeted applications instead of 200 blind blasts), adapts resumes for ATS **without fabricating experience**, isolates pass/fail verification inside an `OFF == ON` notary, binds approvals with mandatory HMAC-SHA256 mandates over an RFC 8785 / 6962 Merkle audit log, runs a local Host/Origin/CSRF/CSP-hardened Web Control Center and Telegram HITL bot, and exposes **24 read-only MCP tools (`2025-11-25`)**.
 
-**Maturity & honesty:** Local working release **`v1.3.1`** (`Development Status :: 3 - Alpha`). Default mode is `approval` (two-step human-in-the-loop: `APPROVED` → `SUBMITTED`). Since 15 Dec 2025 hh.ru closed applicant API (`POST /negotiations`), and since Apr 2026 unauthenticated `GET /vacancies` returns `403`; live `api.hh.ru` requires an accredited OAuth token (`HH_ACCESS_TOKEN`). All published metrics and GitHub Pages artifacts come from **synthetic fixtures and simulator runs**, never from live commercial hiring campaigns. See [`LIMITS.md`](LIMITS.md) and [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md).
+**Maturity & honesty:** Local working release **`v1.4.0`** (`Development Status :: 3 - Alpha`). Default mode is `approval` (two-step human-in-the-loop: `APPROVED` → `SUBMITTED`). Since 15 Dec 2025 hh.ru closed applicant API (`POST /negotiations`), and since Apr 2026 unauthenticated `GET /vacancies` returns `403`; live `api.hh.ru` requires an accredited OAuth token (`HH_ACCESS_TOKEN`). All published metrics and GitHub Pages artifacts come from **synthetic fixtures and simulator runs**, never from live commercial hiring campaigns. See [`LIMITS.md`](LIMITS.md) and [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md).
 
 ## Architecture at a glance
 
@@ -117,10 +117,10 @@ Computed directly during GitHub Pages build into [`evidence-summary.json`](https
 
 | Metric | Value | Repro / reference |
 |---|---|---|
-| Automated tests (`pytest`) | **113 passed** (0 skips) | `pytest -v` |
+| Automated tests (`pytest`) | **119 passed** (0 skips) | `pytest -v` |
 | Read-only MCP tools | **24** (`6` resources, `4` prompts) | `hh-agent mcp-tools` |
-| Verified claims registry | **85** (`C-01`–`C-85`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
-| Technical docs | **20** (`16` chapters + `4` ADRs) | [`docs/README.md`](docs/README.md) |
+| Verified claims registry | **90** (`C-01`–`C-90`) | [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) |
+| Technical docs | **21** (`17` chapters + `4` ADRs) | [`docs/README.md`](docs/README.md) |
 | Mandatory runtime deps | **0** (Python 3.12+ stdlib) | [`pyproject.toml`](pyproject.toml) |
 | Fixture sandbox (`n=20, K=5`) | nDCG@5 `0.845 → 1.000`, LLM savings `35.0%` | `hh-agent eval-sandbox` |
 
@@ -139,11 +139,11 @@ src/hh_agent/
   safety/          notary (OFF == ON), Mandate/Outbox, JCS/Merkle, SSRF, prompt guard, pacing, lock
   infrastructure/  SQLite WAL, api.hh.ru (2-stage), Telegram HITL, runtime_config, HITL submitter, LLM
   interfaces/      CLI, Web Control Center, MCP (stdio + Streamable HTTP), A2A/VC 2.0, SARIF/in-toto
-docs/              Diataxis hub (docs/README.md), chapters 01-16, ADR-001-004, brand SVGs
+docs/              Diataxis hub (docs/README.md), chapters 01-17, ADR-001-004, brand SVGs
 examples/mcp/      ready-to-use MCP client configurations
 scripts/           build_site.py, verify_site.py, lint_claims.py, check_markdown_links.py
 site/              evidence-driven GitHub Pages template (zero CDN, strict CSP)
-tests/             113 deterministic tests + AST compliance suite
+tests/             119 deterministic tests + AST compliance suite
 ```
 
 ## Documentation & governance
@@ -151,6 +151,7 @@ tests/             113 deterministic tests + AST compliance suite
 Note: the deep engineering chapters under `docs/` are primarily in Russian.
 
 - Hub (Diátaxis): [`docs/README.md`](docs/README.md) · ADRs: [`docs/adr/README.md`](docs/adr/README.md)
+- Live hh.ru deployment, MCP bridge & Docker Ollama (`v1.4.0`): [`docs/17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md`](docs/17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md)
 - External security audit hardening (`v1.3.0`): [`docs/16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md`](docs/16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md)
 - FSP Talent, GitHub & Product Radar SOTA (`v1.2.0`): [`docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md`](docs/15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md)
 - Career OS & Docker operations (`v1.1.0`): [`docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md`](docs/14_CAREER_OS_ESSENCE_AND_DOCKER_OPERATIONS.md)

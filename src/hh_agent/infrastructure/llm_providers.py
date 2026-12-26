@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Final
 
 from hh_agent.application.nlp_guard import extract_positive_tech_terms
 from hh_agent.application.pii import PIIRedactor
@@ -28,6 +28,14 @@ from hh_agent.domain.models import (
 from hh_agent.safety.url_guard import ensure_safe_url
 
 YEARS_RE = re.compile(r"от\s*(\d+(?:[.,]\d+)?)\s*(?:лет|года|год)", re.IGNORECASE)
+_PLACEHOLDER_NAMES: Final = frozenset({"кандидат", "candidate", "user", "локальный кандидат", "demo"})
+
+
+def _safe_signature(full_name: str) -> str:
+    clean = full_name.strip()
+    if not clean or clean.casefold() in _PLACEHOLDER_NAMES:
+        return "[Ваше имя]"
+    return clean
 
 
 def extract_json_object(raw: str, required_keys: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -339,12 +347,13 @@ class LocalHeuristicLLMProvider:
                 "готов детально ответить на уточняющие вопросы."
             )
 
+        sig = _safe_signature(profile.full_name)
         if letter_style == "osint_problem_fit" and osint_hint:
             bullets = "\n".join(f"• {claim}" for claim in chosen_claims[:2])
             return (
                 f"Здравствуйте! Откликаюсь на «{vacancy.title}» в {vacancy.employer_name} ({slot.title}).\n\n"
                 f"По контексту вашей команды ({osint_hint}) наиболее релевантный опыт:\n{bullets}\n\n"
-                f"Готов кратко разобрать задачи на созвоне. {profile.full_name}."
+                f"Готов кратко разобрать задачи на созвоне. {sig}."
             )
         if letter_style == "concise_star":
             top = chosen_claims[0]
@@ -352,7 +361,7 @@ class LocalHeuristicLLMProvider:
                 f"Здравствуйте! Интересна позиция «{vacancy.title}» в {vacancy.employer_name} ({slot.title}). "
                 f"Ключевой измеримый результат: {top}\n\n"
                 f"{gap_sentence + chr(10) + chr(10) if gap_sentence else ''}"
-                f"Открыт к короткому техническому диалогу. {profile.full_name}."
+                f"Открыт к короткому техническому диалогу. {sig}."
             )
 
         bullets = "\n".join(f"• {claim}" for claim in chosen_claims)
@@ -362,7 +371,7 @@ class LocalHeuristicLLMProvider:
             f"(резюме: {slot.title}).\n\n"
             f"Релевантный практический опыт:\n{bullets}{gap_block}\n\n"
             f"Буду признателен за короткий технический диалог, чтобы обсудить задачи команды. "
-            f"{profile.full_name}."
+            f"{sig}."
         )
 
     def generate_chat_reply(self, question: str, relevant_facts: list[EvidenceFact]) -> str:
