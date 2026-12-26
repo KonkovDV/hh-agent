@@ -549,3 +549,7 @@ def test_cli_doctor_init_and_import_resume_smoke(
     )
     out_doc = capsys.readouterr().out
     assert "конфигурация валидна" in out_doc
+
+    out_kanban = tmp_path / "kanban.html"
+    assert cli.main(["kanban", "--db", str(tmp_path / "kanban.db"), "--out-html", str(out_kanban)]) == 0
+    assert out_kanban.is_file()

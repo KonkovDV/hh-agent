@@ -1100,8 +1100,6 @@ def _cmd_kanban(args: argparse.Namespace) -> int:
             "counts_by_column": {k: len(v) for k, v in board.columns.items()},
             "reminders": [dataclasses.asdict(r) for r in board.reminders],
             "out_html": str(Path(args.out_html).resolve()) if args.out_html else None,
-            "out_tex": str(Path(args.out_tex).resolve()) if args.out_tex else None,
-            "out_json_resume": str(Path(args.out_json_resume).resolve()) if args.out_json_resume else None,
         },
         ensure_ascii=False,
         indent=2,
