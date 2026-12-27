@@ -27,8 +27,10 @@ Open `http://127.0.0.1:8787/`. If prompted, enter `HH_AGENT_MCP_TOKEN` from the 
 1. Open **Профиль** to import a résumé as hh.ru JSON, Markdown or text. Use the CLI for DOCX. Check the imported details before proceeding.
 2. Paste the vacancy in **Вакансии**. Add the location and work format. Live API access depends on permissions.
 3. In **Очередь**, choose **Сверить с резюме** to inspect which profile entries support the résumé. Choose which contact fields to export.
-4. Approve the draft with **Одобрить черновик**. After submitting manually on hh.ru, select **Я отправил отклик на hh.ru** to record it.
+4. Expand **Факты в письме** to check each quote, role and source label. You can remove examples and save your selection with **Сохранить выбор**. Read the updated letter before choosing **Одобрить черновик**. After submitting manually on hh.ru, select **Я отправил отклик на hh.ru** to record it.
 5. Track responses under **Отклики** and practise for interviews under **Собеседование**.
+
+Source labels come from the local profile. Employers have not independently verified the claims. Regenerate legacy drafts that lack a source snapshot. See the [review API and migration notes](docs/operations.md). The `approve` command records approval only. Run `confirm-sent` after applying on the job site.
 
 ## CLI
 

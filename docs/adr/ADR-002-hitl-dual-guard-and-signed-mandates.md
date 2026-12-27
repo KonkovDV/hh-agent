@@ -2,7 +2,7 @@
 title: "ADR-002 — HITL по умолчанию, двойной guard и подписанные мандаты"
 status: accepted
 date: "2026-12-26"
-last_updated: "2026-12-26"
+last_updated: "2026-12-28"
 ---
 
 # ADR-002: HITL по умолчанию, двойной guard и подписанные мандаты
@@ -20,6 +20,7 @@ last_updated: "2026-12-26"
 3. **Атомарный FSM и Outbox.** Переходы фиксируются в одной ACID-транзакции (`commit_transition_atomic`) вместе с `state_events`, `seen`, `employer_cooldowns`, `outbox_events` (идемпотентный ключ `submit:<vacancy_id>`) и `manual_queue` (`C-30`).
 4. **Неопределённость не равна успеху.** Таймаут или обрыв `POST` переводит запись в `UNCERTAIN`, резервирует слот в 24-часовом лимите и открывает `CircuitBreaker` (`C-03`).
 5. **Fail-closed при барьерах `hh.ru`.** Любые `403`, `captcha_required`, `has_test` и внешние `response_url` переводят вакансию в `PAUSED_HUMAN_ACTION` / `manual_queue` без попыток обхода.
+6. **Повторная проверка.** `AWAITING_APPROVAL → AWAITING_APPROVAL` разрешён только с `DRAFT_REGENERATED`. При одобрении из веб-панели сервер сравнивает версию показанного письма с текущей записью в той же транзакции, где проверяет мандат и расходует одноразовый идентификатор. Команда `approve` и HTTP-метод одобрения никогда не подтверждают отправку.
 
 ## Последствия
 

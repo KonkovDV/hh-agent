@@ -216,11 +216,10 @@ class SQLiteStateRepository:
         self._in_tx = True
         try:
             yield
-        except Exception:
+            self._conn.commit()
+        except BaseException:
             self._conn.rollback()
             raise
-        else:
-            self._conn.commit()
         finally:
             self._in_tx = False
 

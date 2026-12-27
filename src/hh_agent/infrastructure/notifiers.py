@@ -288,7 +288,7 @@ class TelegramInteractiveBot:
                 if text.startswith("/sent "):
                     submitted = pipeline.confirm_submitted(vid)
                     return f"Отправка {vid} зафиксирована ({submitted.state.value})."
-                pipeline.approve_draft(vid)
+                pipeline.approve_draft(vid, profile=profile)
                 return f"Черновик {vid} одобрен. После ручной отправки на hh.ru введите /sent {vid}."
             except Exception as exc:
                 return f"Не удалось обновить {vid}: {exc}"

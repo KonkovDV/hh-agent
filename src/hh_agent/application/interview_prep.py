@@ -21,6 +21,7 @@ from hh_agent.domain.models import (
 )
 from hh_agent.domain.ports import LLMProviderPort
 
+from .local_heuristics import LocalHeuristicLLMProvider
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE, MirrorHHJudge
 from .radar_tools import VacancyRedFlagReport
 from .scoring import KNOWN_TECH_TERMS, ResumeSlotSelector, canonicalize_skill_phrase, tokenize_tech
@@ -87,7 +88,7 @@ class InterviewPrepEngine:
     """Формирует пакет подготовки к интервью и оценивает тренировочные ответы кандидата."""
 
     def __init__(self, llm: LLMProviderPort | None = None) -> None:
-        self._llm = llm
+        self._llm = llm if llm is not None else LocalHeuristicLLMProvider()
         self._selector = ResumeSlotSelector()
 
     def build_prep_pack(
@@ -102,11 +103,7 @@ class InterviewPrepEngine:
     ) -> InterviewPrepPack:
         chosen_slot = slot if slot is not None else self._selector.select(vacancy, profile).selected_slot
         if judge_report is None:
-            llm = self._llm
-            if llm is None:
-                from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
-                llm = LocalHeuristicLLMProvider()
-            judge_report = MirrorHHJudge(llm, ApplicationPolicy()).evaluate(vacancy, chosen_slot, profile)
+            judge_report = MirrorHHJudge(self._llm, ApplicationPolicy()).evaluate(vacancy, chosen_slot, profile)
 
         # 1. Карта тем (Topic Map) и «ловушки первых 5 минут»
         topic_map: list[TopicMapItem] = []

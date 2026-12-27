@@ -224,6 +224,15 @@ class VacancyRequirement:
     sub_parts: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class LetterEvidence:
+    fact_id: str
+    exact_claim: str
+    personal_role: str
+    verification_status: str
+    criteria: tuple[str, ...]
+
+
 @dataclass
 class CriterionEvaluation:
     criterion_id: str
@@ -274,6 +283,8 @@ class ApplicationDraft:
     lint_result: LintResult
     cited_fact_ids: list[str]
     proactive_chat_qa: list[dict[str, str]]
+    evidence: tuple[LetterEvidence, ...] = ()
+    letter_style: str = "direct_tech_bullets"
 
 
 @dataclass(frozen=True)

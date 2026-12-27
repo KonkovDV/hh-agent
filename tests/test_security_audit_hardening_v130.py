@@ -329,9 +329,10 @@ def test_mandatory_mandate_fail_closed_and_two_step_approve_confirm_sent(tmp_pat
         st_s, _, _ = _raw_http(port, "POST", "/api/demo/seed", body=b"{}", headers=hdrs)
         assert st_s == 200
         _, _, st_body = _raw_http(port, "GET", "/api/state")
-        awaiting = [it["vacancy_id"] for it in json.loads(st_body)["review_items"] if it["state"] == "AWAITING_APPROVAL"]
-        vid = awaiting[0]
-        st_a1, _, b_a1 = _raw_http(port, "POST", f"/api/applications/{vid}/approve", body=b'{"approve_only":true}', headers=hdrs)
+        item = next(it for it in json.loads(st_body)["review_items"] if it["state"] == "AWAITING_APPROVAL")
+        vid = item["vacancy_id"]
+        data = json.dumps({"approve_only": True, "revision": item["review"]["revision"]}).encode()
+        st_a1, _, b_a1 = _raw_http(port, "POST", f"/api/applications/{vid}/approve", body=data, headers=hdrs)
         assert st_a1 == 200 and json.loads(b_a1)["state"] == "APPROVED"
         st_a2, _, b_a2 = _raw_http(port, "POST", f"/api/applications/{vid}/confirm-sent", body=b"{}", headers=hdrs)
         assert st_a2 == 200 and json.loads(b_a2)["state"] == "SUBMITTED"
@@ -511,9 +512,11 @@ def test_web_error_sanitization_and_fictitious_fixture_hygiene(tmp_path: Path, m
         web_srv.shutdown()
         web_srv.server_close()
 
-    for fx in ("sample_vacancies.json", "sample_vacancies_osint.json"):
-        low = (ROOT / "data" / "fixtures" / fx).read_text(encoding="utf-8").casefold()
-        for forbidden in ("фмба", "цсп", "fmba", "emp_csp"):
+    fixtures = sorted((ROOT / "data" / "fixtures").glob("*.json"))
+    assert "sandbox_multidomain.json" in {fx.name for fx in fixtures}
+    for fx in fixtures:
+        low = json.dumps(json.loads(fx.read_text(encoding="utf-8")), ensure_ascii=False).casefold()
+        for forbidden in ("фмба", "цсп", "fmba", "emp_csp", "сбер", "яндекс", "ozon", "т-банк"):
             assert forbidden not in low, f"{fx}: найдена запрещённая подстрока {forbidden!r}"
 
     dockerfile = (ROOT / "deploy" / "Dockerfile").read_text(encoding="utf-8")

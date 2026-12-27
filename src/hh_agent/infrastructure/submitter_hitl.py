@@ -5,7 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
+import shutil
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from hh_agent.domain.errors import HumanInterventionRequired
@@ -20,20 +24,6 @@ def _sanitize_md_inline(text: str) -> str:
     """Нейтрализует управляющие символы, переводы строк и сырые HTML-теги в Markdown-карточке."""
     cleaned = _MD_CTRL_RE.sub(" ", text)
     return cleaned.replace("<", "&lt;").replace(">", "&gt;").strip()
-
-
-def _atomic_write_text(path: Path, content: str) -> None:
-    """Атомарная запись через временный файл + fsync + os.replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
-    try:
-        with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-            fh.write(content)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 class HITLAssistedSubmitter:
@@ -52,6 +42,47 @@ class HITLAssistedSubmitter:
         judge_report: JudgeReport,
         approve: bool = False,
     ) -> tuple[bool, str | None]:
+        with self.stage_review(vacancy, draft, judge_report) as (path, publish):
+            publish()
+        return False, path
+
+    @contextmanager
+    def stage_review(
+        self, vacancy: Vacancy, draft: ApplicationDraft, judge_report: JudgeReport
+    ) -> Iterator[tuple[str, Callable[[], None]]]:
+        """Сохраняет прежнюю пару файлов до успешного завершения транзакции вызывающего кода."""
+        documents = self._documents(vacancy, draft, judge_report)
+        with tempfile.TemporaryDirectory(prefix=".review-", dir=self.review_dir) as directory:
+            work = Path(directory)
+            for path, content in documents.items():
+                with (work / path.name).open("w", encoding="utf-8", newline="\n") as stream:
+                    stream.write(content)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+
+            published: list[tuple[Path, Path | None]] = []
+
+            def publish() -> None:
+                for path in documents:
+                    backup = work / (path.name + ".bak") if path.exists() else None
+                    if backup is not None:
+                        shutil.copyfile(path, backup)
+                    os.replace(work / path.name, path)
+                    published.append((path, backup))
+
+            try:
+                yield str(next(iter(documents))), publish
+            except BaseException:
+                for path, backup in reversed(published):
+                    if backup is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        os.replace(backup, path)
+                raise
+
+    def _documents(
+        self, vacancy: Vacancy, draft: ApplicationDraft, judge_report: JudgeReport
+    ) -> dict[Path, str]:
         vid = safe_slug(vacancy.vacancy_id, "vacancy_id")
         rid = safe_slug(draft.resume_id, "resume_id")
         md_path = safe_artifact_path(self.review_dir, f"{vid}_{rid}.md")
@@ -72,6 +103,11 @@ class HITLAssistedSubmitter:
         ]
 
         not_checked_lines = [f"- `{item}`" for item in judge_report.not_checked]
+        sources = [
+            f"- {_sanitize_md_inline(', '.join(item.criteria))} — "
+            f"{_sanitize_md_inline(item.fact_id)} ({item.verification_status})"
+            for item in draft.evidence
+        ]
 
         md_content = "\n".join(
             [
@@ -86,12 +122,17 @@ class HITLAssistedSubmitter:
                 f"- **Anti-Slop проверка:** `{'PASSED' if draft.lint_result.passed else 'FAILED'}` (длина={draft.lint_result.char_count}, overlap4={draft.lint_result.jd_overlap_ratio:.2f})",
                 *( [f"- **Внешняя ссылка:** {safe_ext_url}"] if safe_ext_url else [] ),
                 "",
-                "## Разбор критериев (10 рубрик hh.ru)",
+                "## Требования вакансии",
                 *criteria_lines,
                 "",
                 "## Черновик сопроводительного письма",
                 "",
                 draft.cover_letter,
+                "",
+                "## Факты в письме",
+                "В порядке появления. Тип источника указан в профиле и отдельно не проверялся.",
+                "",
+                *sources,
                 "",
                 "## Возможные вопросы работодателя",
                 *(gap_lines if gap_lines else ["- Явных пробелов уровня `partially` не обнаружено."]),
@@ -121,15 +162,17 @@ class HITLAssistedSubmitter:
             "not_checked": judge_report.not_checked,
             "cover_letter": draft.cover_letter,
             "cited_fact_ids": draft.cited_fact_ids,
+            "evidence": [asdict(item) for item in draft.evidence],
             "lint_passed": draft.lint_result.passed,
             "lint_issues": draft.lint_result.issues,
             "proactive_chat_qa": draft.proactive_chat_qa,
             "submitted_by_human": False,
         }
 
-        _atomic_write_text(md_path, md_content)
-        _atomic_write_text(json_path, json.dumps(json_payload, ensure_ascii=False, indent=2))
-        return False, str(md_path)
+        return {
+            md_path: md_content,
+            json_path: json.dumps(json_payload, ensure_ascii=False, indent=2),
+        }
 
 
 class OfficialApiSubmitter:

@@ -22,6 +22,7 @@ from hh_agent.application.bandit import DEFAULT_LETTER_STYLES, ThompsonSamplingR
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
+from hh_agent.application.draft_review import review_draft
 from hh_agent.application.employer_osint import (
     EmployerGroupResolver,
     EmployerOSINTEngine,
@@ -171,7 +172,6 @@ def _build_pipeline(
         work_window=WorkWindow(policy.work_window_start_hour, policy.work_window_end_hour),
         pacer=pacer,
         notifier=notifier or ConsoleNotifier(),
-        osint_engine=EmployerOSINTEngine(),
         bandit_router=ThompsonSamplingRouter(),
         mandate_authority=eff_mandate,
         enable_notary_gate=True,
@@ -480,19 +480,32 @@ def _cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_review_draft(args: argparse.Namespace) -> int:
+    if not Path(args.db).is_file():
+        raise ValueError("База откликов не найдена.")
+    profile = load_candidate_profile(args.profile) if args.profile else None
+    with SQLiteStateRepository(args.db) as repo:
+        record = repo.get_application(args.vacancy_id)
+        if record is None:
+            raise ValueError("Отклик не найден.")
+        review = review_draft(record, profile)
+        print(json.dumps({
+            "vacancy_id": record.vacancy_id,
+            "resume_id": record.resume_id,
+            "state": record.state.value,
+            "cover_letter": record.cover_letter,
+            **review,
+        }, ensure_ascii=False, indent=2))
+    return 0 if review["status"] == "ready" else 1
+
+
 def _cmd_approve(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
     with SQLiteStateRepository(args.db) as repo:
         pipeline, _, _ = _build_pipeline(policy, repo, args.review_dir)
-        record = (
-            pipeline.approve_draft(args.vacancy_id)
-            if args.approve_only
-            else pipeline.approve_and_submit(args.vacancy_id)
-        )
-        print(
-            f"Отклик {record.vacancy_id} переведён в {record.state.value} "
-            f"(submitted_at={record.submitted_at.isoformat() if record.submitted_at else None})"
-        )
+        profile = load_candidate_profile(args.profile) if args.profile else None
+        record = pipeline.approve_draft(args.vacancy_id, profile=profile, expected_revision=args.revision)
+        print(f"Черновик {record.vacancy_id} одобрен ({record.state.value}). После отправки на hh.ru выполните confirm-sent.")
     return 0
 
 
@@ -530,7 +543,7 @@ def _cmd_redraft(args: argparse.Namespace) -> int:
             if vac is None:
                 print(f"Вакансия не найдена в БД: {vid}", file=sys.stderr)
                 return 1
-            rec = pipeline.redraft_awaiting(vac, profile)
+            rec = pipeline.redraft_awaiting(vac, profile, reselect_slot=args.reselect_slot)
             print(f"Черновик обновлён: {rec.vacancy_id} ({rec.state.value}, chars={len(rec.cover_letter or '')})")
     return 0
 
@@ -1520,12 +1533,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats.add_argument("--db", default="outputs/demo.db")
     p_stats.set_defaults(func=_cmd_stats)
 
-    p_approve = sub.add_parser("approve", help="Подтвердить и зафиксировать отклик в HITL-режиме")
+    p_review = sub.add_parser("review-draft", help="Показать письмо, источники, пробелы и версию черновика")
+    p_review.add_argument("--vacancy-id", required=True)
+    p_review.add_argument("--db", default=DEFAULT_DB_PATH)
+    p_review.add_argument("--profile", help="Сверить использованные факты с указанным профилем")
+    p_review.set_defaults(func=_cmd_review_draft)
+
+    p_approve = sub.add_parser("approve", help="Одобрить черновик без отметки об отправке")
     p_approve.add_argument("--vacancy-id", required=True)
     p_approve.add_argument("--policy", default=DEFAULT_POLICY_PATH)
     p_approve.add_argument("--db", default=DEFAULT_DB_PATH)
     p_approve.add_argument("--review-dir", default="outputs/review_queue")
-    p_approve.add_argument("--approve-only", action="store_true", help="Шаг 1: только APPROVED с мандатом (без списания квоты)")
+    p_approve.add_argument("--approve-only", action="store_true", help=argparse.SUPPRESS)
+    p_approve.add_argument("--profile", help="Сверить использованные факты с указанным профилем")
+    p_approve.add_argument("--revision", help="Версия из review-draft для защиты от одобрения изменённого письма")
     p_approve.set_defaults(func=_cmd_approve)
 
     p_conf = sub.add_parser("confirm-sent", help="Шаг 2 двухфазного HITL: подтвердить ручную отправку (APPROVED -> SUBMITTED)")
@@ -1540,7 +1561,8 @@ def build_parser() -> argparse.ArgumentParser:
     rd_grp.add_argument("--vacancy-id")
     rd_grp.add_argument("--all", action="store_true")
     p_rd.add_argument("--policy", default="config/config.example.toml")
-    p_rd.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_rd.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_rd.add_argument("--reselect-slot", action="store_true", help="Заново выбрать резюме после смены профиля")
     p_rd.add_argument("--db", default="outputs/hh_agent.db")
     p_rd.add_argument("--review-dir", default="outputs/review_queue")
     p_rd.set_defaults(func=_cmd_redraft)

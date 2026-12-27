@@ -1,8 +1,4 @@
-"""NLP-защита (NegEx RU/EN, homoglyph folding, OWASP LLM01 quote check, seniority, ghost jobs).
-
-Синтез `KonkovDV/fsp-talent` (`backend/app/services/skills.py`, NegEx Chapman et al. 2001,
-lookalike folding, quote_names_skill) и HR-практик 2026–2028.
-"""
+"""Поиск упоминаний навыков с учётом отрицаний и похожих символов."""
 
 from __future__ import annotations
 
@@ -83,18 +79,6 @@ def is_negated(text: str, start: int) -> bool:
     return any(len(_WORD_RE.findall(left[m.end() :])) <= _NEG_WINDOW_WORDS for m in _NEG_TRIGGER_RE.finditer(left))
 
 
-_SYNONYM_GROUPS: tuple[frozenset[str], ...] = (
-    frozenset({"redis", "редис"}),
-    frozenset({"git", "гит", "gitlab", "гитлаб", "github"}),
-    frozenset({"asyncio", "асинхронным", "асинхронного", "асинхронный", "асинхронных"}),
-    frozenset({"kubernetes", "k8s", "кубер", "кубернетес", "helm"}),
-)
-
-
-def _skill_mentioned_by_alias(skill: str, quote_lower: str) -> bool:
-    return any(skill in group and any(alias in quote_lower for alias in group) for group in _SYNONYM_GROUPS)
-
-
 def extract_positive_tech_terms(
     text: str,
     known_terms: frozenset[str],
@@ -140,10 +124,7 @@ def quote_names_criterion(
     if not tech_required:
         return True
     present = extract_positive_tech_terms(quote, known_terms, synonym_map)
-    if tech_required & present:
-        return True
-    q_low = fold_lookalikes(quote).lower()
-    return any(_skill_mentioned_by_alias(skill, q_low) for skill in tech_required)
+    return bool(tech_required & present)
 
 
 def detect_seniority(title: str, description: str = "") -> str | None:

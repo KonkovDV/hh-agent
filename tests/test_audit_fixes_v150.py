@@ -348,7 +348,8 @@ def test_dotenv_bom_bridge_scheme_guard_conformal_and_cli_version(
 
 def test_web_state_hides_db_path_credits_actual_bandit_arm_and_shares_mcp_helpers(tmp_path: Path) -> None:
     assert mcp_http.safe_equal_str is canonical_safe_equal_str
-    assert "Перегенерировать" in web_dashboard._DASHBOARD_JS
+    assert "Обновить черновик" in web_dashboard._DASHBOARD_JS
+    assert "Сохранить выбор" in web_dashboard._DASHBOARD_JS
     assert "employer_name" in web_dashboard._DASHBOARD_JS
     assert "letter_style" in web_dashboard._DASHBOARD_JS
     assert (Path("src/hh_agent/py.typed")).is_file()

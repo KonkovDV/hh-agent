@@ -95,6 +95,10 @@ class AuditChainTamperedError(SecurityViolationError):
     """Нарушена целостность SHA-256 хэш-цепочки журнала state_events."""
 
 
+class DraftChangedError(HHAgentError):
+    """Черновик или его источники требуют повторного просмотра."""
+
+
 class MandateError(SecurityViolationError):
     """Ошибка подписанного мандата одобрения (подпись, срок, подмена письма или повтор nonce)."""
 

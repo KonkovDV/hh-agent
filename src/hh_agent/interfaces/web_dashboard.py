@@ -31,7 +31,7 @@ from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.employer_osint import EmployerOSINTEngine
+from hh_agent.application.draft_review import review_draft
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
@@ -60,6 +60,7 @@ from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import (
+    DraftChangedError,
     HHAgentError,
     IllegalStateTransitionError,
     MandateError,
@@ -167,6 +168,18 @@ h3{margin:0 0 6px;font-size:15px}
 .col{background:var(--alt);border:1px solid var(--border);border-radius:9px;padding:10px}
 .col-item{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:8px;margin-top:6px;font-size:12px}
 .reminders{margin-bottom:12px}
+.letter{font-family:var(--sans);font-size:14px;line-height:1.55;max-height:none;overflow-wrap:anywhere}
+.review{border-block:1px solid var(--border);margin:12px 0;padding:10px 0;overflow-wrap:anywhere}
+.review summary{cursor:pointer;font-weight:650;color:var(--accent)}
+.review li{margin-top:10px}
+.review label{display:flex;align-items:baseline;gap:9px;font-size:14px;color:var(--ink);cursor:pointer}
+.review input{width:auto;accent-color:var(--accent)}
+.review ol{list-style:none;padding-left:0}
+.review p{margin:4px 0}
+.review ul{padding-left:22px}
+.note{color:var(--muted);font-size:13px}
+button:disabled{opacity:.55;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .mb{margin-bottom:12px}
 """
 
@@ -284,6 +297,67 @@ _DASHBOARD_JS: Final = """(() => {
     });
   }
 
+  const sourceLabels = {
+    self_declared: "Со слов кандидата", github_public: "Публичный проект на GitHub",
+    hh_test: "Тест hh.ru", etk_verified: "Электронная трудовая книжка",
+    gosuslugi_skill: "Навык на Госуслугах"
+  };
+
+  function renderReview(card, review, onChange) {
+    if (review.status !== "ready") {
+      const reason = review.status === "profile_changed" ? "В профиле изменились источники." :
+        review.status === "changed" ? "Текст и сохранённый разбор расходятся." : "Для этого письма нет разбора.";
+      card.appendChild(el("p", "warn", reason + " Обновите черновик перед одобрением."));
+      return;
+    }
+    if (review.below_threshold) {
+      card.appendChild(el("p", "warn", "Оценка ниже текущего порога отбора. Пересмотрите требования вакансии."));
+    }
+    const detail = el("details", "review");
+    detail.appendChild(el("summary", "", "Факты в письме · " + review.evidence.length +
+      "   /   Вопросы для проверки · " + review.gaps.length));
+    detail.appendChild(el("p", "note", "Источники указаны в профиле. Сервис не проверял их у работодателя или на площадке."));
+    const facts = el("ol");
+    if (review.evidence.length > 1) {
+      detail.appendChild(el("p", "", "Снимите отметку, чтобы убрать пример из письма. Затем сохраните выбор."));
+    }
+    review.evidence.forEach((fact) => {
+      const entry = el("li");
+      const label = el("label");
+      if (review.evidence.length > 1) {
+        const check = el("input");
+        check.type = "checkbox";
+        check.checked = true;
+        check.value = fact.fact_id;
+        check.addEventListener("change", () => {
+          const kept = Array.from(facts.querySelectorAll("input:checked"), (node) => node.value);
+          onChange(kept.length === review.evidence.length ? null : kept);
+        });
+        label.appendChild(check);
+      }
+      label.appendChild(el("strong", "", fact.criteria.join(" · ")));
+      entry.appendChild(label);
+      entry.appendChild(el("p", "", fact.exact_claim));
+      entry.appendChild(el("p", "note", fact.personal_role || "Личная роль не указана. Уточните свой вклад."));
+      entry.appendChild(el("span", "meta", (sourceLabels[fact.verification_status] || "Метка профиля") + " · " + fact.fact_id));
+      facts.appendChild(entry);
+    });
+    detail.appendChild(facts);
+    if (review.gaps.length) {
+      detail.appendChild(el("h3", "", "Что уточнить до отклика"));
+      const gaps = el("ul");
+      review.gaps.forEach((gap) => {
+        const entry = el("li");
+        const status = gap.verdict === "partially" ? "Есть смежный опыт" : "Пример не найден";
+        entry.appendChild(el("span", "chip warn", status));
+        entry.appendChild(el("span", "", " " + gap.criterion_text + (gap.is_mandatory ? " (обязательно)" : "")));
+        gaps.appendChild(entry);
+      });
+      detail.appendChild(gaps);
+    }
+    card.appendChild(detail);
+  }
+
   function renderQueue(state) {
     const remBox = document.getElementById("reminders-box");
     remBox.textContent = "";
@@ -310,30 +384,57 @@ _DASHBOARD_JS: Final = """(() => {
     items.forEach((it) => {
       const card = el("div", "card");
       const employer = it.employer_name ? " · " + it.employer_name : "";
-      card.appendChild(el("h3", "", it.vacancy_id + " — " + (it.title || it.employer_id) + employer));
-      const styleInfo = it.letter_style ? " · style=" + it.letter_style : "";
-      const charsInfo = it.cover_letter ? " · " + it.cover_letter.length + " симв." : "";
-      card.appendChild(el("div", "meta", it.state + " · slot=" + (it.resume_id || "-") + styleInfo + " · T1=" + (it.tier1_score ?? "-") + " · Judge=" + (it.judge_score ?? "-") + charsInfo));
+      card.appendChild(el("h3", "", (it.title || it.vacancy_id) + employer));
+      const stage = { AWAITING_APPROVAL: "На проверке", APPROVED: "Одобрено", PAUSED_HUMAN_ACTION: "Нужно ваше решение" };
+      const score = it.judge_score == null ? "" : " · Локальная оценка " + Math.round(it.judge_score * 100) + " из 100";
+      const format = { concise_star: "Короткое письмо", osint_problem_fit: "С вопросом о задаче", direct_tech_bullets: "Примеры из резюме" };
+      const style = it.cover_letter ? " · " + (format[it.letter_style] || "Письмо") : "";
+      card.appendChild(el("div", "note", stage[it.state] + style + score + " · " + it.vacancy_id));
       if (it.pause_reason) card.appendChild(el("div", "chip warn", it.pause_reason));
-      if (it.cover_letter) card.appendChild(el("pre", "", it.cover_letter));
+      if (it.cover_letter) {
+        card.appendChild(el("pre", "letter", it.cover_letter));
+        if (it.cover_letter.includes("[Ваше имя]")) {
+          card.appendChild(el("p", "warn", "Перед отправкой замените подпись «[Ваше имя]»."));
+        }
+      }
       const row = el("div", "row");
+      const bCopy = el("button", "sm", "Копировать письмо");
       if (it.state === "AWAITING_APPROVAL") {
         const bDraft = el("button", "primary", "Одобрить черновик");
+        bDraft.disabled = it.review.status !== "ready";
         bDraft.addEventListener("click", async () => {
+          bDraft.disabled = true;
           try {
-            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", { approve_only: true });
-            setStatus("Черновик одобрен (квота не списана): " + r.vacancy_id + " -> " + r.state, "ok");
+            await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", { revision: it.review.revision });
+            setStatus("Черновик одобрен. Подтвердите отправку после отклика на hh.ru.", "ok");
             await refresh();
-          } catch (e) { setStatus("Ошибка одобрения: " + e.message, "err"); }
+          } catch (e) { setStatus(e.message, "err"); bDraft.disabled = false; }
         });
         row.appendChild(bDraft);
-        const bRedraft = el("button", "sm", "Перегенерировать");
+        const bRedraft = el("button", "sm", "Обновить черновик");
+        let selected = null;
+        renderReview(card, it.review, (kept) => {
+          selected = kept;
+          bDraft.disabled = kept !== null;
+          bCopy.disabled = kept !== null;
+          bRedraft.disabled = kept !== null && kept.length === 0;
+          bRedraft.textContent = kept === null ? "Обновить черновик" :
+            kept.length ? "Сохранить выбор" : "Выберите хотя бы один пример";
+        });
         bRedraft.addEventListener("click", async () => {
           try {
-            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/redraft", {});
-            setStatus("Черновик перегенерирован: " + r.vacancy_id + " (" + (r.letter_style || "-") + ")", "ok");
+            bRedraft.disabled = true;
+            bDraft.disabled = true;
+            const request = selected === null ? { revision: it.review.revision, reselect_slot: it.review.status === "profile_changed" } :
+              { fact_ids: selected, revision: it.review.revision };
+            await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/redraft", request);
+            setStatus("Черновик обновлён. Сверьте факты перед одобрением.", "ok");
             await refresh();
-          } catch (e) { setStatus("Ошибка перегенерации: " + e.message, "err"); }
+          } catch (e) {
+            setStatus(e.message, "err");
+            bRedraft.disabled = false;
+            bDraft.disabled = it.review.status !== "ready" || selected !== null;
+          }
         });
         row.appendChild(bRedraft);
       }
@@ -349,7 +450,7 @@ _DASHBOARD_JS: Final = """(() => {
         row.appendChild(bConf);
       }
       if (it.cover_letter) {
-        const bCopy = el("button", "sm", "Копировать письмо");
+        bCopy.disabled = it.state === "AWAITING_APPROVAL" && it.review.status !== "ready";
         bCopy.addEventListener("click", async () => {
           try {
             await navigator.clipboard.writeText(it.cover_letter);
@@ -1031,7 +1132,6 @@ class _DashboardRuntime:
             batch_limiter=BatchLimiter(self.policy.batch_size),
             work_window=WorkWindow(self.policy.work_window_start_hour, self.policy.work_window_end_hour),
             pacer=pacer,
-            osint_engine=EmployerOSINTEngine(),
             bandit_router=ThompsonSamplingRouter(),
             mandate_authority=self.mandate_authority,
             enable_notary_gate=True,
@@ -1069,6 +1169,7 @@ class _DashboardRuntime:
                             "tier1_score": rec.tier1_score,
                             "judge_score": rec.judge_score,
                             "cover_letter": rec.cover_letter,
+                            "review": review_draft(rec, self.profile),
                             "pause_reason": rec.pause_reason,
                         }
                     )
@@ -1742,22 +1843,17 @@ def _make_handler(
 
                 if path.startswith("/api/applications/") and path.endswith("/approve"):
                     vid = unquote(path[len("/api/applications/") : -len("/approve")]).strip()
-                    approve_only = bool(body.get("approve_only", False))
+                    if body.get("approve_only", True) is not True:
+                        self._send_json(400, {"error": "После ручной отправки используйте confirm-sent."})
+                        return
+                    revision = body.get("revision")
+                    if not isinstance(revision, str) or not revision:
+                        self._send_json(428, {"error": "Обновите очередь и передайте версию проверенного письма."})
+                        return
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                        rec = repo.get_application(vid)
-                        if rec is None or not rec.cover_letter:
-                            self._send_json(404, {"error": f"Draft not found for {vid}"})
-                            return
-                        mandate = runtime.mandate_authority.issue(
-                            vid,
-                            rec.resume_id or runtime.profile.resume_slots[0].resume_id,
-                            rec.cover_letter,
+                        updated = runtime._build_pipeline(repo).approve_draft(
+                            vid, profile=runtime.profile, expected_revision=revision,
                         )
-                        pipe = runtime._build_pipeline(repo)
-                        if approve_only:
-                            updated = pipe.approve_draft(vid, mandate=mandate)
-                        else:
-                            updated = pipe.approve_and_submit(vid, mandate=mandate)
                     self._send_json(200, {"vacancy_id": updated.vacancy_id, "state": updated.state.value})
                     return
 
@@ -1771,7 +1867,15 @@ def _make_handler(
                 if path.startswith("/api/applications/") and path.endswith("/redraft"):
                     vid = unquote(path[len("/api/applications/") : -len("/redraft")]).strip()
                     req_style = str(body.get("letter_style") or "").strip() or None
-                    reselect_slot = bool(body.get("reselect_slot", False))
+                    reselect_slot = body.get("reselect_slot", False)
+                    if not isinstance(reselect_slot, bool):
+                        raise ValueError("reselect_slot должен быть логическим значением.")
+                    selected = None
+                    if "fact_ids" in body:
+                        ids = body["fact_ids"]
+                        if not isinstance(ids, list) or not all(isinstance(fid, str) for fid in ids):
+                            raise ValueError("fact_ids должен быть списком идентификаторов.")
+                        selected = frozenset(ids)
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                         vac = repo.get_vacancy(vid)
                         if vac is None:
@@ -1782,6 +1886,8 @@ def _make_handler(
                             runtime.profile,
                             letter_style=req_style,
                             reselect_slot=reselect_slot,
+                            selected_fact_ids=selected,
+                            expected_revision=body.get("revision"),
                         )
                     self._send_json(
                         200,
@@ -1892,7 +1998,7 @@ def _make_handler(
                 self._send_json(404, {"error": "Resource not found"})
             except (MandateError, SecurityViolationError) as exc:
                 self._send_json(403, {"error": str(exc)})
-            except IllegalStateTransitionError as exc:
+            except (DraftChangedError, IllegalStateTransitionError) as exc:
                 self._send_json(409, {"error": str(exc)})
             except (ValueError, HHAgentError) as exc:
                 self._send_json(400, {"error": str(exc)})
