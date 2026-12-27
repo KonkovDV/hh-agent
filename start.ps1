@@ -1,37 +1,31 @@
-# One-click local launcher for hh-agent v1.0.0 (Web Control Center + MCP).
-# PowerShell: .\start.ps1  (optional: -SeedDemo, -NoBrowser)
-# Explorer: double-click start.bat
 param(
     [switch]$SeedDemo,
     [switch]$NoBrowser,
-    [int]$Port = 8787
+    [ValidateRange(1, 65535)][int]$Port = 8787,
+    [switch]$CheckOnly,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$DoctorArgs
 )
 $ErrorActionPreference = "Stop"
-Set-Location -LiteralPath $PSScriptRoot
-
-$venvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-if (-not (Test-Path -LiteralPath $venvPython)) {
-    Write-Host "Creating .venv (Python 3.12+)..."
-    python -m venv .venv
-    & $venvPython -m pip install -e . --no-deps
+$launcher = Join-Path $PSScriptRoot "scripts\launch.py"
+$arguments = @("-X", "utf8", "-B", $launcher, "--port", "$Port")
+if ($SeedDemo) { $arguments += "--demo" }
+if ($CheckOnly) {
+    $arguments += "--check"
+    $arguments += $DoctorArgs
+} elseif ($DoctorArgs) {
+    throw "Unknown option. Use -SeedDemo, -NoBrowser or -Port."
+} elseif (-not $NoBrowser) {
+    $arguments += "--open-browser"
 }
 
-& $venvPython -m hh_agent init
-$policyPath = "config/config.local.toml"
-$profilePath = "data/private/candidate_profile.json"
-$dbPath = "outputs/hh_agent.db"
-
-if ($SeedDemo -and -not (Test-Path -LiteralPath $dbPath)) {
-    Write-Host "Seeding local demo database..."
-    & $venvPython -m hh_agent demo --policy $policyPath --profile $profilePath --db $dbPath --review-dir outputs/review_queue
+$venv = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (Test-Path -LiteralPath $venv -PathType Leaf) {
+    & $venv @arguments
+} elseif (Get-Command py.exe -ErrorAction SilentlyContinue) {
+    & py.exe -3 @arguments
+} elseif (Get-Command python.exe -ErrorAction SilentlyContinue) {
+    & python.exe @arguments
+} else {
+    throw "Install Python 3.12 or later and restart this script."
 }
-
-& $venvPython -m hh_agent doctor --policy $policyPath --profile $profilePath --db $dbPath
-
-$serveArgs = @("-m", "hh_agent", "serve", "--host", "127.0.0.1", "--port", "$Port", "--policy", $policyPath, "--profile", $profilePath, "--db", $dbPath, "--with-mcp")
-if (-not $NoBrowser) {
-    $serveArgs += "--open-browser"
-}
-Write-Host "Starting hh-agent Control Center at http://127.0.0.1:$Port/ (MCP: /mcp)"
-& $venvPython @serveArgs
 exit $LASTEXITCODE

@@ -1,0 +1,12 @@
+# Keep private data and local overrides out of the build context.
+**
+!pyproject.toml
+!README.md
+!LICENSE
+!deploy/Dockerfile
+!src/hh_agent/**/*.py
+!src/hh_agent/py.typed
+!src/hh_agent/data/tech_taxonomy.json
+!config/config.example.toml
+!config/policy.example.json
+!data/fixtures/*.json

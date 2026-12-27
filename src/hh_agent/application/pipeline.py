@@ -213,38 +213,16 @@ class ApplicationPipeline:
         draft: ApplicationDraft,
         report: JudgeReport,
         ref_now: datetime,
-        manual_approval: bool = False,
     ) -> PipelineItemResult:
         ts = ref_now.timestamp()
-
-        if not self.policy.enable_real_apply:
-            _, artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
-            record.review_artifact_path = artifact_path
-            cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-            self._record_transition(
-                record,
-                ApplicationState.AWAITING_APPROVAL,
-                "REAL_APPLY_GUARD_OFF",
-                now=ref_now,
-                cooldown=(vacancy.employer_id, vacancy.vacancy_id, cd_until, "AWAITING_APPROVAL_EMPLOYER_GUARD"),
-            )
-            if self.holding_resolver is not None:
-                hkey = self.holding_resolver.resolve_holding(vacancy.employer_id, vacancy.employer_name)
-                if hkey != vacancy.employer_id:
-                    self.repository.set_employer_cooldown(
-                        hkey, vacancy.vacancy_id, cd_until, reason="AWAITING_APPROVAL_EMPLOYER_GUARD"
-                    )
-            return PipelineItemResult(
-                vacancy_id=vacancy.vacancy_id,
-                title=vacancy.title,
-                employer_name=vacancy.employer_name,
-                state=record.state,
-                resume_id=draft.resume_id,
-                tier1_score=record.tier1_score,
-                judge_score=report.deterministic_score,
-                reason="REAL_APPLY_GUARD_OFF",
-                artifact_path=artifact_path,
-            )
+        if not (
+            self.policy.mode is ExecutionMode.AUTO
+            and self.policy.enable_real_apply
+            and self.policy.auto_apply_enabled
+            and report.deterministic_score >= self.policy.auto_min_score
+            and not getattr(self.submitter, "requires_manual_submission", False)
+        ):
+            raise HumanInterventionRequired("AUTO_GUARDS_OFF", vacancy_id=vacancy.vacancy_id)
 
         tz = timezone(timedelta(hours=self.policy.timezone_offset_hours))
         if self.work_window is not None and not self.work_window.contains(ref_now.astimezone(tz)):
@@ -305,7 +283,8 @@ class ApplicationPipeline:
         self._record_transition(
             record,
             ApplicationState.APPROVED,
-            "HUMAN_APPROVED" if manual_approval else "AUTO_APPROVED_BY_POLICY",
+            "AUTO_APPROVED_BY_POLICY",
+            now=ref_now,
         )
 
         try:
@@ -414,12 +393,6 @@ class ApplicationPipeline:
             reason=record.pause_reason or report.bucket.value,
             artifact_path=record.review_artifact_path,
         )
-
-    def _effective_mode(self) -> ExecutionMode:
-        # Обратная совместимость: если старые конфиги явно передали require_hitl_approval=False без смены mode
-        if not self.policy.require_hitl_approval and self.policy.mode is ExecutionMode.APPROVAL:
-            return ExecutionMode.AUTO
-        return self.policy.mode
 
     def process_vacancy(
         self,
@@ -640,7 +613,7 @@ class ApplicationPipeline:
                 reason=reason,
             )
 
-        # 5b. Независимый Red-Team Veto Gate (Palermo из GPTHEIST)
+        # 5b. Проверка перед постановкой в очередь
         if self.policy.enable_palermo_veto:
             veto = self.veto_gate.inspect(vacancy, draft, report, now=ref_now)
             if not veto.allowed:
@@ -663,7 +636,7 @@ class ApplicationPipeline:
                     reason=reason,
                 )
 
-        # 5c. Независимый fail-closed Notary Gate (SynAPS-RepairFlow + AeroBIM OFF == ON)
+        # 5c. Независимая проверка пакета
         if self.enable_notary_gate:
             notary_policy = (
                 dataclasses.replace(self.policy, mode=ExecutionMode.APPROVAL)
@@ -697,7 +670,7 @@ class ApplicationPipeline:
                     reason=reason,
                 )
 
-        mode = self._effective_mode()
+        mode = self.policy.mode
 
         # 6a. Режим DRY_RUN — только превью, никаких побочных эффектов
         if mode is ExecutionMode.DRY_RUN:
@@ -714,21 +687,23 @@ class ApplicationPipeline:
                 reason="DRY_RUN",
             )
 
-        # 6b. Режим APPROVAL, скор ниже порога или Selective Abstention (пограничная неопределённость)
-        abstain_hitl = bool(report.abstain_borderline)
-        needs_approval = (
+        # Канал уведомлений может одобрить черновик только после его записи в очередь.
+        abstain_hitl = report.abstain_borderline
+        guards_off = mode is ExecutionMode.AUTO and not (
+            self.policy.enable_real_apply and self.policy.auto_apply_enabled
+        )
+        if (
             mode is ExecutionMode.APPROVAL
+            or guards_off
+            or getattr(self.submitter, "requires_manual_submission", False)
             or report.deterministic_score < self.policy.auto_min_score
             or abstain_hitl
-        )
-        if needs_approval:
-            hitl_reason = "ABSTAIN_BORDERLINE_UNCERTAINTY" if abstain_hitl else report.bucket.value
-            if self.notifier is not None:
-                self.notifier.preview(vacancy, report.deterministic_score, draft.cover_letter)
-                if not abstain_hitl and self.notifier.request_approval(
-                    vacancy, report.deterministic_score, draft.cover_letter
-                ):
-                    return self._send_guarded(record, vacancy, draft, report, ref_now, manual_approval=True)
+        ):
+            reason = "HITL_QUEUE_READY"
+            if abstain_hitl:
+                reason = "ABSTAIN_BORDERLINE_UNCERTAINTY"
+            elif guards_off:
+                reason = "AUTO_GUARDS_OFF"
             try:
                 _, artifact_path = self.submitter.prepare_or_submit(
                     vacancy, draft, report, approve=False
@@ -751,7 +726,7 @@ class ApplicationPipeline:
             self._record_transition(
                 record,
                 ApplicationState.AWAITING_APPROVAL,
-                "ABSTAIN_BORDERLINE_UNCERTAINTY" if abstain_hitl else "HITL_QUEUE_READY",
+                reason,
                 now=ref_now,
                 cooldown=(vacancy.employer_id, vacancy.vacancy_id, cd_until, "AWAITING_APPROVAL_EMPLOYER_GUARD"),
             )
@@ -761,31 +736,13 @@ class ApplicationPipeline:
                     self.repository.set_employer_cooldown(
                         hkey, vacancy.vacancy_id, cd_until, reason="AWAITING_APPROVAL_EMPLOYER_GUARD"
                     )
-            return PipelineItemResult(
-                vacancy_id=vacancy.vacancy_id,
-                title=vacancy.title,
-                employer_name=vacancy.employer_name,
-                state=record.state,
-                resume_id=slot.resume_id,
-                tier1_score=t1.score,
-                judge_score=report.deterministic_score,
-                reason=hitl_reason,
-                artifact_path=artifact_path,
-            )
-
-        # 6c. Режим AUTO — требует ОБА guard-флага (enable_real_apply И auto_apply_enabled)
-        if not (self.policy.enable_real_apply and self.policy.auto_apply_enabled):
             if self.notifier is not None:
                 self.notifier.preview(vacancy, report.deterministic_score, draft.cover_letter)
-            _, artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
-            record.review_artifact_path = artifact_path
-            self._record_transition(record, ApplicationState.AWAITING_APPROVAL, "AUTO_GUARDS_OFF")
-            self.repository.set_employer_cooldown(
-                vacancy.employer_id,
-                vacancy.vacancy_id,
-                ref_now + timedelta(days=self.policy.employer_cooldown_days),
-                reason="AWAITING_APPROVAL_EMPLOYER_GUARD",
-            )
+                if not abstain_hitl and self.notifier.request_approval(
+                    vacancy, report.deterministic_score, draft.cover_letter
+                ):
+                    record = self.approve_draft(vacancy.vacancy_id, now=ref_now)
+                    reason = "HUMAN_APPROVED"
             return PipelineItemResult(
                 vacancy_id=vacancy.vacancy_id,
                 title=vacancy.title,
@@ -794,11 +751,11 @@ class ApplicationPipeline:
                 resume_id=slot.resume_id,
                 tier1_score=t1.score,
                 judge_score=report.deterministic_score,
-                reason="AUTO_GUARDS_OFF",
+                reason=report.bucket.value if reason == "HITL_QUEUE_READY" else reason,
                 artifact_path=artifact_path,
             )
 
-        return self._send_guarded(record, vacancy, draft, report, ref_now, manual_approval=False)
+        return self._send_guarded(record, vacancy, draft, report, ref_now)
 
     def run_batch(
         self,

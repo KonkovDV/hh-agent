@@ -2,7 +2,7 @@
 
 [README](README.md) · [English](README.en.md) · [Карта документов](docs/README.md) · [ADR](docs/adr/README.md) · [Границы](LIMITS.md)
 
-Короткая карта слоёв, границ доверия и потоков данных `hh-agent v1.6.0` (чистый Python 3.12+ stdlib, `dependencies = []`, `mypy --strict`, PEP 561 `py.typed`, dual-agent `Antigravity` + `ChatGPT Codex CLI`).
+CLI, веб-панель и бот работают с общими правилами проверки. Доменная модель отделена от хранения, сетевых адаптеров и вывода результатов.
 
 ## Слои (гексагональная архитектура)
 
@@ -38,11 +38,17 @@ flowchart LR
     SUB -->|"WEB outcome + letter_style arm"| BAN["VIEWED / CHAT / INVITED / REJECTED"]
 ```
 
-## Единые источники правды
+Локальный `HITLAssistedSubmitter` записывает файлы и всегда возвращает `submitted_now=False`. Встроенные интерфейсы используют его и при `mode=auto`. Отметка `SUBMITTED` фиксирует сообщение пользователя об отправке.
+
+## Происхождение данных
+
+`import-resume` помечает извлечённые фразы как `self_declared`. Адаптер резюме сохраняет `fact_id`, `exact_claim`, `role_title` и `verification_status` при сортировке. Панель показывает источник отдельно от итогового файла. Экспорт утверждений содержит локальный хеш без подписи издателя.
+
+## Где определены правила
 
 - **Версия пакета:** `src/hh_agent/__init__.py` (`__version__`), синхронно с `pyproject.toml`, `mcp_server.py` (`serverInfo.version`) и `CITATION.cff` (`scripts/lint_claims.py`).
 - **Правила профиля:** `src/hh_agent/domain/profile_rules.py` (используют одновременно `UnifiedProfileAuditor` и `HH8ReaderDigitalTwin`).
 - **Таксономия технологий:** `src/hh_agent/data/tech_taxonomy.json` (`TECH_DOMAINS`, `KNOWN_TECH_TERMS`, `SYNONYM_MAP`).
 - **HTTP-логика `/mcp`:** `src/hh_agent/interfaces/mcp_http.py` (`handle_mcp_http_post`, `handle_mcp_http_delete`).
 - **`.env` парсинг и постоянное сравнение строк:** `runtime_config.parse_dotenv_lines` и `safety.mandate_outbox.safe_equal_str`.
-- **Подтверждённые свойства:** [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) (`C-01`–`C-110`).
+- [Реестр проверок](CLAIMS_REGISTRY.md).

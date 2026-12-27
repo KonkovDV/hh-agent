@@ -141,7 +141,7 @@ def verify_application_package(
                 )
             )
 
-        if (v.has_test and policy.pause_on_test) or (v.response_url and policy.pause_on_external_url):
+        if v.has_test or v.response_url:
             hitl_required = True
             violations.append(
                 NotaryViolation(

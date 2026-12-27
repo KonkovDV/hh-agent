@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 import hh_agent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +65,24 @@ def test_build_and_verify_github_pages_site(tmp_path: Path) -> None:
     assert summary["version"] == hh_agent.__version__
     assert verify_site.verify_site(site_out) == []
     assert lint_claims.main([str(site_out)]) == 0
+
+
+def test_site_build_refuses_to_remove_unrelated_files(tmp_path: Path) -> None:
+    build_site = _load_script("build_site")
+    private = tmp_path / "notes.txt"
+    private.write_text("keep", encoding="utf-8")
+    with pytest.raises(ValueError, match="пустой каталог"):
+        build_site.build_site(tmp_path)
+    assert private.read_text(encoding="utf-8") == "keep"
+
+    target = tmp_path / "site"
+    build_site.build_site(target)
+    build_site.build_site(target)
+    notes = target / "demo" / "notes.txt"
+    notes.write_text("keep", encoding="utf-8")
+    with pytest.raises(ValueError, match="посторонний файл"):
+        build_site.build_site(target)
+    assert notes.read_text(encoding="utf-8") == "keep"
 
 
 def test_workflow_actions_are_sha_pinned() -> None:

@@ -949,6 +949,8 @@ class HH8ReaderDigitalTwin:
         matched_ids: list[str] = []
 
         for ev in slot_variants:
+            if not ev.start_date:
+                continue
             start = _parse_ym_date(ev.start_date, today)
             end = _parse_ym_date(ev.end_date, today)
             all_intervals.append((start, end))

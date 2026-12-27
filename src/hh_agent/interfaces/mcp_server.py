@@ -59,7 +59,7 @@ from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.safety.notary import verify_application_package
 
 from .attestation_export import build_sarif_report
-from .protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle
+from .protocol_2027 import build_a2a_agent_card, build_public_claim_summary, redact_public_fields
 
 DEFAULT_MCP_PROTOCOL_VERSION: Final = "2025-11-25"
 SUPPORTED_MCP_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
@@ -124,8 +124,8 @@ _STATIC_RESOURCES: Final[tuple[dict[str, str], ...]] = (
     },
     {
         "uri": "hh-agent://a2a/agent-card",
-        "name": "Zero-PII A2A Agent Card & W3C VC 2.0 Bundle",
-        "description": "Карточка кандидата-агента и перечень проверяемых утверждений без ПДн.",
+        "name": "A2A Agent Card and claim counts",
+        "description": "Карточка агента и число записей по источникам без текста фактов.",
         "mimeType": "application/json",
     },
     {
@@ -654,7 +654,7 @@ class MCPToolRegistry:
                 "facts_count": len(profile.evidence_facts),
                 "zero_pii": True,
             }
-            return "application/json", json.dumps(payload, ensure_ascii=False, indent=2)
+            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
 
         if uri == "hh-agent://policy/current":
             pol = self.policy
@@ -674,15 +674,11 @@ class MCPToolRegistry:
                 "data_retention_days": pol.data_retention_days,
                 "enable_palermo_veto": pol.enable_palermo_veto,
             }
-            return "application/json", json.dumps(payload, ensure_ascii=False, indent=2)
+            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
 
         if uri == "hh-agent://a2a/agent-card":
-            profile = self._require_profile()
-            payload = {
-                "agentCard": build_a2a_agent_card(profile, self.policy),
-                "verifiableCredentials": build_vc_claim_bundle(profile),
-            }
-            return "application/json", json.dumps(payload, ensure_ascii=False, indent=2)
+            payload = self._tool_export_a2a_agent_card({})
+            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
 
         if uri == "hh-agent://funnel/stats":
             if not self.db_path or not Path(self.db_path).exists():
@@ -703,7 +699,7 @@ class MCPToolRegistry:
                 "columns": {k: [asdict(c) for c in v] for k, v in board.columns.items()},
                 "reminders": [asdict(r) for r in board.reminders],
             }
-            return "application/json", json.dumps(payload, ensure_ascii=False, indent=2)
+            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
 
         if uri == "hh-agent://governance/limits":
             limits_path = Path(__file__).resolve().parents[3] / "LIMITS.md"
@@ -735,7 +731,7 @@ class MCPToolRegistry:
                 ],
                 "zero_pii": True,
             }
-            return "application/json", json.dumps(payload, ensure_ascii=False, indent=2)
+            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
 
         raise LookupError(f"Resource not found: {uri}")
 
@@ -989,7 +985,7 @@ class MCPToolRegistry:
         profile = self._require_profile()
         return {
             "agentCard": build_a2a_agent_card(profile, self.policy),
-            "verifiableCredentials": build_vc_claim_bundle(profile),
+            "verifiableCredentials": build_public_claim_summary(profile),
         }
 
     def _tool_plan_daily_portfolio(self, args: dict[str, Any]) -> dict[str, Any]:

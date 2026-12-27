@@ -25,12 +25,16 @@ _site/
 *.db-shm
 *.sqlite
 *.sqlite3
+*.sqlite*-wal
+*.sqlite*-shm
+*.db-journal
 *.sarif
 *.sarif.json
 
 # Secrets & local overrides
 .env
-.env.local
+.env.*
+!.env.example
 config/config.local.toml
 config/policy.local.json
 data/private/

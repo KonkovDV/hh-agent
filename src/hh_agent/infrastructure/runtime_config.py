@@ -211,7 +211,7 @@ def _import_from_hh_json(data: dict[str, Any], *, candidate_id: str) -> Candidat
     full_name = f"{first} {last}".strip() or str(data.get("full_name") or "Кандидат")
     title = str(data.get("title") or "Специалист").strip()
     area_obj = data.get("area")
-    city = str(area_obj.get("name") if isinstance(area_obj, dict) else area_obj or "Москва").strip()
+    city = str((area_obj.get("name") if isinstance(area_obj, dict) else area_obj) or "").strip()
 
     skills_raw = data.get("skill_set") or data.get("key_skills") or []
     skills = tuple(
@@ -236,9 +236,9 @@ def _import_from_hh_json(data: dict[str, Any], *, candidate_id: str) -> Candidat
         if not isinstance(exp, dict):
             continue
         vid = f"exp_imp_{idx}"
-        company = str(exp.get("company") or "Компания").strip()
-        pos = str(exp.get("position") or title).strip()
-        start = str(exp.get("start") or "2023-01-01")
+        company = str(exp.get("company") or "").strip()
+        pos = str(exp.get("position") or "").strip()
+        start = str(exp.get("start") or "")
         end = str(exp["end"]) if exp.get("end") else None
         variants.append(
             ExperienceVariant(
@@ -269,18 +269,6 @@ def _import_from_hh_json(data: dict[str, Any], *, candidate_id: str) -> Candidat
                 )
             )
 
-    if not variants:
-        variants.append(
-            ExperienceVariant(
-                variant_id="exp_imp_1",
-                company="Текущий опыт",
-                role_title=title,
-                version_label="imported",
-                start_date="2023-01-01",
-                end_date=None,
-            )
-        )
-
     slot = ResumeSlot(
         resume_id="res_imported_main",
         title=title,
@@ -288,7 +276,7 @@ def _import_from_hh_json(data: dict[str, Any], *, candidate_id: str) -> Candidat
         visible_to_all=True,
         experience_variant_ids=tuple(v.variant_id for v in variants),
         key_skills=skills,
-        work_format="remote",
+        work_format="",
         desired_salary_rub=desired_salary,
         updated_at=datetime.now(UTC),
     )
@@ -356,7 +344,7 @@ def import_resume_text_to_profile(
             title = head[:80] or title
 
     city_match = _CITY_LINE_RE.search(raw)
-    city = city_match.group(1).strip() if city_match else "Москва"
+    city = city_match.group(1).strip() if city_match else ""
     years_match = _YEARS_RE.search(raw)
     years = float(years_match.group(1).replace(",", ".")) if years_match else 0.0
     salary_match = _SALARY_LINE_RE.search(raw)
@@ -382,10 +370,10 @@ def import_resume_text_to_profile(
 
     variant = ExperienceVariant(
         variant_id="exp_imp_1",
-        company="Импортированный опыт",
-        role_title=title,
+        company="",
+        role_title="",
         version_label="imported",
-        start_date="2023-01-01",
+        start_date="",
         end_date=None,
         is_own_project=False,
     )
@@ -407,9 +395,9 @@ def import_resume_text_to_profile(
         title=title,
         professional_role=title,
         visible_to_all=True,
-        experience_variant_ids=(variant.variant_id,),
+        experience_variant_ids=(variant.variant_id,) if facts else (),
         key_skills=skills,
-        work_format="remote",
+        work_format="",
         desired_salary_rub=desired_salary,
         updated_at=datetime.now(UTC),
     )
@@ -425,7 +413,7 @@ def import_resume_text_to_profile(
         total_years_experience=years,
         gosuslugi_verified=False,
         verified_skills=(),
-        experience_variants=(variant,),
+        experience_variants=(variant,) if facts else (),
         resume_slots=(slot,),
         evidence_facts=facts,
     )

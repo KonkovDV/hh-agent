@@ -1,16 +1,23 @@
-# История изменений (`CHANGELOG.md`)
+# История изменений
 
-Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
+## До следующего релиза
+
+- Локальный запуск из исходников больше не требует установки пакетов. Учебная база отделена от рабочей. Проверка профиля и журнала доступна без сетевых запросов.
+- Создание карточки не отмечает отклик отправленным. В Telegram команды `/approve` и `/sent` разделены. Веб-панель теперь предлагает подтверждение отправки только после одобрения.
+- Политика отклоняет строковые флаги и отключение пауз при тестах или внешних ссылках. `run --live` использует текущие дату и время.
+- Исправлена потеря должностей и описаний опыта в LaTeX и JSON Resume. Выбор контактов распространяется на HTML. При импорте удалены подставные город, дата начала работы и работодатель.
+- В разделе «Резюме» видны исходные факты и их метки. Экспорт утверждений помечен как неподписанный.
+- Для Docker ограничен контекст сборки. Локальные настройки исключены из образа. Исправлены пути для запуска без прав администратора.
 
 ## [1.6.0] — 2026-12-27
 
-### Добавлено (двухагентный контур Antigravity + ChatGPT Codex CLI и SOTA-бенчмарки)
+### Добавлено
 - **Интеграция `codex-live`:** добавлен профиль `hh-agent mcp-config --client codex-live` и готовый шаблон [`examples/mcp/codex_live_mcp.toml`](examples/mcp/codex_live_mcp.toml) для подключения ChatGPT Codex CLI к живому `hh-agent mcp-bridge` без хранения секретов.
 - **Мультидоменный синтетический корпус:** [`data/fixtures/sandbox_multidomain.json`](data/fixtures/sandbox_multidomain.json) (`30` синтетических вакансий в `6` доменах, включая `gross/net`, `NegEx`, омоглифы, `prompt injection`, `has_test`, внешний `response_url` и архив).
 - **Property-based, mock-HTTP и MCP-контракт тесты:** [`tests/test_properties_and_contracts_v160.py`](tests/test_properties_and_contracts_v160.py) (рандомизированные инварианты JCS/Merkle, Prefix Guard, PAVA, Conformal, НДФЛ, Bandit; локальный mock `/v1/chat/completions` и `OfficialHHApiClient`; контрактная проверка `24` MCP-инструментов, `6` Zero-PII ресурсов и `4` промптов).
 - **Гексагональная AST-проверка всех слоёв:** `test_hexagonal_layer_boundaries()` в `tests/test_compliance_ast.py`.
 - **CI Coverage Gate и Release Workflow:** `--cov-fail-under=82` в `.github/workflows/ci.yml` (Python 3.12) и `.github/workflows/release.yml` на теги `v*` (сборка + проверка `py.typed`/`tech_taxonomy.json` + `SHA256SUMS.txt` + `gh release create`).
-- **Документация:** [`docs/GLOSSARY.md`](docs/GLOSSARY.md), [`docs/19_DUAL_AGENT_ANTIGRAVITY_CODEX_AND_SOTA_BENCHMARKS_V160.md`](docs/19_DUAL_AGENT_ANTIGRAVITY_CODEX_AND_SOTA_BENCHMARKS_V160.md), утверждения `C-105`–`C-110`.
+- [Словарь](docs/GLOSSARY.md) и [сравнение ранжирования на учебных данных](docs/evaluation.md).
 
 ### Изменено
 - Унифицированы дефолты CLI (`DEFAULT_POLICY_PATH = "config/config.example.toml"`, `DEFAULT_DB_PATH = "outputs/hh_agent.db"`, `DEFAULT_DEMO_DB_PATH = "outputs/demo.db"`).
@@ -18,7 +25,7 @@
 
 ## [1.5.0] — 2026-12-27
 
-### Исправлено (глубокий аудит и независимый прогон Codex CLI `gpt-6-luna` MAX)
+### Исправлено
 - **`A-01` / `S-10` (честная атрибуция бандита и миграция v2):** добавлена схема `PRAGMA user_version = 2` (`applications.letter_style`, `applications.bandit_pull_counted`); `ThompsonSamplingRouter.update_arm_incremental()` учитывает первый переход из `SUBMITTED` ровно один раз (`pull_already_counted`); Web UI обновляет реально сохранённую руку `rec.letter_style` атомарно.
 - **`A-02` (`upsert_vacancy`):** `ON CONFLICT(vacancy_id) DO UPDATE SET` обновляет `employer_id`, `employer_name`, `salary_currency`, `salary_gross` и `published_at`.
 - **`A-03` (единые правила профиля):** выделен чистый доменный модуль `src/hh_agent/domain/profile_rules.py`, используемый одновременно `UnifiedProfileAuditor` и `HH8ReaderDigitalTwin`.

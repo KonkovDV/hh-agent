@@ -1,14 +1,10 @@
-"""ZeroFabricationResumeAdapter и 10-балльный ATS Readiness Scorer (ядро «К Собесу!»).
-
-Переупаковывает ТОЛЬКО подтверждённый опыт кандидата (`EvidenceFact` и `all_known_skills()`)
-под конкретную вакансию без придумывания навыков и выдаёт одноколоночный print-ready
-Markdown/HTML для корректного парсинга корпоративными ATS.
-"""
+"""Адаптация резюме под вакансию и локальная оценка по пяти критериям."""
 
 from __future__ import annotations
 
 import html
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -22,6 +18,7 @@ from hh_agent.domain.models import (
 from hh_agent.domain.profile_rules import has_multi_role_title
 
 from .cover_letter import AI_SLOP_PHRASES
+from .market_intelligence import select_contact_scope
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE
 from .scoring import (
     KNOWN_TECH_TERMS,
@@ -81,6 +78,7 @@ class ZeroFabricationResumeAdapter:
         profile: CandidateProfile,
         *,
         slot: ResumeSlot | None = None,
+        contact_channels: Sequence[str] | None = None,
         now: datetime | None = None,
     ) -> AdaptedResumePackage:
         ref = now or utc_now()
@@ -133,6 +131,7 @@ class ZeroFabricationResumeAdapter:
             tailored_bullets.append(
                 {
                     "fact_id": fact.fact_id,
+                    "verification_status": fact.verification_status.value,
                     "company": ev.company if ev else "",
                     "role_title": ev.role_title if ev else "",
                     "exact_claim": fact.exact_claim,
@@ -164,12 +163,14 @@ class ZeroFabricationResumeAdapter:
                 seen_sk.add(sk)
         prioritized = prioritized[:20]
 
-        # 3. Краткое Summary (30-50 сек сканирования рекрутером)
-        top_skills_str = ", ".join(prioritized[:6]) if prioritized else chosen_slot.title
+        details = []
+        if profile.total_years_experience:
+            details.append(f"стаж в годах — {profile.total_years_experience:g}")
+        if chosen_slot.work_format:
+            details.append(chosen_slot.work_format)
         raw_summary = (
-            f"{chosen_slot.title} — опыт {profile.total_years_experience:g} лет ({profile.city}, формат: {chosen_slot.work_format}).",
-            f"Ключевой подтверждённый стек под вакансию: {top_skills_str}.",
-            f"Образование: {profile.education}." if profile.education else "",
+            " · ".join([chosen_slot.title, *details]),
+            f"Образование — {profile.education}" if profile.education else "",
         )
         summary_lines: tuple[str, ...] = tuple(line for line in raw_summary if line)
 
@@ -254,9 +255,10 @@ class ZeroFabricationResumeAdapter:
             warnings=tuple(warnings),
         )
 
-        # 6. Одноколоночные ATS-friendly Markdown и print-ready HTML
-        md = self._render_markdown(chosen_slot.title, profile, summary_lines, prioritized, tailored_bullets, ats)
-        ht = self._render_html(chosen_slot.title, profile, summary_lines, prioritized, tailored_bullets, ats)
+        contacts = select_contact_scope(profile, contact_channels)["contacts"]
+        contact_line = " · ".join(s for s in (profile.city, *contacts.values()) if s)
+        md = self._render_markdown(chosen_slot.title, profile, summary_lines, prioritized, tailored_bullets, contact_line)
+        ht = self._render_html(chosen_slot.title, profile, summary_lines, prioritized, tailored_bullets, contact_line)
 
         return AdaptedResumePackage(
             vacancy_id=vacancy.vacancy_id,
@@ -279,32 +281,26 @@ class ZeroFabricationResumeAdapter:
         summary_lines: tuple[str, ...],
         skills: list[str],
         bullets: list[dict[str, str]],
-        ats: ATSReadinessBreakdown,
+        contact_line: str,
     ) -> str:
         lines = [
             f"# {profile.full_name} — {title}",
             "",
-            f"{profile.city} | {profile.email} | {profile.phone} | {profile.telegram}",
+            contact_line,
             "",
-            "## Summary",
+            "## Профиль",
             *[f"- {s}" for s in summary_lines],
             "",
-            "## Key Skills",
+            "## Навыки",
             ", ".join(skills),
             "",
-            "## Experience & Verified Achievements (X-Y-Z)",
+            "## Опыт работы",
         ]
         for b in bullets:
-            hdr = f"**{b['role_title']} — {b['company']}**" if (b["role_title"] or b["company"]) else f"**Fact {b['fact_id']}**"
-            lines.append(f"- {hdr}: {b['exact_claim']} ({b['personal_role']})")
-        lines.extend(
-            [
-                "",
-                "## ATS Readiness",
-                f"- Total: `{ats.total_score_10:.2f}/10` (keywords={ats.keyword_coverage_10}, metrics={ats.metrics_xyz_10}, verbs={ats.action_verbs_10}, structure={ats.ats_structure_10}, naturalness={ats.human_naturalness_10})",
-                "",
-            ]
-        )
+            heading = " — ".join(s for s in (b["role_title"], b["company"]) if s)
+            prefix = f"**{heading}** — " if heading else ""
+            role = f" ({b['personal_role']})" if b["personal_role"] else ""
+            lines.append(f"- {prefix}{b['exact_claim']}{role}")
         return "\n".join(lines)
 
     @staticmethod
@@ -314,16 +310,17 @@ class ZeroFabricationResumeAdapter:
         summary_lines: tuple[str, ...],
         skills: list[str],
         bullets: list[dict[str, str]],
-        ats: ATSReadinessBreakdown,
+        contact_line: str,
     ) -> str:
         def esc(s: object) -> str:
             return html.escape(str(s), quote=True)
         sum_html = "".join(f"<li>{esc(s)}</li>" for s in summary_lines)
-        bullets_html = "".join(
-            f"<li><strong>{esc(b['role_title'])} — {esc(b['company'])}</strong>: "
-            f"{esc(b['exact_claim'])} <em>({esc(b['personal_role'])})</em></li>"
-            for b in bullets
-        )
+        items = []
+        for b in bullets:
+            heading = " — ".join(s for s in (b["role_title"], b["company"]) if s)
+            prefix = f"<strong>{esc(heading)}</strong> — " if heading else ""
+            role = f" <em>({esc(b['personal_role'])})</em>" if b["personal_role"] else ""
+            items.append(f"<li>{prefix}{esc(b['exact_claim'])}{role}</li>")
         return (
             "<!DOCTYPE html>\n<html lang=\"ru\"><head><meta charset=\"utf-8\">"
             f"<title>{esc(profile.full_name)} — {esc(title)}</title>"
@@ -334,10 +331,9 @@ class ZeroFabricationResumeAdapter:
             "@media print{body{margin:0;max-width:none;}}"
             "</style></head><body>"
             f"<h1>{esc(profile.full_name)}</h1>"
-            f"<p class=\"meta\">{esc(title)} · {esc(profile.city)} · {esc(profile.email)} · {esc(profile.phone)} · {esc(profile.telegram)}</p>"
-            f"<h2>Summary</h2><ul>{sum_html}</ul>"
-            f"<h2>Key Skills</h2><p>{esc(', '.join(skills))}</p>"
-            f"<h2>Experience &amp; Verified Achievements</h2><ul>{bullets_html}</ul>"
-            f"<h2>ATS Readiness</h2><p>{ats.total_score_10:.2f}/10 (verified zero-fabrication)</p>"
+            f"<p class=\"meta\">{esc(contact_line)}</p>"
+            f"<h2>Профиль</h2><ul>{sum_html}</ul>"
+            f"<h2>Навыки</h2><p>{esc(', '.join(skills))}</p>"
+            f"<h2>Опыт работы</h2><ul>{''.join(items)}</ul>"
             "</body></html>\n"
         )

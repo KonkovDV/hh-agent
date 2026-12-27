@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hh-agent"
 version = "1.6.0"
-description = "Комплаентный Personal Career OS и Co-Pilot для hh.ru на чистом Python 3.12+ stdlib (HITL, 8-Reader Twin, Zero-Fabrication ATS, 24 MCP-инструмента)"
+description = "Локальный помощник для поиска работы, подготовки резюме и учёта откликов на hh.ru"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

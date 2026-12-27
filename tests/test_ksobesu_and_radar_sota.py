@@ -41,7 +41,8 @@ def test_zero_fabrication_resume_adapter_scores_ats_and_exports_single_column() 
     assert pkg.ats_score.total_score_10 >= 6.5
     assert "Python" in pkg.prioritized_skills
     assert "<table" not in pkg.single_column_html.lower()
-    assert "## Experience & Verified Achievements" in pkg.single_column_markdown
+    assert "## Опыт работы" in pkg.single_column_markdown
+    assert all(b["exact_claim"] in pkg.single_column_markdown for b in pkg.tailored_bullets)
 
     # Вакансия с чужим стеком (PHP/Bitrix): навыки НЕ придумываются!
     php_vac = next(v for v in vacs if v.vacancy_id == "osint_php_noise")

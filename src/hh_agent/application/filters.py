@@ -83,10 +83,10 @@ class Tier0Filter:
             )
 
         # Ручные гейты hh.ru — не отбрасываем, а передаём человеку (HITL)
-        if vacancy.has_test and self.policy.pause_on_test:
+        if vacancy.has_test:
             return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "EMPLOYER_TEST_REQUIRED")
 
-        if vacancy.response_url and self.policy.pause_on_external_url:
+        if vacancy.response_url:
             return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "EXTERNAL_RESPONSE_URL")
 
         return Tier0Decision(True, None, "PASSED_TIER0")

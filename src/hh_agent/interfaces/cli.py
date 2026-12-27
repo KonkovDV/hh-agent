@@ -1,4 +1,4 @@
-"""CLI-интерфейс hh-agent: doctor, demo, queue, run, check-profile, eval-sandbox, chat-draft, stats, approve, mcp-tools."""
+"""Командная строка hh-agent."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, S
 from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
-from hh_agent.domain.errors import HHAgentError
+from hh_agent.domain.errors import ConfigValidationError, HHAgentError
 from hh_agent.domain.models import (
     ApplicationPolicy,
     ApplicationState,
@@ -75,7 +75,6 @@ from hh_agent.infrastructure.loaders import (
     load_json,
     load_policy,
     vacancy_from_dict,
-    validate_policy,
 )
 from hh_agent.infrastructure.logging_setup import setup_logging
 from hh_agent.infrastructure.notifiers import (
@@ -114,6 +113,9 @@ DEFAULT_POLICY_PATH = "config/config.example.toml"
 DEFAULT_DB_PATH = "outputs/hh_agent.db"
 DEFAULT_DEMO_DB_PATH = "outputs/demo.db"
 DEFAULT_PROFILE_PATH = "data/fixtures/candidate_profile.example.json"
+LOCAL_PROFILE_PATH = "data/private/candidate_profile.json"
+LOCAL_POLICY_PATH = "config/config.local.toml"
+FIXTURE_TIME = "2026-12-26T18:00:00+03:00"
 
 
 def _build_pipeline(
@@ -179,9 +181,13 @@ def _build_pipeline(
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
-    validate_policy(policy)
     settings = load_runtime_settings(args.policy)
-    profile_ok = Path(args.profile).exists()
+    try:
+        profile = load_candidate_profile(args.profile)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ConfigValidationError(f"Проверьте формат профиля {args.profile}") from exc
+    if not profile.resume_slots:
+        raise ConfigValidationError(f"В профиле {args.profile} нет резюме")
     print("=== hh-agent doctor: конфигурация валидна ===")
     print(f"  policy: {args.policy}")
     print(f"  mode: {policy.mode.value}")
@@ -193,13 +199,22 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print(f"  рабочее окно: {policy.work_window_start_hour:02d}:00–{policy.work_window_end_hour:02d}:00")
     print(f"  employer_cooldown_days: {policy.employer_cooldown_days}")
     print(f"  seen TTL (applied/filtered): {policy.seen_applied_ttl_days}д / {policy.seen_filtered_ttl_days}д")
-    print(f"  профиль существует ({args.profile}): {profile_ok}")
+    print(f"  профиль ({args.profile}) — резюме {len(profile.resume_slots)}, фактов {len(profile.evidence_facts)}")
     print(f"  LLM configured (env/key): {settings.llm_explicitly_configured} (model={settings.llm_model})")
     print(f"  Telegram configured: {bool(settings.tg_bot_token and settings.tg_admin_chat_id)}")
     print(f"  HH OAuth token present: {bool(settings.hh_access_token)}")
     if policy.mode is ExecutionMode.AUTO and not (policy.enable_real_apply and policy.auto_apply_enabled):
         print("  ВНИМАНИЕ: mode=auto без обоих guard-флагов работает как approval.")
 
+    findings = UnifiedProfileAuditor().audit(profile)
+    print(f"  profile audit: {len(findings)} замечаний ({[f.code for f in findings]})")
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            chain_ok, count_or_id, _ = repo.verify_audit_chain()
+            cons_ok, mismatches = repo.verify_state_event_consistency()
+        print(f"  sqlite ({args.db}): audit_chain_ok={chain_ok} ({count_or_id}), consistency_ok={cons_ok} ({mismatches})")
+        if not chain_ok or not cons_ok:
+            return 1
     if args.live:
         print("\n=== Live diagnostics ===")
         client = OfficialHHApiClient(settings.hh_access_token, hh_user_agent=settings.hh_user_agent)
@@ -217,17 +232,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
                 print(f"  telegram getMe: WARN ({exc})")
         else:
             print("  telegram getMe: SKIP (TG_BOT_TOKEN / TG_ADMIN_CHAT_ID не заданы)")
-        if args.db and Path(args.db).exists():
-            with SQLiteStateRepository(args.db) as repo:
-                chain_ok, count_or_id, _ = repo.verify_audit_chain()
-                cons_ok, mismatches = repo.verify_state_event_consistency()
-            print(f"  sqlite ({args.db}): audit_chain_ok={chain_ok} ({count_or_id}), consistency_ok={cons_ok} ({mismatches})")
-        else:
-            print(f"  sqlite ({args.db}): SKIP (БД ещё не создана)")
-        if profile_ok:
-            prof = load_candidate_profile(args.profile)
-            findings = UnifiedProfileAuditor().audit(prof)
-            print(f"  profile audit: {len(findings)} замечаний ({[f.code for f in findings]})")
     return 0
 
 
@@ -277,12 +281,16 @@ def _cmd_queue(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    policy = load_policy(args.policy)
+    if args.live and args.now:
+        raise ConfigValidationError("--now доступен только для локальных данных")
+    policy_path = args.policy or (LOCAL_POLICY_PATH if args.live else DEFAULT_POLICY_PATH)
+    profile_path = args.profile or (LOCAL_PROFILE_PATH if args.live else DEFAULT_PROFILE_PATH)
+    policy = load_policy(policy_path)
     if args.mode:
         policy = dataclasses.replace(policy, mode=ExecutionMode(args.mode))
-    profile = load_candidate_profile(args.profile)
-    settings = load_runtime_settings(args.policy)
-    ref_now = parse_iso_dt(args.now) if args.now else None
+    profile = load_candidate_profile(profile_path)
+    settings = load_runtime_settings(policy_path)
+    ref_now = None if args.live else parse_iso_dt(args.now or FIXTURE_TIME)
     notifier: ConsoleNotifier | TelegramNotifier = ConsoleNotifier()
     if args.telegram and settings.tg_bot_token and settings.tg_admin_chat_id:
         notifier = TelegramNotifier(
@@ -312,8 +320,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             policy,
             repo,
             args.review_dir,
-            policy_path=args.policy,
-            llm_mode=args.llm_mode,
+            policy_path=policy_path,
+            llm_mode=args.llm_mode or ("auto" if args.live else "heuristic"),
             notifier=notifier,
         )
         if args.live and queries is not None:
@@ -1060,8 +1068,8 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
     if target is None:
         print(f"Вакансия {args.vacancy_id} не найдена", file=sys.stderr)
         return 1
-    pkg = ZeroFabricationResumeAdapter().adapt(target, profile, now=ref_now)
-    scope_list = [c.strip() for c in args.contact_scope.split(",") if c.strip()] if args.contact_scope else None
+    scope_list = args.contact_scope.split(",") if args.contact_scope is not None else None
+    pkg = ZeroFabricationResumeAdapter().adapt(target, profile, now=ref_now, contact_channels=scope_list)
     if args.out_html:
         out = Path(args.out_html)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1089,6 +1097,10 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
         {
             "vacancy_id": pkg.vacancy_id,
             "base_resume_id": pkg.base_resume_id,
+            "evidence": [
+                {key: b[key] for key in ("fact_id", "matched_skills", "verification_status")}
+                for b in pkg.tailored_bullets
+            ],
             "target_title": pkg.target_title,
             "truth_grounded": pkg.truth_grounded,
             "ungrounded_rejected": list(pkg.ungrounded_rejected),
@@ -1260,7 +1272,7 @@ def _cmd_import_resume(args: argparse.Namespace) -> int:
 
 
 def _cmd_sync_live(args: argparse.Namespace) -> int:
-    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
+    policy = load_policy(args.policy)
     profile = load_candidate_profile(args.profile)
     settings = load_runtime_settings(args.policy)
     client = OfficialHHApiClient(
@@ -1312,9 +1324,12 @@ def _cmd_sync_live(args: argparse.Namespace) -> int:
 def _cmd_serve(args: argparse.Namespace) -> int:
     from .web_dashboard import serve_web_dashboard
 
-    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
-    prof_src = args.profile if Path(args.profile).is_file() else args.fallback_profile
-    profile = load_candidate_profile(prof_src)
+    policy = load_policy(args.policy)
+    profile_path = Path(args.profile or LOCAL_PROFILE_PATH)
+    fallback = args.fallback_profile or (DEFAULT_PROFILE_PATH if not args.profile else None)
+    profile = load_candidate_profile(fallback if fallback and not profile_path.exists() else profile_path)
+    if profile_path.resolve() == Path(DEFAULT_PROFILE_PATH).resolve():
+        profile_path = Path(LOCAL_PROFILE_PATH)
     token = os.environ.get(args.auth_token_env) or None
     serve_web_dashboard(
         policy=policy,
@@ -1322,7 +1337,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         db_path=args.db,
         review_dir=args.review_dir,
         policy_path=args.policy,
-        profile_path=args.profile,
+        profile_path=profile_path,
         host=args.host,
         port=args.port,
         enable_mcp=args.with_mcp,
@@ -1336,7 +1351,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 
 def _cmd_bot_telegram(args: argparse.Namespace) -> int:
-    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
+    policy = load_policy(args.policy)
     profile = load_candidate_profile(args.profile)
     settings = load_runtime_settings(args.policy)
     notifier = TelegramNotifier(
@@ -1416,7 +1431,7 @@ def _cmd_prompt_preview(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="hh-agent", description="Комплаентный Co-Pilot откликов на hh.ru")
+    parser = argparse.ArgumentParser(prog="hh-agent", description="Подбор вакансий, подготовка резюме и учёт откликов")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1425,7 +1440,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--policy", default=DEFAULT_POLICY_PATH)
     p_doc.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
     p_doc.add_argument("--db", default=DEFAULT_DB_PATH)
-    p_doc.add_argument("--live", action="store_true", help="Проверить api.hh.ru, Telegram getMe, БД и аудит профиля")
+    p_doc.add_argument("--live", action="store_true", help="Дополнительно проверить api.hh.ru и Telegram getMe")
     p_doc.set_defaults(func=_cmd_doctor)
 
     p_demo = sub.add_parser("demo", help="Запустить полный цикл на фикстурах")
@@ -1435,7 +1450,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_demo.add_argument("--mode", choices=[m.value for m in ExecutionMode])
     p_demo.add_argument("--db", default=DEFAULT_DEMO_DB_PATH)
     p_demo.add_argument("--review-dir", default="outputs/review_queue")
-    p_demo.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_demo.add_argument("--now", default=FIXTURE_TIME)
     p_demo.set_defaults(func=_cmd_demo)
 
     p_queue = sub.add_parser("queue", help="Показать ручную очередь (has_test, response_url, CAPTCHA)")
@@ -1444,36 +1459,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_queue.set_defaults(func=_cmd_queue)
 
     p_run = sub.add_parser("run", help="Запустить цикл CycleRunner под instance_lock")
-    p_run.add_argument("--policy", default="config/config.example.toml")
-    p_run.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_run.add_argument("--policy")
+    p_run.add_argument("--profile")
     p_run.add_argument("--vacancies", default="data/fixtures/sample_vacancies.json")
     p_run.add_argument("--mode", choices=[m.value for m in ExecutionMode])
-    p_run.add_argument("--fixture", action="store_true", help="Оффлайн-режим без пауз сна")
-    p_run.add_argument("--live", action="store_true", help="Загружать живые вакансии из публичного api.hh.ru")
+    source = p_run.add_mutually_exclusive_group()
+    source.add_argument("--fixture", action="store_true", help="Прочитать вакансии из файла без пауз")
+    source.add_argument("--live", action="store_true", help="Запросить вакансии через api.hh.ru при наличии доступа")
     p_run.add_argument("--query", default="Python FastAPI")
     p_run.add_argument("--area", default="1")
     p_run.add_argument("--per-page", type=int, default=12)
     p_run.add_argument("--hydrate", type=int, default=5)
-    p_run.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
+    p_run.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"))
     p_run.add_argument("--telegram", action="store_true", help="Отправлять уведомления через TelegramNotifier")
     p_run.add_argument("--db", default="outputs/run.db")
     p_run.add_argument("--review-dir", default="outputs/review_queue")
     p_run.add_argument("--lock-file", default="outputs/.hh-agent.lock")
     p_run.add_argument("--interval-sec", type=float, default=300.0)
     p_run.add_argument("--max-cycles", type=int, default=1)
-    p_run.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_run.add_argument("--now")
     p_run.set_defaults(func=_cmd_run)
 
     p_check = sub.add_parser("check-profile", help="Аудит Единого профиля hh.ru")
     p_check.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
-    p_check.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_check.add_argument("--now")
     p_check.set_defaults(func=_cmd_check_profile)
 
     p_eval = sub.add_parser("eval-sandbox", help="Сравнение конфигураций в оффлайн-песочнице")
     p_eval.add_argument("--dataset", default="data/fixtures/sandbox_dataset.json")
     p_eval.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_eval.add_argument("--k", type=int, default=5)
-    p_eval.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_eval.add_argument("--now", default=FIXTURE_TIME)
     p_eval.set_defaults(func=_cmd_eval_sandbox)
 
     p_chat = sub.add_parser("chat-draft", help="Черновик ответа для ИИ-чата работодателя hh.ru")
@@ -1568,13 +1584,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_osint.add_argument("--vacancy-id")
     p_osint.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_osint.add_argument("--inn")
-    p_osint.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_osint.add_argument("--now", default=FIXTURE_TIME)
     p_osint.set_defaults(func=_cmd_osint)
 
     p_rrf = sub.add_parser("rank-rrf", help="Приоритизация вакансий через BM25 + 4-сигнальный RRF")
     p_rrf.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_rrf.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
-    p_rrf.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_rrf.add_argument("--now", default=FIXTURE_TIME)
     p_rrf.set_defaults(func=_cmd_rank_rrf)
 
     p_card = sub.add_parser("agent-card", help="Экспорт zero-PII 2027 A2A Agent Card + W3C VC 2.0")
@@ -1593,7 +1609,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_plan.add_argument("--active-interviews", type=int, default=0)
     p_plan.add_argument("--pending-reviews", type=int, default=0)
-    p_plan.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_plan.add_argument("--now", default=FIXTURE_TIME)
     p_plan.set_defaults(func=_cmd_plan_day)
 
     p_sim = sub.add_parser("simulate-strategy", help="Сравнить стратегии (blind 200 vs precision 18 vs sniper 3)")
@@ -1617,13 +1633,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_rec.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_rec.add_argument("--target-score", type=float, default=0.75)
-    p_rec.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_rec.add_argument("--now", default=FIXTURE_TIME)
     p_rec.set_defaults(func=_cmd_recourse)
 
     p_not = sub.add_parser("notary-check", help="Независимая fail-closed проверка пакета (Notary)")
     p_not.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_not.add_argument("--policy", default="config/config.example.toml")
-    p_not.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_not.add_argument("--now", default=FIXTURE_TIME)
     p_not.set_defaults(func=_cmd_notary_check)
 
     p_sarif = sub.add_parser("export-sarif", help="Экспорт OASIS SARIF 2.1.0 отчёта")
@@ -1654,7 +1670,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_seams.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_seams.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_seams.add_argument("--sharding-total", type=int, default=4500)
-    p_seams.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_seams.add_argument("--now", default=FIXTURE_TIME)
     p_seams.set_defaults(func=_cmd_audit_seams)
 
     p_adapt = sub.add_parser("adapt-resume", help="Zero-fabrication адаптация резюме под ATS и оценка /10 («К Собесу!»)")
@@ -1665,7 +1681,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_adapt.add_argument("--out-tex")
     p_adapt.add_argument("--out-json-resume")
     p_adapt.add_argument("--contact-scope", help="Подмножество каналов: email,telegram,phone,github")
-    p_adapt.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_adapt.add_argument("--now", default=FIXTURE_TIME)
     p_adapt.set_defaults(func=_cmd_adapt_resume)
 
     p_prep = sub.add_parser("prep-interview", help="Пакет подготовки к собеседованию: Topic Map, STAR, мок-вопросы, ЗП («Предсобес»)")
@@ -1673,7 +1689,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_prep.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_prep.add_argument("--out")
-    p_prep.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_prep.add_argument("--now", default=FIXTURE_TIME)
     p_prep.set_defaults(func=_cmd_prep_interview)
 
     p_tg = sub.add_parser("parse-tg", help="Парсинг вакансии из Telegram-поста + 8-факторный Red-Flag анализ")
@@ -1686,7 +1702,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_kb = sub.add_parser("kanban", help="Канбан-трекер откликов и SLA-напоминания («Сопровод» + JobRemind)")
     p_kb.add_argument("--db", default="outputs/demo.db")
     p_kb.add_argument("--out-html")
-    p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_kb.add_argument("--now")
     p_kb.set_defaults(func=_cmd_kanban)
 
     p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.6.0)")
@@ -1695,14 +1711,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_twin.add_argument("--resume-id")
     p_twin.add_argument("--out")
-    p_twin.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_twin.add_argument("--now", default=FIXTURE_TIME)
     p_twin.set_defaults(func=_cmd_hh_twin)
 
     p_init = sub.add_parser("init", help="Инициализировать локальное рабочее окружение (.env, config.local.toml, data/private/)")
     p_init.add_argument("--force", action="store_true")
     p_init.set_defaults(func=_cmd_init)
 
-    p_imp = sub.add_parser("import-resume", help="Zero-Fabrication импорт резюме (hh.ru JSON / Markdown / TXT)")
+    p_imp = sub.add_parser("import-resume", help="Импорт резюме из JSON hh.ru, DOCX, Markdown или TXT")
     p_imp.add_argument("--file", required=True)
     p_imp.add_argument("--out", default="data/private/candidate_profile.json")
     p_imp.add_argument("--candidate-id", default="cand_local_001")
@@ -1713,8 +1729,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--area", default="1")
     p_sync.add_argument("--per-page", type=int, default=20)
     p_sync.add_argument("--hydrate", type=int, default=8)
-    p_sync.add_argument("--policy", default="config/config.example.toml")
-    p_sync.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_sync.add_argument("--policy", default=LOCAL_POLICY_PATH)
+    p_sync.add_argument("--profile", default=LOCAL_PROFILE_PATH)
     p_sync.add_argument("--db", default="outputs/hh_agent.db")
     p_sync.add_argument("--review-dir", default="outputs/review_queue")
     p_sync.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
@@ -1723,10 +1739,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv = sub.add_parser("serve", help="Запустить локальный Web Control Center (+ опционально совмещённый MCP)")
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=8787)
-    p_srv.add_argument("--policy", default="config/config.example.toml")
-    p_srv.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
-    p_srv.add_argument("--fallback-profile", default="data/fixtures/candidate_profile.example.json")
-    p_srv.add_argument("--db", default="outputs/hh_agent.db")
+    p_srv.add_argument("--policy", default=os.environ.get("HH_AGENT_POLICY") or DEFAULT_POLICY_PATH)
+    p_srv.add_argument("--profile", default=os.environ.get("HH_AGENT_PROFILE"))
+    p_srv.add_argument("--fallback-profile")
+    p_srv.add_argument("--db", default=os.environ.get("HH_AGENT_DB") or DEFAULT_DB_PATH)
     p_srv.add_argument("--review-dir", default="outputs/review_queue")
     p_srv.add_argument("--with-mcp", action="store_true")
     p_srv.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
@@ -1737,8 +1753,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.set_defaults(func=_cmd_serve)
 
     p_bot = sub.add_parser("bot-telegram", help="Запустить интерактивный Telegram HITL-бот (команды + пересылка постов)")
-    p_bot.add_argument("--policy", default="config/config.example.toml")
-    p_bot.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_bot.add_argument("--policy", default=LOCAL_POLICY_PATH)
+    p_bot.add_argument("--profile", default=LOCAL_PROFILE_PATH)
     p_bot.add_argument("--db", default="outputs/hh_agent.db")
     p_bot.add_argument("--review-dir", default="outputs/review_queue")
     p_bot.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
@@ -1762,7 +1778,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_cmp.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_cmp.add_argument("--relocation-ready", action="store_true")
-    p_cmp.add_argument("--now", default="2026-12-26T18:00:00+03:00")
+    p_cmp.add_argument("--now", default=FIXTURE_TIME)
     p_cmp.set_defaults(func=_cmd_compare_offers)
 
     p_pp = sub.add_parser("prompt-preview", help="Предпросмотр очищенного текста model_text перед вызовом внешней LLM (152-ФЗ)")
@@ -1784,6 +1800,6 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging("DEBUG" if args.verbose else "INFO")
     try:
         return int(args.func(args))
-    except HHAgentError as exc:
+    except (HHAgentError, OSError, ValueError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1

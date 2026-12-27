@@ -39,6 +39,8 @@ def _atomic_write_text(path: Path, content: str) -> None:
 class HITLAssistedSubmitter:
     """Формирует пакет отклика (Markdown + JSON) в outputs/review_queue/ для ревью человеком."""
 
+    requires_manual_submission = True
+
     def __init__(self, review_dir: str | Path) -> None:
         self.review_dir = Path(review_dir)
         self.review_dir.mkdir(parents=True, exist_ok=True)
@@ -87,19 +89,20 @@ class HITLAssistedSubmitter:
                 "## Разбор критериев (10 рубрик hh.ru)",
                 *criteria_lines,
                 "",
-                "## Сопроводительное письмо (проверено на Truth Grounding)",
+                "## Черновик сопроводительного письма",
                 "",
                 draft.cover_letter,
                 "",
-                "## Подготовка к ИИ-чату работодателя (Proactive Chat Kit)",
+                "## Возможные вопросы работодателя",
                 *(gap_lines if gap_lines else ["- Явных пробелов уровня `partially` не обнаружено."]),
                 "",
-                "## Что НЕ проверялось (NotChecked)",
-                *(not_checked_lines if not_checked_lines else ["- Все заявленные поля проверены."]),
+                "## Что осталось проверить",
+                *(not_checked_lines if not_checked_lines else ["- Нет дополнительных замечаний."]),
                 "",
                 "## Следующий шаг",
-                f"1. Откройте {vacancy.hh_url} и отправьте отклик вручную с резюме `{draft.resume_id}`.",
-                f"2. Зафиксируйте отправку: `python -m hh_agent approve --vacancy-id {vid}`",
+                "1. Проверьте факты и одобрите черновик в очереди.",
+                f"2. Для настоящей вакансии отправьте отклик вручную с резюме `{draft.resume_id}`.",
+                "3. После отправки подтвердите её в той же очереди.",
                 "",
             ]
         )
@@ -121,12 +124,12 @@ class HITLAssistedSubmitter:
             "lint_passed": draft.lint_result.passed,
             "lint_issues": draft.lint_result.issues,
             "proactive_chat_qa": draft.proactive_chat_qa,
-            "submitted_by_human": approve,
+            "submitted_by_human": False,
         }
 
         _atomic_write_text(md_path, md_content)
         _atomic_write_text(json_path, json.dumps(json_payload, ensure_ascii=False, indent=2))
-        return approve, str(md_path)
+        return False, str(md_path)
 
 
 class OfficialApiSubmitter:

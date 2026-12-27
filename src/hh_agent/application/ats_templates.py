@@ -1,9 +1,4 @@
-"""ATS-экспорт Zero-Fabrication (LaTeX `.tex`, JSON Resume v1) и предпросмотр `model_text` (152-ФЗ).
-
-Переносит лучшие идеи из `srbhr/Resume-Matcher` (чистый одноколоночный LaTeX/структурированный
-экспорт под конкретную вакансию) и `KonkovDV/fsp-talent` (показ точного очищенного текста
-`model_text`, который уходит во внешнюю LLM, и выборочное раскрытие контактов `select_contact_scope`).
-"""
+"""Экспорт в LaTeX и JSON Resume, предпросмотр текста после маскировки контактов."""
 
 from __future__ import annotations
 
@@ -54,11 +49,11 @@ def export_adapted_resume_latex(
 
     skills_line = escape_latex(", ".join(pkg.prioritized_skills))
     summary_items = "\n".join(rf"  \item {escape_latex(line)}" for line in pkg.summary_lines)
-    bullet_items = "\n".join(
-        rf"  \item \textbf{{{escape_latex(b.get('company', ''))} ({escape_latex(b.get('role', ''))}):}} "
-        rf"{escape_latex(b.get('claim', ''))}"
-        for b in pkg.tailored_bullets
-    )
+    items = []
+    for bullet in pkg.tailored_bullets:
+        heading = " — ".join(s for s in (bullet["role_title"], bullet["company"]) if s)
+        prefix = rf"\textbf{{{escape_latex(heading)}}} — " if heading else ""
+        items.append(rf"  \item {prefix}{escape_latex(bullet['exact_claim'])}")
 
     return "\n".join(
         [
@@ -75,15 +70,15 @@ def export_adapted_resume_latex(
             contact_line,
             r"\subsection*{Резюме}",
             r"\begin{itemize}[leftmargin=*,nosep]",
-            summary_items or r"  \item Опыт подтверждён локальным профилем.",
+            summary_items or r"  \item —",
             r"\end{itemize}",
             r"\subsection*{Ключевые навыки}",
             skills_line or "—",
-            r"\subsection*{Подтверждённый опыт}",
+            r"\subsection*{Опыт работы}",
             r"\begin{itemize}[leftmargin=*,nosep]",
-            bullet_items or r"  \item См. приложенные EvidenceFact.",
+            "\n".join(items) or r"  \item —",
             r"\end{itemize}",
-            rf"% hh-agent zero-fabrication: vacancy={escape_latex(pkg.vacancy_id)} ats={pkg.ats_score.total_score_10:.2f}/10 grounded={pkg.truth_grounded}",
+            f"% grounded={pkg.truth_grounded}",
             r"\end{document}",
             "",
         ]
@@ -119,8 +114,8 @@ def export_adapted_resume_json_resume(
 
     grouped: dict[tuple[str, str], list[str]] = {}
     for b in pkg.tailored_bullets:
-        key = (b.get("company", ""), b.get("role", ""))
-        grouped.setdefault(key, []).append(b.get("claim", ""))
+        key = (b["company"], b["role_title"])
+        grouped.setdefault(key, []).append(b["exact_claim"])
     work = [
         {"name": comp, "position": role, "highlights": claims}
         for (comp, role), claims in grouped.items()
@@ -132,7 +127,6 @@ def export_adapted_resume_json_resume(
         "work": work,
         "skills": [{"name": sk} for sk in pkg.prioritized_skills],
         "meta": {
-            "generator": "hh-agent",
             "vacancy_id": pkg.vacancy_id,
             "base_resume_id": pkg.base_resume_id,
             "truth_grounded": pkg.truth_grounded,

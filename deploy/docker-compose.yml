@@ -58,6 +58,8 @@ services:
     volumes:
       - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
       - hh-agent-state:/home/hhagent/outputs
+    healthcheck:
+      disable: true  # Only the web service listens on port 8787.
     profiles: ["telegram"]
     restart: unless-stopped
 

@@ -1,4 +1,3 @@
-# One-click hardened Docker launcher for hh-agent v1.1.0 (Career OS Web UI + co-hosted MCP).
 # PowerShell: .\start-docker.ps1
 # Optional: .\start-docker.ps1 -WithTelegram
 param(
@@ -52,7 +51,7 @@ if ($WithTelegram) {
     $composeArgs += "hh-agent-bot"
 }
 
-Write-Host "Starting hh-agent Career OS in Docker..."
+Write-Host "Starting hh-agent in Docker..."
 & docker @composeArgs
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
