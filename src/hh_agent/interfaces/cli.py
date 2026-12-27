@@ -53,7 +53,7 @@ from hh_agent.application.radar_tools import (
 )
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
-from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem
+from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem, SandboxMetrics
 from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
@@ -404,22 +404,38 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
 
     print(f"=== Оффлайн-песочница hh-agent (K={args.k}, вакансий={len(items)}) ===")
     print(
-        f"{'Конфигурация':<24} | {'nDCG@K':<6} | {'Q@K':<6} | {'P@K':<6} | {'R@K':<6} | {'LLM':<4} | {'Экономия':<8}"
+        f"{'Конфигурация':<24} | {'nDCG@K':<6} | {'Q@K':<6} | {'P@K':<6} | {'R@K':<6} | {'Разборов':<8} | {'Без разбора':<12}"
     )
     for m in (cmp.baseline, cmp.tuned):
         print(
             f"{m.config_name:<24} | {m.ndcg_at_k:<6.3f} | {m.q_at_k:<6.3f} | {m.precision_at_k:<6.3f} | "
-            f"{m.recall_at_k:<6.3f} | {m.llm_calls:<4} | {m.token_savings_ratio * 100:<7.1f}%"
+            f"{m.recall_at_k:<6.3f} | {m.llm_calls:<8} | {m.token_savings_ratio * 100:<7.1f}%"
         )
     print(
         f"\nДельта (tuned - baseline): dnDCG={cmp.delta_ndcg_at_k:+.3f}, dQ={cmp.delta_q_at_k:+.3f}, "
         f"dP={cmp.delta_precision_at_k:+.3f}, dR={cmp.delta_recall_at_k:+.3f}, "
-        f"dSavings={cmp.delta_token_savings * 100:+.1f}%"
+        f"изменение доли без разбора={cmp.delta_token_savings * 100:+.1f} п.п."
     )
     print(
-        f"Статистика (CIKM 2007): 95% Bootstrap CI={cmp.ndcg_ci95}, "
+        f"Разность вкладов вакансий, 95% Bootstrap CI={cmp.gain_ci95}, "
         f"paired sign-flip p={cmp.sign_flip_p_value:.4f}, promotion_approved={cmp.promotion_approved}"
     )
+    if args.explain:
+        print("\nЭтап                       | В выдаче | nDCG@K | Среднее при равных баллах")
+
+        def measure(config: SandboxConfig) -> SandboxMetrics:
+            return evaluator.evaluate_config(config, items, profile, k=args.k, now=ref_now)
+
+        stages = [
+            ("Базовый", cmp.baseline),
+            ("+ порог зарплаты", measure(dataclasses.replace(tuned_cfg, use_tier1_gate=False, use_mirror_judge=False))),
+            ("+ порог сходства", measure(dataclasses.replace(tuned_cfg, use_mirror_judge=False))),
+            ("+ обязательные условия", measure(dataclasses.replace(tuned_cfg, reorder_by_requirements=False))),
+            ("+ оценка требований", cmp.tuned),
+            ("+ порог очереди", measure(dataclasses.replace(tuned_cfg, apply_queue_threshold=True))),
+        ]
+        for name, result in stages:
+            print(f"{name:<26} | {result.ranked_count:>8} | {result.ndcg_at_k:>6.3f} | {result.tie_averaged_ndcg:.3f}")
     return 0
 
 
@@ -1489,6 +1505,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--dataset", default="data/fixtures/sandbox_dataset.json")
     p_eval.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_eval.add_argument("--k", type=int, default=5)
+    p_eval.add_argument("--explain", action="store_true", help="Сравнить этапы отбора и влияние равных баллов")
     p_eval.add_argument("--now", default=FIXTURE_TIME)
     p_eval.set_defaults(func=_cmd_eval_sandbox)
 
