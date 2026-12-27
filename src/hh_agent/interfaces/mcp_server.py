@@ -59,6 +59,7 @@ from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.safety.notary import verify_application_package
 
 from .attestation_export import build_sarif_report
+from .mcp_framing import FramingError, read_frame
 from .protocol_2027 import build_a2a_agent_card, build_public_claim_summary, redact_public_fields
 
 DEFAULT_MCP_PROTOCOL_VERSION: Final = "2025-11-25"
@@ -70,8 +71,6 @@ SUPPORTED_MCP_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
 )
 SERVER_NAME: Final = "hh-agent"
 SERVER_VERSION: Final = __version__
-_MAX_MESSAGE_BYTES: Final = 16 * 1024 * 1024
-_MAX_HEADER_LINES: Final = 32
 _LIMITS_FALLBACK_MD: Final = (
     "# Границы hh-agent MCP\n\n"
     "- Все 24 инструмента работают в режиме чтения и подготовки черновиков (readOnlyHint=true).\n"
@@ -830,7 +829,10 @@ class MCPToolRegistry:
         while True:
             try:
                 incoming = read_jsonrpc_message(in_stream)
-            except Exception as exc:
+            except FramingError as exc:
+                write_jsonrpc_message(out_stream, _jsonrpc_error(None, -32700, str(exc)), framed=False)
+                return
+            except (ValueError, RecursionError) as exc:
                 write_jsonrpc_message(out_stream, _jsonrpc_error(None, -32700, f"parse error: {exc}"), framed=False)
                 continue
             if incoming is None:
@@ -1233,50 +1235,13 @@ class MCPToolRegistry:
 
 
 def read_jsonrpc_message(stream: BinaryIO) -> tuple[dict[str, Any], bool] | None:
-    """Читает одно сообщение JSON-RPC (поддерживает Content-Length и NDJSON framing)."""
-    while True:
-        line = stream.readline(_MAX_MESSAGE_BYTES + 1)
-        if not line:
-            return None
-        if len(line) > _MAX_MESSAGE_BYTES:
-            raise ValueError("JSON-RPC line/header exceeds size limit")
-        stripped = line.strip()
-        if not stripped:
-            continue
-        low = stripped.lower()
-        if low.startswith((b"content-length:", b"content-type:")):
-            headers: dict[bytes, bytes] = {}
-            header_line: bytes = stripped
-            for _ in range(_MAX_HEADER_LINES):
-                if b":" in header_line:
-                    key, val = header_line.split(b":", 1)
-                    headers[key.strip().lower()] = val.strip()
-                nxt = stream.readline(4096)
-                if not nxt:
-                    break
-                if len(nxt) >= 4096 and not nxt.endswith(b"\n"):
-                    raise ValueError("Header line exceeds limit")
-                if nxt in {b"\r\n", b"\n"}:
-                    break
-                header_line = nxt.strip()
-            else:
-                raise ValueError("Too many JSON-RPC framing headers")
-            if b"content-length" not in headers:
-                raise ValueError("Missing Content-Length header")
-            content_length = int(headers[b"content-length"])
-            if content_length < 0 or content_length > _MAX_MESSAGE_BYTES:
-                raise ValueError(f"Invalid Content-Length: {content_length}")
-            body = stream.read(content_length)
-            if len(body) != content_length:
-                raise ValueError("Truncated Content-Length JSON-RPC message")
-            parsed = json.loads(body.decode("utf-8"))
-            if not isinstance(parsed, dict):
-                raise ValueError("JSON-RPC message must be an object")
-            return (parsed, True)
-        parsed = json.loads(stripped.decode("utf-8"))
-        if not isinstance(parsed, dict):
-            raise ValueError("JSON-RPC message must be an object")
-        return (parsed, False)
+    incoming = read_frame(stream)
+    if incoming is None:
+        return None
+    message, framed = incoming
+    if not isinstance(message, dict):
+        raise ValueError("JSON-RPC message must be an object")
+    return message, framed
 
 
 def write_jsonrpc_message(

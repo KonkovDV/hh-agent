@@ -49,7 +49,9 @@ sequenceDiagram
    - уведомления получают `HTTP 202 Accepted`; проверка `Host` (`421` против DNS-rebinding), `Origin` (`403`), Unicode-safe `safe_equal_str()` для Bearer-токена и таймаут чтения `15.0s`.
 3. **Stdio ↔ Streamable HTTP мост (`hh-agent mcp-bridge`)** — [`src/hh_agent/interfaces/mcp_bridge.py`](../src/hh_agent/interfaces/mcp_bridge.py):
    - позволяет подключать Antigravity, Claude Desktop, Cursor и VS Code к живому Docker `/mcp` **без хранения Bearer-токена в JSON-конфиге**;
-   - читает `HH_AGENT_MCP_TOKEN` из окружения или `.env` (`encoding="utf-8-sig"`, поддержка UTF-8 BOM), автоматически переинициализирует сессию при `HTTP 404` и закрывает её через `DELETE /mcp` на `EOF`.
+   - сначала читает `HH_AGENT_MCP_TOKEN` из указанного `.env` (UTF-8 с возможным BOM), затем ищет в окружении. После `HTTP 404` восстанавливает сессию, при завершении ввода закрывает её через `DELETE /mcp`.
+
+Вне loopback указывайте конечный HTTPS-адрес. Мост отклоняет перенаправления. Общий [обработчик stdio](../src/hh_agent/interfaces/mcp_framing.py) поддерживает JSON по строкам и кадры с `Content-Length`. Максимальный размер сообщения составляет 16 МиБ. Размер указывается в байтах UTF-8. Если поток оборвался посередине кадра или заголовки размера противоречат друг другу, подключение нужно открыть заново.
 
 ## 2. Граница безопасности
 

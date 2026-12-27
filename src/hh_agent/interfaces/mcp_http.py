@@ -21,10 +21,11 @@ from urllib.parse import urlsplit
 
 from hh_agent.safety.mandate_outbox import safe_equal_str as safe_equal_str
 
+from .mcp_framing import MAX_MESSAGE_BYTES
 from .mcp_server import DEFAULT_MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION, MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card
 
-_MAX_BODY_BYTES: Final = 16 * 1024 * 1024
+_MAX_BODY_BYTES: Final = MAX_MESSAGE_BYTES
 _LOOPBACK_NAMES: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
 
 

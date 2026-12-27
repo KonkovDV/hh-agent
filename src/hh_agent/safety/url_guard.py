@@ -1,8 +1,4 @@
-"""DNS-rebinding-safe SSRF Guard и allowlist российских облачных LLM (152-ФЗ ст. 12).
-
-Синтез `diktator06-fsp-scout/url_guard.py`, `Digital-platform-.../ai/guard.py`
-и `KonkovDV/fsp-talent` (`backend/app/services/ai/providers.py`).
-"""
+"""Проверка URL и DNS-ответов перед подключением к сервисам."""
 
 from __future__ import annotations
 
@@ -24,6 +20,10 @@ RU_LLM_ALLOWLIST_HOSTS: frozenset[str] = frozenset(
 )
 
 _DOCKER_HOST_ALIAS: Final = "host.docker.internal"
+_METADATA_ADDRESSES: Final = frozenset({
+    ipaddress.ip_address("100.100.100.200"),  # Alibaba Cloud
+    ipaddress.ip_address("fd00:ec2::254"),  # AWS EC2
+})
 
 _BLOCKED_HOSTS: frozenset[str] = frozenset(
     {
@@ -47,9 +47,11 @@ def _normalize_ip(addr: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
 
 
 def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, allow_private: bool) -> bool:
-    if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+    if ip.is_loopback:
+        return not allow_private
+    if ip in _METADATA_ADDRESSES or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
         return True
-    if ip.is_loopback or ip.is_private:
+    if ip.is_private:
         return not allow_private
     return False
 

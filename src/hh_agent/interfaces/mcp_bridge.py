@@ -1,13 +1,4 @@
-"""Stdio <-> Streamable HTTP (MCP 2025-11-25) bridge for live hh-agent Career OS.
-
-Чистый Python 3.12+ stdlib. Не хранит секреты в клиентском JSON-конфиге и никогда
-не печатает Bearer-токен в stdout/stderr:
-- читает `HH_AGENT_MCP_TOKEN` из переменных окружения или `.env` в рантайме;
-- поддерживает оба формата framing (`NDJSON` и `Content-Length`);
-- автоматически переинициализирует сессию при `HTTP 404` (после рестарта Docker);
-- перечитывает `.env` при `HTTP 401` (при ротации токена);
-- корректно завершает сессию через `DELETE /mcp` при закрытии `stdin`.
-"""
+"""Мост MCP между stdio и HTTP. Приоритет токена из файла, затем из окружения."""
 
 from __future__ import annotations
 
@@ -23,6 +14,10 @@ from urllib.parse import urlsplit
 
 from hh_agent import __version__
 from hh_agent.infrastructure.runtime_config import parse_dotenv_lines
+from hh_agent.safety.url_guard import check_url_syntax
+
+from .mcp_framing import FramingError, read_frame
+from .mcp_http import is_loopback_host
 
 DEFAULT_MCP_URL: Final = "http://127.0.0.1:8787/mcp"
 DEFAULT_PROTOCOL_VERSION: Final = "2025-11-25"
@@ -45,31 +40,11 @@ def read_mcp_token(env_file: Path | None = None, *, token_env: str = "HH_AGENT_M
 
 
 def _read_framed_message(stream: BinaryIO) -> tuple[Any, str] | None:
-    while True:
-        line = stream.readline()
-        if not line:
-            return None
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.lower().startswith(b"content-length:"):
-            try:
-                content_length = int(stripped.split(b":", 1)[1].strip())
-            except ValueError:
-                _log("Invalid Content-Length header")
-                return None
-            if content_length < 0:
-                _log("Negative Content-Length header")
-                return None
-            while True:
-                hdr = stream.readline()
-                if not hdr or hdr in (b"\r\n", b"\n"):
-                    break
-            body = stream.read(content_length)
-            if not body:
-                return None
-            return json.loads(body.decode("utf-8")), "lsp"
-        return json.loads(stripped.decode("utf-8")), "ndjson"
+    incoming = read_frame(stream)
+    if incoming is None:
+        return None
+    message, framed = incoming
+    return message, "lsp" if framed else "ndjson"
 
 
 def _write_framed_message(stream: BinaryIO, payload: dict[str, Any], framing: str) -> None:
@@ -79,6 +54,13 @@ def _write_framed_message(stream: BinaryIO, payload: dict[str, Any], framing: st
     else:
         stream.write(raw + b"\n")
     stream.flush()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Сеанс MCP и токен принадлежат только явно указанному адресу."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
 
 
 class StreamableHTTPBridge:
@@ -92,10 +74,16 @@ class StreamableHTTPBridge:
         token_env: str = "HH_AGENT_MCP_TOKEN",
     ) -> None:
         cleaned_url = mcp_url.strip() or DEFAULT_MCP_URL
-        scheme = urlsplit(cleaned_url).scheme.lower()
-        if scheme not in {"http", "https"}:
-            raise ValueError(f"Unsupported MCP URL scheme: {scheme!r} (expected http or https)")
+        parts = urlsplit(cleaned_url)
+        if parts.scheme not in {"http", "https"}:
+            raise ValueError(f"Unsupported MCP URL scheme: {parts.scheme!r} (expected http or https)")
+        if not parts.hostname or parts.username is not None or parts.password is not None or parts.port == 0:
+            raise ValueError("Invalid MCP endpoint")
+        if parts.scheme == "http" and not is_loopback_host(parts.hostname):
+            raise ValueError("Remote MCP endpoints require HTTPS")
+        check_url_syntax(cleaned_url, require_https=False, allow_private=True)
         self.mcp_url = cleaned_url
+        self._opener = urllib.request.build_opener(_NoRedirect())
         self.env_file = env_file
         self.token_env = token_env
         self.token = read_mcp_token(env_file, token_env=token_env)
@@ -130,7 +118,7 @@ class StreamableHTTPBridge:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(self.mcp_url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with self._opener.open(req, timeout=timeout) as resp:
                 return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
         except urllib.error.HTTPError as exc:
             err_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
@@ -285,8 +273,11 @@ def serve_stdio_bridge(
         while True:
             try:
                 item = _read_framed_message(in_stream)
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                _log(f"Malformed input message: {exc}")
+            except FramingError as exc:
+                _log(str(exc))
+                return 1
+            except (ValueError, RecursionError):
+                _log("Malformed JSON-RPC message")
                 continue
             if item is None:
                 break
