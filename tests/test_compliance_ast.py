@@ -86,3 +86,31 @@ def test_domain_layer_purity() -> None:
             assert not mod.startswith(forbidden_prefixes), (
                 f"Нарушение чистоты domain в {path.name}: импорт {mod}"
             )
+
+
+def test_hexagonal_layer_boundaries() -> None:
+    """Фиксирует направление зависимостей: domain <- safety <- application <- infrastructure <- interfaces."""
+    # Единственные задокументированные lazy-fallback импорты LocalHeuristicLLMProvider.
+    allowed_app_infra = {
+        ("hh_engine_twin.py", "hh_agent.infrastructure.llm_providers"),
+        ("interview_prep.py", "hh_agent.infrastructure.llm_providers"),
+    }
+    for path in sorted((SRC_ROOT / "safety").glob("*.py")):
+        for mod in _imports_in_file(path):
+            assert not mod.startswith(("hh_agent.application", "hh_agent.infrastructure", "hh_agent.interfaces")), (
+                f"Нарушение границы safety в {path.name}: импорт {mod}"
+            )
+    for path in sorted((SRC_ROOT / "application").glob("*.py")):
+        for mod in _imports_in_file(path):
+            assert not mod.startswith("hh_agent.interfaces"), (
+                f"Нарушение границы application в {path.name}: импорт {mod}"
+            )
+            if mod.startswith("hh_agent.infrastructure"):
+                assert (path.name, mod) in allowed_app_infra, (
+                    f"Неожиданный импорт вверх application -> infrastructure в {path.name}: {mod}"
+                )
+    for path in sorted((SRC_ROOT / "infrastructure").glob("*.py")):
+        for mod in _imports_in_file(path):
+            assert not mod.startswith("hh_agent.interfaces"), (
+                f"Нарушение границы infrastructure в {path.name}: импорт {mod}"
+            )

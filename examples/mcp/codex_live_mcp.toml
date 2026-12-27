@@ -1,0 +1,13 @@
+# Live Codex CLI configuration for hh-agent Career OS (no secrets stored here).
+# Generate with your exact local paths via:
+#   hh-agent mcp-config --client codex-live --port 8787 --env-file C:\HH\.env
+# Or register directly:
+#   codex mcp add hh-agent -- hh-agent mcp-bridge --url http://127.0.0.1:8787/mcp --env-file .env
+#
+# Note: on Windows without elevated sandbox provisioning, run non-interactive
+# `codex exec` with `-c 'windows.sandbox="unelevated"'` and keep hh-agent read-only.
+
+[mcp_servers.hh-agent]
+command = "hh-agent"
+args = ["mcp-bridge", "--url", "http://127.0.0.1:8787/mcp", "--env-file", ".env"]
+env = { PYTHONUTF8 = "1" }

@@ -2,7 +2,7 @@
 
 [README](README.md) · [English](README.en.md) · [Карта документов](docs/README.md) · [ADR](docs/adr/README.md) · [Границы](LIMITS.md)
 
-Короткая карта слоёв, границ доверия и потоков данных `hh-agent v1.5.0` (чистый Python 3.12+ stdlib, `dependencies = []`, `mypy --strict`, PEP 561 `py.typed`).
+Короткая карта слоёв, границ доверия и потоков данных `hh-agent v1.6.0` (чистый Python 3.12+ stdlib, `dependencies = []`, `mypy --strict`, PEP 561 `py.typed`, dual-agent `Antigravity` + `ChatGPT Codex CLI`).
 
 ## Слои (гексагональная архитектура)
 
@@ -45,4 +45,4 @@ flowchart LR
 - **Таксономия технологий:** `src/hh_agent/data/tech_taxonomy.json` (`TECH_DOMAINS`, `KNOWN_TECH_TERMS`, `SYNONYM_MAP`).
 - **HTTP-логика `/mcp`:** `src/hh_agent/interfaces/mcp_http.py` (`handle_mcp_http_post`, `handle_mcp_http_delete`).
 - **`.env` парсинг и постоянное сравнение строк:** `runtime_config.parse_dotenv_lines` и `safety.mandate_outbox.safe_equal_str`.
-- **Подтверждённые свойства:** [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) (`C-01`–`C-104`).
+- **Подтверждённые свойства:** [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) (`C-01`–`C-110`).

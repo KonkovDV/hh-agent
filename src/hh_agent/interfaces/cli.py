@@ -110,6 +110,11 @@ from .attestation_export import build_in_toto_statement, render_sarif_json
 from .mcp_server import MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle
 
+DEFAULT_POLICY_PATH = "config/config.example.toml"
+DEFAULT_DB_PATH = "outputs/hh_agent.db"
+DEFAULT_DEMO_DB_PATH = "outputs/demo.db"
+DEFAULT_PROFILE_PATH = "data/fixtures/candidate_profile.example.json"
+
 
 def _build_pipeline(
     policy: ApplicationPolicy,
@@ -576,6 +581,18 @@ def _cmd_mcp_config(args: argparse.Namespace) -> int:
             'args = ["--transport", "stdio"]\n'
             f'env = {{ HH_AGENT_POLICY = "{policy_abs}", HH_AGENT_PROFILE = "{profile_abs}", HH_AGENT_DB = "{db_abs}" }}\n'
         ).replace("\\", "/")
+    elif args.client == "codex-live":
+        env_abs = str(Path(args.env_file).resolve()).replace("\\", "/") if args.env_file else ""
+        bridge_args = ["mcp-bridge", "--url", http_url]
+        if env_abs:
+            bridge_args.extend(["--env-file", env_abs])
+        args_toml = ", ".join(json.dumps(a) for a in bridge_args)
+        rendered = (
+            "[mcp_servers.hh-agent]\n"
+            'command = "hh-agent"\n'
+            f"args = [{args_toml}]\n"
+            'env = { PYTHONUTF8 = "1" }\n'
+        )
     elif args.client == "http":
         payload: dict[str, object] = {
             "mcpServers": {
@@ -1405,18 +1422,18 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_doc = sub.add_parser("doctor", help="Проверить конфигурацию (JSON/TOML), окружение и guard-флаги")
-    p_doc.add_argument("--policy", default="config/config.example.toml")
-    p_doc.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
-    p_doc.add_argument("--db", default="outputs/hh_agent.db")
+    p_doc.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_doc.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_doc.add_argument("--db", default=DEFAULT_DB_PATH)
     p_doc.add_argument("--live", action="store_true", help="Проверить api.hh.ru, Telegram getMe, БД и аудит профиля")
     p_doc.set_defaults(func=_cmd_doctor)
 
     p_demo = sub.add_parser("demo", help="Запустить полный цикл на фикстурах")
-    p_demo.add_argument("--policy", default="config/policy.example.json")
-    p_demo.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_demo.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_demo.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
     p_demo.add_argument("--vacancies", default="data/fixtures/sample_vacancies.json")
     p_demo.add_argument("--mode", choices=[m.value for m in ExecutionMode])
-    p_demo.add_argument("--db", default="outputs/demo.db")
+    p_demo.add_argument("--db", default=DEFAULT_DEMO_DB_PATH)
     p_demo.add_argument("--review-dir", default="outputs/review_queue")
     p_demo.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_demo.set_defaults(func=_cmd_demo)
@@ -1472,16 +1489,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_approve = sub.add_parser("approve", help="Подтвердить и зафиксировать отклик в HITL-режиме")
     p_approve.add_argument("--vacancy-id", required=True)
-    p_approve.add_argument("--policy", default="config/policy.example.json")
-    p_approve.add_argument("--db", default="outputs/demo.db")
+    p_approve.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_approve.add_argument("--db", default=DEFAULT_DB_PATH)
     p_approve.add_argument("--review-dir", default="outputs/review_queue")
     p_approve.add_argument("--approve-only", action="store_true", help="Шаг 1: только APPROVED с мандатом (без списания квоты)")
     p_approve.set_defaults(func=_cmd_approve)
 
     p_conf = sub.add_parser("confirm-sent", help="Шаг 2 двухфазного HITL: подтвердить ручную отправку (APPROVED -> SUBMITTED)")
     p_conf.add_argument("--vacancy-id", required=True)
-    p_conf.add_argument("--policy", default="config/policy.example.json")
-    p_conf.add_argument("--db", default="outputs/demo.db")
+    p_conf.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_conf.add_argument("--db", default=DEFAULT_DB_PATH)
     p_conf.add_argument("--review-dir", default="outputs/review_queue")
     p_conf.set_defaults(func=_cmd_confirm_sent)
 
@@ -1527,7 +1544,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc = sub.add_parser("mcp-config", help="Сгенерировать готовый конфиг подключения MCP-клиента")
     p_mc.add_argument(
         "--client",
-        choices=("claude-desktop", "cursor", "vscode", "antigravity", "antigravity-live", "codex", "http"),
+        choices=("claude-desktop", "cursor", "vscode", "antigravity", "antigravity-live", "codex", "codex-live", "http"),
         required=True,
     )
     p_mc.add_argument("--policy", default="config/config.example.toml")
@@ -1672,7 +1689,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_kb.add_argument("--now", default="2026-12-26T18:00:00+03:00")
     p_kb.set_defaults(func=_cmd_kanban)
 
-    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.5.0)")
+    p_twin = sub.add_parser("hh-twin", help="Цифровой двойник 8 читателей hh.ru и обратный Deep Search (v1.6.0)")
     p_twin.add_argument("--vacancy-id", required=True)
     p_twin.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_twin.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
