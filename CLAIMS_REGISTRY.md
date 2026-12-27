@@ -2,7 +2,7 @@
 
 [README](README.md) · [English](README.en.md) · [Границы](LIMITS.md) · [Безопасность](SECURITY.md) · [Карта документов](docs/README.md)
 
-Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-114`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
+Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-123`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
 
 | ID | Утверждение | Модуль | Подтверждающий тест / команда |
 |---|---|---|---|
@@ -120,3 +120,12 @@
 | **C-112** | Строка `"false"` не может включить флаг политики. | [loaders.py](src/hh_agent/infrastructure/loaders.py) | `tests/test_local_workflow.py::test_quoted_false_is_invalid` |
 | **C-113** | Экспорт сохраняет должности и текст фактов в JSON Resume и LaTeX. Ограничение контактов применяется и к HTML. | [ats_templates.py](src/hh_agent/application/ats_templates.py), [resume_adapter.py](src/hh_agent/application/resume_adapter.py) | `tests/test_local_workflow.py::test_resume_exports_retain_claims_and_only_selected_contacts` |
 | **C-114** | Dockerfile копирует два шаблона настроек по имени. | [Dockerfile](deploy/Dockerfile) | `tests/test_local_workflow.py::test_docker_copies_only_example_configs` |
+| **C-115** | Только событие `DRAFT_REGENERATED` может оставить черновик на проверке при повторном переходе. | [state_machine.py](src/hh_agent/domain/state_machine.py) | `tests/test_review_and_transport.py::test_only_redraft_can_repeat_the_waiting_state` |
+| **C-116** | Ошибка замены JSON или завершения транзакции при пересборке восстанавливает оба файла и запись SQLite. | [submitter_hitl.py](src/hh_agent/infrastructure/submitter_hitl.py) | `tests/test_review_and_transport.py::test_failed_redraft_restores_both_files_and_database` |
+| **C-117** | При наличии профиля проверка отвергает подмену цитаты и дописанное утверждение. | [notary.py](src/hh_agent/safety/notary.py), [letter.py](src/hh_agent/domain/letter.py) | `tests/test_review_and_transport.py::test_letters_use_full_claims_without_model_prose_and_notary_checks_quotes` |
+| **C-118** | Сохранение выбора примеров меняет версию. Веб-панель отклоняет одобрение ранее показанного письма. | [draft_review.py](src/hh_agent/application/draft_review.py), [web_dashboard.py](src/hh_agent/interfaces/web_dashboard.py) | `tests/test_live_operations_v100.py::test_web_dashboard_api_csrf_origin_hitl_and_cohosted_mcp` |
+| **C-119** | Входящее сообщение MCP ограничено 16 МиБ. Сервер и мост дочитывают тело по частям, повреждённый кадр не отправляется дальше. | [mcp_framing.py](src/hh_agent/interfaces/mcp_framing.py) | `tests/test_review_and_transport.py::test_bridge_and_server_read_partial_utf8_frames_and_preserve_next_message`, `tests/test_review_and_transport.py::test_invalid_framing_stops_before_forwarding` |
+| **C-120** | Мост требует HTTPS вне loopback и не переходит по перенаправлению HTTP. | [mcp_bridge.py](src/hh_agent/interfaces/mcp_bridge.py) | `tests/test_review_and_transport.py::test_stdio_size_boundary_and_remote_https`, `tests/test_review_and_transport.py::test_bridge_does_not_follow_redirects` |
+| **C-121** | Два адреса облачных метаданных блокируются и при разрешённых частных сетях. | [url_guard.py](src/hh_agent/safety/url_guard.py) | `tests/test_review_and_transport.py::test_cloud_metadata_is_blocked_without_banning_overlay_networks` |
+| **C-122** | При оценке порядка учитываются все равные баллы на границе первых K мест. | [sandbox_eval.py](src/hh_agent/application/sandbox_eval.py) | `tests/test_sandbox_and_mcp.py::test_average_ndcg_accounts_for_ties_across_top_k_and_input_order` |
+| **C-123** | Проверка выпуска останавливается при изменении архива после создания манифеста и при обнаружении приватного каталога. | [verify_dist.py](scripts/verify_dist.py) | `tests/test_site_and_repo_hygiene.py::test_release_packages_and_manifest` |

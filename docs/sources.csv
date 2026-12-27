@@ -8,3 +8,20 @@ id,publisher,title,url,accessed
 7,hh.ru,Новые правила доступа к вакансиям через API hh.ru,https://hh.ru/blog/dostup-k-vakansiyam-cherez-api-hh-ru,2026-12-28
 8,W3C,Verifiable Credentials Data Model v2.0,https://www.w3.org/TR/vc-data-model/,2026-12-28
 9,1EdTech,Open Badges,https://www.1edtech.org/standards/open-badges,2026-12-28
+10,hh.ru,ИИ при отборе резюме,https://hh.ru/blog/ii-pomoshchnik-i-rezyume,2026-12-28
+11,hh.ru,Как подтвердить свои навыки в резюме,https://feedback.hh.ru/knowledge-base/article/7110,2026-12-28
+12,LinkedIn,LinkedIn Gives Professionals the Edge with Verified Skills and Tools to Navigate the Job Search,https://news.linkedin.com/2026/Professional_Edge_Skills_Verified,2026-12-28
+13,AienTech,Dossier README,https://github.com/AienTech/dossier,2026-12-28
+14,Product Radar,Сопровод,https://productradar.ru/product/soprovod/,2026-12-28
+15,Product Radar,RoleFind,https://productradar.ru/product/rolefind-avtootkliki/,2026-12-28
+16,Product Radar,Workaem,https://productradar.ru/product/workaem/,2026-12-28
+17,Cowles Foundation,Signaling in the Age of AI: Evidence from Cover Letters (CFDP 2577),https://cowles.yale.edu/research/cfdp-2577-signaling-age-ai-evidence-cover-letters,2026-12-28
+18,Management Science,Does AI Cheapen Talk? Theory and Evidence from Global Entrepreneurship and Hiring,https://pubsonline.informs.org/doi/10.1287/mnsc.2024.07027,2026-12-28
+19,IZA,Informing the Job Search: A Field Experiment in an Urban Labor Market (DP 18821),https://www.iza.org/publications/dp/18821/informing-the-job-search-a-field-experiment-in-an-urban-labor-market,2026-12-28
+20,arXiv,Algorithmic Writing Assistance on Jobseekers' Resumes Increases Hires,https://arxiv.org/abs/2301.08083,2026-12-28
+21,Microsoft Research,Computing Information Retrieval Performance Measures Efficiently in the Presence of Tied Scores,https://www.microsoft.com/en-us/research/publication/computing-information-retrieval-performance-measures-efficiently-in-the-presence-of-tied-scores/,2026-12-28
+22,GitHub,Using artifact attestations to establish provenance for builds,https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations,2026-12-28
+23,GitHub CLI,gh attestation verify,https://cli.github.com/manual/gh_attestation_verify,2026-12-28
+24,GitHub,Verify release integrity,https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity,2026-12-28
+25,Amazon EC2,Retrieve the instance identity document,https://docs.aws.amazon.com/us_en/AWSEC2/latest/UserGuide/retrieve-iid.html,2026-12-28
+26,Alibaba Cloud,Instance metadata,https://www.alibabacloud.com/help/en/ens/instance-metadata,2026-12-28
