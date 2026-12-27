@@ -434,6 +434,8 @@ class ApplicationRecord:
     updated_at: datetime = field(default_factory=utc_now)
     submitted_at: datetime | None = None
     counts_toward_limit: bool = False
+    letter_style: str = "direct_tech_bullets"
+    bandit_pull_counted: bool = False
 
 
 @dataclass(frozen=True)

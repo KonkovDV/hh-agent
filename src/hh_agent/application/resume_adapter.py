@@ -19,6 +19,7 @@ from hh_agent.domain.models import (
     Vacancy,
     utc_now,
 )
+from hh_agent.domain.profile_rules import has_multi_role_title
 
 from .cover_letter import AI_SLOP_PHRASES
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE
@@ -103,7 +104,7 @@ class ZeroFabricationResumeAdapter:
         for sk in cand_known_raw:
             cand_known_tokens.update(canonicalize_skill_phrase(sk))
         for f in profile.evidence_facts:
-            cand_known_tokens.update(tokenize_tech(f.exact_claim))
+            cand_known_tokens.update(tokenize_tech(f"{f.exact_claim} {f.personal_role}"))
 
         # 1. Переупорядочиваем ТОЛЬКО реальные факты (приоритет: слот -> релевантность -> верификация)
         slot_facts = profile.facts_for_slot(chosen_slot)
@@ -211,7 +212,7 @@ class ZeroFabricationResumeAdapter:
 
         warnings: list[str] = []
         struct_10 = 10.0
-        if any(sep in chosen_slot.title for sep in ("/", "|", ",")):
+        if has_multi_role_title(chosen_slot.title):
             struct_10 -= 2.5
             warnings.append("MULTI_ROLE_TITLE: в заголовке слота несколько ролей.")
         if len(prioritized) > 25:

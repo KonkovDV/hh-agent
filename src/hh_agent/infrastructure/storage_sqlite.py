@@ -69,7 +69,9 @@ CREATE TABLE IF NOT EXISTS applications (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     submitted_at TEXT,
-    counts_toward_limit INTEGER NOT NULL DEFAULT 0
+    counts_toward_limit INTEGER NOT NULL DEFAULT 0,
+    letter_style TEXT NOT NULL DEFAULT 'direct_tech_bullets',
+    bandit_pull_counted INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_applications_state ON applications(state);
@@ -252,6 +254,18 @@ class SQLiteStateRepository:
             self._conn.execute(
                 "ALTER TABLE state_events ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''"
             )
+        ver_row = self._conn.execute("PRAGMA user_version").fetchone()
+        user_version = int(ver_row[0]) if ver_row else 0
+        if user_version < 2:
+            if "letter_style" not in app_cols:
+                self._conn.execute(
+                    "ALTER TABLE applications ADD COLUMN letter_style TEXT NOT NULL DEFAULT 'direct_tech_bullets'"
+                )
+            if "bandit_pull_counted" not in app_cols:
+                self._conn.execute(
+                    "ALTER TABLE applications ADD COLUMN bandit_pull_counted INTEGER NOT NULL DEFAULT 0"
+                )
+            self._conn.execute("PRAGMA user_version = 2")
 
     def close(self) -> None:
         if self._conn is not None:
@@ -261,7 +275,7 @@ class SQLiteStateRepository:
     def __enter__(self) -> SQLiteStateRepository:
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         self.close()
 
     def upsert_vacancy(self, vacancy: Vacancy) -> None:
@@ -292,14 +306,19 @@ class SQLiteStateRepository:
                 has_test, response_url, archived, published_at, raw_json, ingested_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(vacancy_id) DO UPDATE SET
+                employer_id=excluded.employer_id,
+                employer_name=excluded.employer_name,
                 title=excluded.title,
                 area=excluded.area,
                 work_format=excluded.work_format,
                 salary_from=excluded.salary_from,
                 salary_to=excluded.salary_to,
+                salary_currency=excluded.salary_currency,
+                salary_gross=excluded.salary_gross,
                 has_test=excluded.has_test,
                 response_url=excluded.response_url,
                 archived=excluded.archived,
+                published_at=excluded.published_at,
                 raw_json=excluded.raw_json
             """,
             (
@@ -382,6 +401,8 @@ class SQLiteStateRepository:
             updated_at=parse_iso_dt(row["updated_at"]) or utc_now(),
             submitted_at=parse_iso_dt(row["submitted_at"]),
             counts_toward_limit=bool(row["counts_toward_limit"]),
+            letter_style=str(row["letter_style"]) if row["letter_style"] else "direct_tech_bullets",
+            bandit_pull_counted=bool(row["bandit_pull_counted"]),
         )
 
     def get_application(self, vacancy_id: str) -> ApplicationRecord | None:
@@ -398,8 +419,8 @@ class SQLiteStateRepository:
                 vacancy_id, employer_id, state, resume_id, tier1_score, judge_score,
                 fit_bucket, cutoff_failed, cover_letter, lint_passed, pause_reason,
                 review_artifact_path, report_json, created_at, updated_at, submitted_at,
-                counts_toward_limit
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                counts_toward_limit, letter_style, bandit_pull_counted
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(vacancy_id) DO UPDATE SET
                 state=excluded.state,
                 resume_id=excluded.resume_id,
@@ -414,7 +435,9 @@ class SQLiteStateRepository:
                 report_json=excluded.report_json,
                 updated_at=excluded.updated_at,
                 submitted_at=excluded.submitted_at,
-                counts_toward_limit=excluded.counts_toward_limit
+                counts_toward_limit=excluded.counts_toward_limit,
+                letter_style=excluded.letter_style,
+                bandit_pull_counted=excluded.bandit_pull_counted
             """,
             (
                 record.vacancy_id,
@@ -434,6 +457,8 @@ class SQLiteStateRepository:
                 record.updated_at.isoformat(),
                 record.submitted_at.isoformat() if record.submitted_at else None,
                 1 if record.counts_toward_limit else 0,
+                record.letter_style or "direct_tech_bullets",
+                1 if record.bandit_pull_counted else 0,
             ),
         )
         self._maybe_commit()

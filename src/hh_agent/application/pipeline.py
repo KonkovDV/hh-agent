@@ -154,12 +154,12 @@ class ApplicationPipeline:
         record: ApplicationRecord,
         to_state: ApplicationState,
         reason: str,
-        metadata: dict | None = None,
+        metadata: dict[str, Any] | None = None,
         *,
         now: datetime | None = None,
         seen: tuple[str, str, float, datetime] | None = None,
         cooldown: tuple[str, str, datetime, str] | None = None,
-        outbox: tuple[str, str, str, dict, datetime] | None = None,
+        outbox: tuple[str, str, str, dict[str, Any], datetime] | None = None,
         manual_queue: tuple[str, str, str, str | None, datetime] | None = None,
     ) -> None:
         event = ApplicationStateMachine.transition(
@@ -615,6 +615,7 @@ class ApplicationPipeline:
             letter_style=letter_style,
             osint_hint=osint_hint,
         )
+        record.letter_style = letter_style
         record.cover_letter = draft.cover_letter
         record.lint_passed = draft.lint_result.passed
         self._record_transition(record, ApplicationState.DRAFTED, "DRAFT_CREATED", now=ref_now)
@@ -877,6 +878,9 @@ class ApplicationPipeline:
         vacancy: Vacancy,
         profile: CandidateProfile,
         now: datetime | None = None,
+        *,
+        letter_style: str | None = None,
+        reselect_slot: bool = False,
     ) -> ApplicationRecord:
         """Безопасно перегенерирует черновик и карточку ревью для `AWAITING_APPROVAL` без смены статуса и квоты."""
         ref_now = now or utc_now()
@@ -889,7 +893,21 @@ class ApplicationPipeline:
                 record.state.value,
                 "REDRAFT_REQUIRES_AWAITING_APPROVAL",
             )
-        slot = profile.get_slot(record.resume_id) if record.resume_id else self.slot_selector.select(vacancy, profile, now=ref_now).selected_slot
+        if reselect_slot or not record.resume_id:
+            slot = self.slot_selector.select(vacancy, profile, now=ref_now).selected_slot
+        else:
+            slot = profile.get_slot(record.resume_id)
+        chosen_style = (letter_style or "").strip()
+        if not chosen_style:
+            if self.bandit_router is not None and hasattr(self.repository, "bandit_get_arms"):
+                slot_arms = [
+                    a for a in self.repository.bandit_get_arms() if a.resume_id == slot.resume_id
+                ]
+                if slot_arms:
+                    picked, _ = self.bandit_router.select_arm(slot_arms)
+                    chosen_style = picked.letter_style
+            if not chosen_style:
+                chosen_style = record.letter_style or "direct_tech_bullets"
         report = self.judge.evaluate(vacancy, slot, profile)
         osint_hint: str | None = None
         if self.osint_engine is not None:
@@ -899,7 +917,7 @@ class ApplicationPipeline:
             slot,
             report,
             profile,
-            letter_style="direct_tech_bullets",
+            letter_style=chosen_style,
             osint_hint=osint_hint,
         )
         if not draft.lint_result.passed:
@@ -925,6 +943,7 @@ class ApplicationPipeline:
                 raise ValueError(f"NOTARY_REJECTED: {codes}")
         _, artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
         record.resume_id = slot.resume_id
+        record.letter_style = chosen_style
         record.judge_score = report.deterministic_score
         record.cover_letter = draft.cover_letter
         record.lint_passed = draft.lint_result.passed
@@ -937,7 +956,11 @@ class ApplicationPipeline:
                 from_state=ApplicationState.AWAITING_APPROVAL,
                 to_state=ApplicationState.AWAITING_APPROVAL,
                 reason="DRAFT_REGENERATED",
-                metadata={"resume_id": slot.resume_id, "chars": len(draft.cover_letter)},
+                metadata={
+                    "resume_id": slot.resume_id,
+                    "letter_style": chosen_style,
+                    "chars": len(draft.cover_letter),
+                },
                 created_at=ref_now,
             )
             atomic_fn = getattr(self.repository, "commit_transition_atomic", None)

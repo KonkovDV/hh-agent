@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
 from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, Vacancy, utc_now
+from hh_agent.domain.ports import LLMProviderPort
 
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
@@ -111,7 +113,7 @@ def _paired_sign_flip_p_value(diffs: list[float], n_perm: int = 2000, seed: int 
 class SandboxEvaluator:
     """Попарно сравнивает две конфигурации агента на одном размеченном датасете."""
 
-    def __init__(self, llm_factory) -> None:
+    def __init__(self, llm_factory: Callable[[], LLMProviderPort]) -> None:
         self.llm_factory = llm_factory
 
     def evaluate_config(

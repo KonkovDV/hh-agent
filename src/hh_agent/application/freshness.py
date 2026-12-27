@@ -13,31 +13,19 @@ from hh_agent.domain.models import (
     VerificationLevel,
     utc_now,
 )
+from hh_agent.domain.profile_rules import (
+    find_metric_conflicts,
+    find_missing_salary_slot_ids,
+    find_timeline_conflicts,
+    has_multi_role_title,
+)
 
 MSK_TZ = timezone(timedelta(hours=3))
 WEAK_VERB_RE = re.compile(
     r"\b(участвовал[аи]?|помогал[аи]?|знаком[аы]?|присутствовал[аи]?|наблюдал[аи]?)\b",
     re.IGNORECASE,
 )
-_PARENS_RE = re.compile(r"\([^)]*\)")
-_BENCHMARK_METRIC_POST_RE = re.compile(
-    r"\b(leetcode|rosalind|codeforces|kaggle|codewars)\b[^0-9\n.;]{0,16}?(\d[\d \u00a0]{0,6}\d|\d+)",
-    re.IGNORECASE,
-)
-_BENCHMARK_METRIC_PRE_RE = re.compile(
-    r"(\d[\d \u00a0]{0,6}\d|\d+)\s+(?:задач[аи]?|problems?|решен[оа]?|tasks?)\s+(?:на|в|in|on)?\s*\b(leetcode|rosalind|codeforces|kaggle|codewars)\b",
-    re.IGNORECASE,
-)
-
-
-def _has_multi_role_title(title: str) -> bool:
-    """Отличает несколько ролей (`/`/`|`/`,` вне скобок, слишком длинный SEO-заголовок) от стека в скобках."""
-    if "/" in title or "|" in title:
-        return True
-    without_parens = _PARENS_RE.sub("", title)
-    if "," in without_parens:
-        return True
-    return len(title.strip()) > 70
+_has_multi_role_title = has_multi_role_title
 
 
 class ResumeFreshnessScheduler:
@@ -128,8 +116,10 @@ class UnifiedProfileAuditor:
                     )
                 )
 
-            # 2a. Отсутствие желаемой зарплаты снижает полноту резюме и отсекает фильтры работодателей
-            if slot.desired_salary_rub is None:
+        # 2a. Отсутствие желаемой зарплаты снижает полноту резюме и отсекает фильтры работодателей
+        missing_salary_ids = set(find_missing_salary_slot_ids(profile))
+        for slot in profile.resume_slots:
+            if slot.resume_id in missing_salary_ids:
                 findings.append(
                     ProfileAuditFinding(
                         code="MISSING_DESIRED_SALARY",
@@ -153,26 +143,16 @@ class UnifiedProfileAuditor:
                 )
 
         # 2c. Конфликт дат работы в одной и той же компании между разными ExperienceVariant
-        variants_by_id = {v.variant_id: v for v in profile.experience_variants}
-        company_ranges: dict[str, list[tuple[str, str, str | None]]] = defaultdict(list)
-        for slot in profile.resume_slots:
-            for vid in slot.experience_variant_ids:
-                ev = variants_by_id.get(vid)
-                if ev is not None:
-                    company_ranges[ev.company.strip().lower()].append((ev.variant_id, ev.start_date, ev.end_date))
-        for company_key, entries in company_ranges.items():
-            unique_spans = {(s, e) for _, s, e in entries}
-            if len(unique_spans) > 1:
-                vids = sorted({vid for vid, _, _ in entries})
-                findings.append(
-                    ProfileAuditFinding(
-                        code="CROSS_SLOT_TIMELINE_CONFLICT",
-                        severity="warning",
-                        target_id=company_key,
-                        message=f"Расхождение дат работы в компании '{company_key}' между вариантами {vids}.",
-                        recommendation="Выровняйте start_date/end_date между версиями опыта: разные даты в одной компании выглядят как флаг подделки в ATS.",
-                    )
+        for company_key, vids in find_timeline_conflicts(profile).items():
+            findings.append(
+                ProfileAuditFinding(
+                    code="CROSS_SLOT_TIMELINE_CONFLICT",
+                    severity="warning",
+                    target_id=company_key,
+                    message=f"Расхождение дат работы в компании '{company_key}' между вариантами {vids}.",
+                    recommendation="Выровняйте start_date/end_date между версиями опыта: разные даты в одной компании выглядят как флаг подделки в ATS.",
                 )
+            )
 
         # 3. Несколько ОТКРЫТЫХ резюме с разными professional_role
         open_roles: dict[str, list[str]] = defaultdict(list)
@@ -229,36 +209,19 @@ class UnifiedProfileAuditor:
                 )
 
         # 5b. Конфликт числовых метрик одной платформы/рейтинга в фактах профиля
-        metric_values: dict[str, set[int]] = defaultdict(set)
-        metric_facts: dict[str, set[str]] = defaultdict(set)
-        for fact in profile.evidence_facts:
-            combined = f"{fact.exact_claim} {fact.personal_role}"
-            for m in _BENCHMARK_METRIC_POST_RE.finditer(combined):
-                label = m.group(1).lower()
-                digits = re.sub(r"[\s\u00a0]+", "", m.group(2))
-                if digits.isdigit():
-                    metric_values[label].add(int(digits))
-                    metric_facts[label].add(fact.fact_id)
-            for m in _BENCHMARK_METRIC_PRE_RE.finditer(combined):
-                digits = re.sub(r"[\s\u00a0]+", "", m.group(1))
-                label = m.group(2).lower()
-                if digits.isdigit():
-                    metric_values[label].add(int(digits))
-                    metric_facts[label].add(fact.fact_id)
-        for label, vals in sorted(metric_values.items()):
-            if len(vals) > 1:
-                findings.append(
-                    ProfileAuditFinding(
-                        code="CROSS_SLOT_METRIC_CONFLICT",
-                        severity="warning",
-                        target_id=label,
-                        message=(
-                            f"Противоречивые значения метрики '{label}' в фактах "
-                            f"{sorted(metric_facts[label])}: {sorted(vals)}."
-                        ),
-                        recommendation="Приведите счётчики и рейтинги к одному актуальному значению во всех резюме (рубрика consistency LLM-судьи).",
-                    )
+        for label, (fact_ids, vals) in find_metric_conflicts(profile).items():
+            findings.append(
+                ProfileAuditFinding(
+                    code="CROSS_SLOT_METRIC_CONFLICT",
+                    severity="warning",
+                    target_id=label,
+                    message=(
+                        f"Противоречивые значения метрики '{label}' в фактах "
+                        f"{fact_ids}: {vals}."
+                    ),
+                    recommendation="Приведите счётчики и рейтинги к одному актуальному значению во всех резюме (рубрика consistency LLM-судьи).",
                 )
+            )
 
         # 6. Подтверждённые навыки (hh_test / gosuslugi_skill)
         verified_badges = [

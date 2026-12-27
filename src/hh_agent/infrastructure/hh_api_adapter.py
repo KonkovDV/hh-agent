@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hh_agent import __version__
 from hh_agent.domain.errors import (
     AuthRequiredError,
     HumanInterventionRequired,
@@ -79,7 +80,7 @@ def _parse_retry_after(value: str | None) -> float | None:
         return None
 
 
-def normalize_hh_work_format(item: dict) -> str:
+def normalize_hh_work_format(item: dict[str, Any]) -> str:
     """Нормализует формат работы из схемы hh.ru 2025–2026 (`work_format`) с fallback на `schedule.id`."""
     wf_list = item.get("work_format")
     if isinstance(wf_list, list):
@@ -187,7 +188,7 @@ class OfficialHHApiClient:
     def __init__(
         self,
         access_token: str | None,
-        hh_user_agent: str = "hh-agent/1.4.1 (contact: local-user@example.invalid)",
+        hh_user_agent: str = f"hh-agent/{__version__} (contact: local-user@example.invalid)",
         rate_limiter: TokenBucketRateLimiter | None = None,
         max_retries: int = 3,
     ) -> None:
@@ -201,7 +202,7 @@ class OfficialHHApiClient:
         path: str,
         params: dict[str, str | int] | None = None,
         method: str = "GET",
-    ) -> dict:
+    ) -> dict[str, Any]:
         url = f"{self.BASE_URL}{path}"
         if params:
             url = f"{url}?{urllib.parse.urlencode(params)}"
@@ -219,7 +220,10 @@ class OfficialHHApiClient:
             req = urllib.request.Request(url, headers=headers, method=method)
             try:
                 with urllib.request.urlopen(req, timeout=20) as resp:
-                    return json.loads(resp.read().decode("utf-8"))
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("Ожидался JSON-объект от api.hh.ru")
+                    return payload
             except urllib.error.HTTPError as exc:
                 body = exc.read().decode("utf-8", errors="replace")
                 if exc.code == 403 or "captcha_required" in body.lower():

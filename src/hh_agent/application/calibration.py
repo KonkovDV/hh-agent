@@ -47,6 +47,8 @@ class SplitConformalClassifier:
         n = len(cal_scores)
         nonconf: list[float] = []
         for s, y in zip(cal_scores, cal_labels, strict=True):
+            if isinstance(y, bool) or y not in (0, 1):
+                raise ValueError(f"cal_labels должен содержать только 0 или 1, получено: {y!r}")
             p = min(1.0, max(0.0, float(s)))
             nonconf.append(1.0 - p if int(y) == 1 else p)
         nonconf.sort()
@@ -58,6 +60,7 @@ class SplitConformalClassifier:
             "q_hat": round(self._q_hat, 4),
             "sample_size": float(n),
             "coverage_target": round(1.0 - alpha, 4),
+            "low_sample_warning": 1.0 if n < 20 else 0.0,
         }
 
     def predict_set(self, score: float) -> set[int]:

@@ -1,4 +1,4 @@
-"""MCPToolRegistry: JSON-RPC 2.0 MCP-сервер (stdio NDJSON/Content-Length + Streamable HTTP, v1.4.1).
+"""MCPToolRegistry: JSON-RPC 2.0 MCP-сервер (stdio NDJSON/Content-Length + Streamable HTTP, v1.5.0).
 
 Поддерживает версии спецификации MCP ``2025-11-25``, ``2025-06-18``, ``2025-03-26``, ``2024-11-05``:
 - 24 инструмента с ``annotations.readOnlyHint=True``, строгими ``inputSchema`` и ``structuredContent``;
@@ -20,6 +20,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, BinaryIO, Final, TextIO
 
+from hh_agent import __version__
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
 from hh_agent.application.employer_osint import (
@@ -68,7 +69,7 @@ SUPPORTED_MCP_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
     "2024-11-05",
 )
 SERVER_NAME: Final = "hh-agent"
-SERVER_VERSION: Final = "1.4.1"
+SERVER_VERSION: Final = __version__
 _MAX_MESSAGE_BYTES: Final = 16 * 1024 * 1024
 _MAX_HEADER_LINES: Final = 32
 _LIMITS_FALLBACK_MD: Final = (
@@ -559,7 +560,7 @@ class MCPToolRegistry:
                         "resources": {"subscribe": False, "listChanged": False},
                         "prompts": {"listChanged": False},
                     },
-                    "serverInfo": {"name": "hh-agent", "version": "1.4.1"},
+                    "serverInfo": {"name": "hh-agent", "version": "1.5.0"},
                     "instructions": (
                         "Read-only & advisory hh-agent MCP server. All 24 tools analyze vacancies, "
                         "simulate hh.ru readers, and draft zero-fabrication artifacts without mutating "
@@ -1099,7 +1100,7 @@ class MCPToolRegistry:
         raw_state = args.get("by_state")
         if raw_state is not None:
             diagnostics = self._diagnostics.diagnose({str(k): int(v) for k, v in raw_state.items()})
-        return build_sarif_report(profile_findings=findings, diagnostics=diagnostics, tool_version="1.4.1")
+        return build_sarif_report(profile_findings=findings, diagnostics=diagnostics, tool_version=__version__)
 
     def _tool_audit_system_seams(self, args: dict[str, Any]) -> dict[str, Any]:
         profile = self._require_profile()
@@ -1119,7 +1120,7 @@ class MCPToolRegistry:
             with SQLiteStateRepository(self.db_path) as repo:
                 db_ok, mismatches = repo.verify_state_event_consistency()
         return {
-            "version": "1.4.1",
+            "version": __version__,
             "monotonicity_certified": mono.certified,
             "monotonicity_checked_pairs": mono.checked_pairs,
             "monotonicity_counterexamples": mono.counterexamples,

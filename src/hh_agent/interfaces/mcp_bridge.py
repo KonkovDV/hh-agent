@@ -19,6 +19,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, BinaryIO, Final
+from urllib.parse import urlsplit
+
+from hh_agent import __version__
+from hh_agent.infrastructure.runtime_config import parse_dotenv_lines
 
 DEFAULT_MCP_URL: Final = "http://127.0.0.1:8787/mcp"
 DEFAULT_PROTOCOL_VERSION: Final = "2025-11-25"
@@ -34,19 +38,9 @@ def _log(msg: str) -> None:
 def read_mcp_token(env_file: Path | None = None, *, token_env: str = "HH_AGENT_MCP_TOKEN") -> str:
     """Читает Bearer-токен из указанного `.env` файла (если задан и содержит ключ) или из окружения."""
     if env_file is not None and env_file.is_file():
-        for raw_line in env_file.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("export "):
-                line = line[len("export ") :].strip()
-            if "=" not in line:
-                continue
-            key, val = line.split("=", 1)
-            if key.strip() == token_env:
-                token = val.strip().strip('"').strip("'")
-                if token:
-                    return token
+        for key, val in parse_dotenv_lines(env_file.read_text(encoding="utf-8-sig", errors="ignore")):
+            if key == token_env and val:
+                return val
     return os.environ.get(token_env, "").strip()
 
 
@@ -97,7 +91,11 @@ class StreamableHTTPBridge:
         *,
         token_env: str = "HH_AGENT_MCP_TOKEN",
     ) -> None:
-        self.mcp_url = mcp_url.strip() or DEFAULT_MCP_URL
+        cleaned_url = mcp_url.strip() or DEFAULT_MCP_URL
+        scheme = urlsplit(cleaned_url).scheme.lower()
+        if scheme not in {"http", "https"}:
+            raise ValueError(f"Unsupported MCP URL scheme: {scheme!r} (expected http or https)")
+        self.mcp_url = cleaned_url
         self.env_file = env_file
         self.token_env = token_env
         self.token = read_mcp_token(env_file, token_env=token_env)
@@ -146,7 +144,7 @@ class StreamableHTTPBridge:
             "params": {
                 "protocolVersion": self.protocol_version,
                 "capabilities": {},
-                "clientInfo": {"name": "hh-agent-bridge", "version": "1.4.1"},
+                "clientInfo": {"name": "hh-agent-bridge", "version": __version__},
             },
         }
         try:

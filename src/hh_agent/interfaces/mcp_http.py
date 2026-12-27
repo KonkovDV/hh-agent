@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-import hmac
+import io
 import ipaddress
 import json
 import secrets
@@ -18,6 +18,8 @@ from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Final
 from urllib.parse import urlsplit
+
+from hh_agent.safety.mandate_outbox import safe_equal_str as safe_equal_str
 
 from .mcp_server import DEFAULT_MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION, MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card
@@ -36,12 +38,81 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
-def safe_equal_str(left: str, right: str) -> bool:
-    """Сравнение в постоянном времени для произвольных Unicode-строк (без TypeError на не-ASCII)."""
-    return hmac.compare_digest(
-        left.encode("utf-8", "surrogatepass"),
-        right.encode("utf-8", "surrogatepass"),
-    )
+def handle_mcp_http_delete(
+    session_id: str | None,
+    sessions: set[str],
+) -> tuple[int, dict[str, Any] | None]:
+    """Общий обработчик `DELETE /mcp` (Streamable HTTP 2025-11-25)."""
+    if not session_id or session_id not in sessions:
+        return 404, {"error": "Missing, unknown, or expired Mcp-Session-Id"}
+    sessions.discard(session_id)
+    return 204, None
+
+
+def handle_mcp_http_post(
+    registry: MCPToolRegistry,
+    *,
+    raw_content_length: str | None,
+    rfile: io.BufferedIOBase,
+    session_id: str | None,
+    sessions: set[str],
+    max_body_bytes: int = _MAX_BODY_BYTES,
+) -> tuple[int, dict[str, Any] | None, dict[str, str]]:
+    """Общий обработчик `POST /mcp` для standalone MCP HTTP и совмещённого Web Control Center."""
+    if raw_content_length is None:
+        return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Missing Content-Length"}}, {}
+    try:
+        content_length = int(raw_content_length)
+    except ValueError:
+        return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length"}}, {}
+    if content_length < 0:
+        return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length"}}, {}
+    if content_length > max_body_bytes:
+        return 413, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Payload too large"}}, {}
+
+    body = rfile.read(content_length)
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}, {}
+
+    extra_headers: dict[str, str] = {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION}
+    if isinstance(parsed, list):
+        return (
+            400,
+            {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {
+                    "code": -32600,
+                    "message": "JSON-RPC batches are not supported in MCP 2025-11-25",
+                },
+            },
+            extra_headers,
+        )
+    if not isinstance(parsed, dict):
+        return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "JSON-RPC body must be an object"}}, {}
+
+    if parsed.get("method") != "initialize" and (not session_id or session_id not in sessions):
+        return (
+            404,
+            {
+                "jsonrpc": "2.0",
+                "id": parsed.get("id"),
+                "error": {"code": -32001, "message": "Missing, unknown, or expired Mcp-Session-Id"},
+            },
+            extra_headers,
+        )
+
+    resp = registry.handle_message(parsed)
+    if resp is None:
+        return 202, None, extra_headers
+    if parsed.get("method") == "initialize" and "result" in resp:
+        sid = secrets.token_hex(16)
+        sessions.add(sid)
+        extra_headers["Mcp-Session-Id"] = sid
+        extra_headers["MCP-Protocol-Version"] = str(resp["result"].get("protocolVersion", DEFAULT_MCP_PROTOCOL_VERSION))
+    return 200, resp, extra_headers
 
 
 def is_host_allowed(host_header: str | None, allowed_hosts: Sequence[str] = ()) -> bool:
@@ -171,12 +242,11 @@ def _make_handler(
                 return
             if not self._check_origin() or not self._check_auth():
                 return
-            session_id = self.headers.get("Mcp-Session-Id")
-            if not session_id or session_id not in sessions:
-                self._send_json(404, {"error": "Missing, unknown, or expired Mcp-Session-Id"})
-                return
-            sessions.discard(session_id)
-            self._send_empty(204)
+            status, payload = handle_mcp_http_delete(self.headers.get("Mcp-Session-Id"), sessions)
+            if payload is None:
+                self._send_empty(status)
+            else:
+                self._send_json(status, payload)
 
         def do_POST(self) -> None:  # noqa: N802
             if not self._check_host():
@@ -188,74 +258,18 @@ def _make_handler(
             if not self._check_origin() or not self._check_auth():
                 return
 
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None:
-                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Missing Content-Length"}})
-                return
-            try:
-                content_length = int(raw_len)
-            except ValueError:
-                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length"}})
-                return
-            if content_length < 0:
-                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length"}})
-                return
-            if content_length > _MAX_BODY_BYTES:
-                self._send_json(413, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Payload too large"}})
-                return
-
-            body = self.rfile.read(content_length)
-            try:
-                parsed = json.loads(body.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}})
-                return
-
-            extra_headers: dict[str, str] = {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION}
-
-            if isinstance(parsed, list):
-                self._send_json(
-                    400,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {
-                            "code": -32600,
-                            "message": "JSON-RPC batches are not supported in MCP 2025-11-25",
-                        },
-                    },
-                    extra_headers,
-                )
-                return
-
-            if not isinstance(parsed, dict):
-                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "JSON-RPC body must be an object"}})
-                return
-
-            if parsed.get("method") != "initialize":
-                session_id = self.headers.get("Mcp-Session-Id")
-                if not session_id or session_id not in sessions:
-                    self._send_json(
-                        404,
-                        {
-                            "jsonrpc": "2.0",
-                            "id": parsed.get("id"),
-                            "error": {"code": -32001, "message": "Missing, unknown, or expired Mcp-Session-Id"},
-                        },
-                        extra_headers,
-                    )
-                    return
-
-            resp = registry.handle_message(parsed)
-            if resp is None:
-                self._send_empty(202, extra_headers)
-                return
-            if parsed.get("method") == "initialize" and "result" in resp:
-                sid = secrets.token_hex(16)
-                sessions.add(sid)
-                extra_headers["Mcp-Session-Id"] = sid
-                extra_headers["MCP-Protocol-Version"] = str(resp["result"].get("protocolVersion", DEFAULT_MCP_PROTOCOL_VERSION))
-            self._send_json(200, resp, extra_headers)
+            status, payload, extra_headers = handle_mcp_http_post(
+                registry,
+                raw_content_length=self.headers.get("Content-Length"),
+                rfile=self.rfile,
+                session_id=self.headers.get("Mcp-Session-Id"),
+                sessions=sessions,
+                max_body_bytes=_MAX_BODY_BYTES,
+            )
+            if payload is None:
+                self._send_empty(status, extra_headers)
+            else:
+                self._send_json(status, payload, extra_headers)
 
     return _MCPHTTPHandler
 

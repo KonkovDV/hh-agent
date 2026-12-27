@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
+from hh_agent import __version__
 from hh_agent.application.precision_strategy import DiagnosticRecommendation
 from hh_agent.domain.models import ProfileAuditFinding, utc_now
 from hh_agent.safety.jcs_merkle import canonicalize_jcs
@@ -71,7 +72,7 @@ def build_sarif_report(
     profile_findings: Sequence[ProfileAuditFinding] = (),
     notary_report: NotaryReport | None = None,
     diagnostics: Sequence[DiagnosticRecommendation] = (),
-    tool_version: str = "1.4.1",
+    tool_version: str = __version__,
     reproducibility_hash: str | None = None,
 ) -> dict[str, Any]:
     """Строит канонический OASIS SARIF 2.1.0 отчёт из аудита профиля, нотариуса и диагностики."""
@@ -193,7 +194,7 @@ def render_sarif_json(
     profile_findings: Sequence[ProfileAuditFinding] = (),
     notary_report: NotaryReport | None = None,
     diagnostics: Sequence[DiagnosticRecommendation] = (),
-    tool_version: str = "1.4.1",
+    tool_version: str = __version__,
     reproducibility_hash: str | None = None,
 ) -> str:
     payload = build_sarif_report(
@@ -211,7 +212,7 @@ def build_in_toto_statement(
     bundle_dir: Path,
     subject_files: Sequence[str],
     run_id: str,
-    code_version: str = "1.4.1",
+    code_version: str = __version__,
     outcome: str = "PASS",
     summary_passed: bool = True,
     merkle_root_hex: str | None = None,

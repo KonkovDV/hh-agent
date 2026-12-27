@@ -1,0 +1,48 @@
+# Архитектура `hh-agent` (`ARCHITECTURE.md`)
+
+[README](README.md) · [English](README.en.md) · [Карта документов](docs/README.md) · [ADR](docs/adr/README.md) · [Границы](LIMITS.md)
+
+Короткая карта слоёв, границ доверия и потоков данных `hh-agent v1.5.0` (чистый Python 3.12+ stdlib, `dependencies = []`, `mypy --strict`, PEP 561 `py.typed`).
+
+## Слои (гексагональная архитектура)
+
+```mermaid
+flowchart TD
+    I["interfaces/ — CLI, Web Control Center, MCP stdio/HTTP/bridge, A2A/SARIF/in-toto"] --> A["application/ — pipeline, scoring, twin, bandit, calibration, resume_adapter, prep"]
+    I --> INF["infrastructure/ — SQLite WAL, hh_api_adapter, LLM providers, Telegram, runtime_config"]
+    I --> S["safety/ — notary (OFF == ON), mandate_outbox, jcs_merkle, url_guard, circuit_breaker"]
+    A --> D["domain/ — models, state_machine (16 states), profile_rules, salary_tax, inn, ports"]
+    A --> S
+    INF --> D
+    INF --> S
+    S --> D
+```
+
+| Слой | Назначение | Инвариант |
+|---|---|---|
+| `src/hh_agent/domain/` | Модели, 16-состоятельный FSM, НДФЛ 13–22%, ИНН ФНС, единые правила профиля (`profile_rules.py`), порты | Полная чистота: не импортирует `application`, `infrastructure`, `interfaces` (`tests/test_compliance_ast.py`) |
+| `src/hh_agent/data/` | Версионируемая JSON-таксономия технологий по 7 доменам (`tech_taxonomy.json`) | Загружается через `importlib.resources`, без runtime-зависимостей |
+| `src/hh_agent/safety/` | Независимый нотариус (`notary.py`), HMAC-мандаты и `outbox`, RFC 8785/6962 Merkle, SSRF-guard, rate/circuit limiters | `notary.py` никогда не импортирует `application.*`; `OFF == ON` для `advisory` |
+| `src/hh_agent/application/` | Конвейер `Tier 0 → Tier 1 → SlotSelector → MirrorHHJudge → AntiSlop → Palermo → Notary`, `HH8ReaderDigitalTwin`, `ThompsonSamplingRouter`, `SplitConformalClassifier`, `ZeroFabricationResumeAdapter`, `InterviewPrepEngine` | Zero-Fabrication: только `evidence_facts`; общие доменные правила `profile_rules.py` |
+| `src/hh_agent/infrastructure/` | `SQLiteStateRepository` (WAL, `BEGIN IMMEDIATE`, `PRAGMA user_version = 2`), `OfficialHHApiClient`, `OpenAICompatibleLLMProvider` + `PIIRedactor`, `TelegramNotifier` / `TelegramInteractiveBot`, `runtime_config.py` | Fail-closed на `403`/CAPTCHA, `utf-8-sig` для `.env`, crypto-shredding 152-ФЗ |
+| `src/hh_agent/interfaces/` | `cli.py` (`--version`, `demo`, `redraft`, `serve`, `mcp-bridge`, ...), `web_dashboard.py`, `mcp_server.py` (24 read-only tools), `mcp_http.py` (единый обработчик `/mcp`), `mcp_bridge.py`, `attestation_export.py`, `protocol_2027.py` | Strict CSP, Host `421`, Origin `403`, required `Mcp-Session-Id` `404`, Unicode-safe `safe_equal_str`, `db_path` не раскрывается в `/api/state` и `/health` |
+
+## Поток одобрения (двухшаговый HITL)
+
+```mermaid
+flowchart LR
+    D["DRAFTED / AntiSlop + Palermo + Notary"] --> AA["AWAITING_APPROVAL"]
+    AA -->|"redraft_awaiting (без квоты)"| AA
+    AA -->|"approve_draft + Mandate (HMAC + nonce)"| AP["APPROVED (квота не списана)"]
+    AP -->|"ручная отправка на hh.ru + confirm_submitted"| SUB["SUBMITTED (квота + cooldown + outbox)"]
+    SUB -->|"WEB outcome + letter_style arm"| BAN["VIEWED / CHAT / INVITED / REJECTED"]
+```
+
+## Единые источники правды
+
+- **Версия пакета:** `src/hh_agent/__init__.py` (`__version__`), синхронно с `pyproject.toml`, `mcp_server.py` (`serverInfo.version`) и `CITATION.cff` (`scripts/lint_claims.py`).
+- **Правила профиля:** `src/hh_agent/domain/profile_rules.py` (используют одновременно `UnifiedProfileAuditor` и `HH8ReaderDigitalTwin`).
+- **Таксономия технологий:** `src/hh_agent/data/tech_taxonomy.json` (`TECH_DOMAINS`, `KNOWN_TECH_TERMS`, `SYNONYM_MAP`).
+- **HTTP-логика `/mcp`:** `src/hh_agent/interfaces/mcp_http.py` (`handle_mcp_http_post`, `handle_mcp_http_delete`).
+- **`.env` парсинг и постоянное сравнение строк:** `runtime_config.parse_dotenv_lines` и `safety.mandate_outbox.safe_equal_str`.
+- **Подтверждённые свойства:** [`CLAIMS_REGISTRY.md`](CLAIMS_REGISTRY.md) (`C-01`–`C-104`).

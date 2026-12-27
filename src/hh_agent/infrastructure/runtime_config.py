@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hh_agent import __version__
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, tokenize_tech
 from hh_agent.domain.models import (
     ApplicationPolicy,
@@ -39,16 +40,10 @@ _TG_RE = re.compile(r"@[A-Za-z0-9_]{4,32}")
 _PHONE_RE = re.compile(r"\+?\d[\d\s()\-]{8,20}\d")
 
 
-def load_dotenv_file(path: str | Path = ".env") -> list[str]:
-    """Загружает KEY=VALUE из `.env` в `os.environ` (не перезаписывает уже заданные переменные).
-
-    Возвращает только имена загруженных ключей (значения секретов не возвращаются).
-    """
-    env_path = Path(path)
-    if not env_path.is_file():
-        return []
-    loaded: list[str] = []
-    for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+def parse_dotenv_lines(text: str) -> list[tuple[str, str]]:
+    """Разбирает строки `.env` (с поддержкой `export ` и кавычек) без побочных эффектов."""
+    entries: list[tuple[str, str]] = []
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
@@ -58,6 +53,20 @@ def load_dotenv_file(path: str | Path = ".env") -> list[str]:
         key, val = match.group(1), match.group(2).strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
             val = val[1:-1]
+        entries.append((key, val))
+    return entries
+
+
+def load_dotenv_file(path: str | Path = ".env") -> list[str]:
+    """Загружает KEY=VALUE из `.env` в `os.environ` (не перезаписывает уже заданные переменные).
+
+    Возвращает только имена загруженных ключей (значения секретов не возвращаются).
+    """
+    env_path = Path(path)
+    if not env_path.is_file():
+        return []
+    loaded: list[str] = []
+    for key, val in parse_dotenv_lines(env_path.read_text(encoding="utf-8-sig", errors="ignore")):
         if key not in os.environ:
             os.environ[key] = val
             loaded.append(key)
@@ -67,7 +76,7 @@ def load_dotenv_file(path: str | Path = ".env") -> list[str]:
 @dataclass(frozen=True)
 class RuntimeSettings:
     hh_access_token: str | None = None
-    hh_user_agent: str = "hh-agent/1.4.1 (contact: local-user@example.invalid)"
+    hh_user_agent: str = f"hh-agent/{__version__} (contact: local-user@example.invalid)"
     hh_db_path: str = "outputs/hh_agent.db"
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "llama3"
@@ -109,7 +118,7 @@ def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSetti
     tg_enabled = bool(tg_cfg.get("enabled", False)) or bool(tg_token and tg_chat)
 
     hh_token = os.environ.get("HH_ACCESS_TOKEN", "").strip() or None
-    hh_ua = str(hh_cfg.get("user_agent", "hh-agent/1.4.1 (contact: local-user@example.invalid)"))
+    hh_ua = str(hh_cfg.get("user_agent", f"hh-agent/{__version__} (contact: local-user@example.invalid)"))
     hh_db = os.environ.get("HH_AGENT_DB", "").strip() or str(hh_cfg.get("db_path", "outputs/hh_agent.db"))
 
     return RuntimeSettings(

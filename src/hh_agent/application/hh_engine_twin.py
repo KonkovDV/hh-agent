@@ -33,6 +33,12 @@ from hh_agent.domain.models import (
     VerificationLevel,
     utc_now,
 )
+from hh_agent.domain.profile_rules import (
+    find_metric_conflicts,
+    find_missing_salary_slot_ids,
+    find_timeline_conflicts,
+    has_multi_role_title,
+)
 
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE, MirrorHHJudge
 from .nlp_guard import extract_positive_tech_terms
@@ -978,7 +984,7 @@ class HH8ReaderDigitalTwin:
         profile: CandidateProfile,
         age_days: float,
     ) -> PreviewCardAudit:
-        single_role = not any(sep in slot.title for sep in ("/", "|", ","))
+        single_role = not has_multi_role_title(slot.title)
         vac_title_tokens = set(tokenize_tech(f"{vacancy.title} {vacancy.professional_role}")) - _GENERIC_ROLE_NOISE
         slot_title_tokens = set(tokenize_tech(slot.title)) - _GENERIC_ROLE_NOISE
         headline_matches = bool(vac_title_tokens & slot_title_tokens)
@@ -1011,6 +1017,8 @@ class HH8ReaderDigitalTwin:
         )
 
         red_flags: list[str] = []
+        if slot.resume_id in find_missing_salary_slot_ids(profile):
+            red_flags.append("MISSING_DESIRED_SALARY")
         if not single_role:
             red_flags.append("MULTI_ROLE_HEADER")
         if not headline_matches:
@@ -1043,18 +1051,16 @@ class HH8ReaderDigitalTwin:
     ) -> tuple[float, tuple[str, ...], tuple[str, ...]]:
         score = 0.92
         flags: list[str] = []
-        variants_by_id = {v.variant_id: v for v in profile.experience_variants}
 
         # 1. Конфликт дат в одной компании между ExperienceVariant
-        company_spans: dict[str, set[tuple[str, str | None]]] = defaultdict(set)
-        for s in profile.resume_slots:
-            for vid in s.experience_variant_ids:
-                ev = variants_by_id.get(vid)
-                if ev is not None:
-                    company_spans[ev.company.strip().lower()].add((ev.start_date, ev.end_date))
-        if any(len(spans) > 1 for spans in company_spans.values()):
+        if find_timeline_conflicts(profile):
             score -= 0.25
             flags.append("CROSS_SLOT_TIMELINE_CONFLICT")
+
+        # 1b. Конфликт числовых метрик (LeetCode/Rosalind/etc.) в фактах профиля
+        if find_metric_conflicts(profile):
+            score -= 0.15
+            flags.append("CROSS_SLOT_METRIC_CONFLICT")
 
         # 2. Общий ExperienceVariant в резюме с разными professional_role (риск кросс-мутации)
         variant_roles: dict[str, set[str]] = defaultdict(set)
@@ -1072,8 +1078,8 @@ class HH8ReaderDigitalTwin:
             score -= 0.20
             flags.append("MULTIPLE_OPEN_DIVERSE_ROLES")
 
-        # 4. Мультиролевой заголовок
-        if any(sep in slot.title for sep in ("/", "|", ",")):
+        # 4. Мультиролевой заголовок (единое правило со скобками)
+        if has_multi_role_title(slot.title):
             score -= 0.10
             flags.append("MULTI_ROLE_TITLE")
 

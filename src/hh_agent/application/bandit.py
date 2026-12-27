@@ -114,35 +114,43 @@ class ThompsonSamplingRouter:
         age_days: float | None = None,
         maturity_days: float = 7.0,
         discount_gamma: float | None = None,
+        pull_already_counted: bool | None = None,
     ) -> BanditArmStats:
         """Обновляет руку по приращению кредита воронки без двойного счёта одной заявки.
 
         - Если заявка в `SUBMITTED`/`VIEWED` и `age_days < maturity_days`, молчание
           НЕ считается отказом (right-censored delayed feedback).
         - Если заявка провисела в `SUBMITTED` не менее `maturity_days`, фиксируется `beta += 1.0`.
-        - При переходе `VIEWED -> CHAT_AI_FOLLOWUP -> INVITED` к `alpha` прибавляется только
-          разница `max(0, credit(new) - credit(prev))`, а `pulls` инкрементируется лишь при первом исходе.
+        - При переходе `SUBMITTED -> VIEWED -> CHAT_AI_FOLLOWUP -> INVITED` (или `REJECTED`)
+          `pulls` инкрементируется ровно один раз (когда `pull_already_counted` False или
+          `prev_outcome in {None, ApplicationState.SUBMITTED}`), а к `alpha`/`beta` прибавляется
+          только приращение кредита.
         """
         base = cls.decay_arm(arm, discount_gamma) if discount_gamma is not None else arm
         d_alpha = 0.0
         d_beta = 0.0
         add_pull = 0
+        first_pull = (
+            (not pull_already_counted)
+            if pull_already_counted is not None
+            else (prev_outcome in {None, ApplicationState.SUBMITTED})
+        )
 
         if outcome == ApplicationState.SUBMITTED:
-            if age_days is not None and age_days >= maturity_days and prev_outcome is None:
+            if age_days is not None and age_days >= maturity_days and first_pull:
                 d_beta = 1.0
                 add_pull = 1
             # Иначе: заявка ещё не созрела — ничего не штрафуем
         elif outcome == ApplicationState.REJECTED:
             prev_credit = OUTCOME_CUMULATIVE_CREDIT.get(prev_outcome, 0.0) if prev_outcome is not None else 0.0
             d_beta = max(0.0, 1.0 - prev_credit)
-            if prev_outcome is None:
+            if first_pull:
                 add_pull = 1
         elif outcome in OUTCOME_CUMULATIVE_CREDIT:
             new_credit = OUTCOME_CUMULATIVE_CREDIT[outcome]
             prev_credit = OUTCOME_CUMULATIVE_CREDIT.get(prev_outcome, 0.0) if prev_outcome is not None else 0.0
             d_alpha = max(0.0, new_credit - prev_credit)
-            if prev_outcome is None:
+            if first_pull:
                 add_pull = 1
 
         new_alpha = round(base.alpha + d_alpha, 4)

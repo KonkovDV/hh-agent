@@ -2,6 +2,25 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), нумерация версий следует Semantic Versioning.
 
+## [1.5.0] — 2026-12-27
+
+### Исправлено (глубокий аудит и независимый прогон Codex CLI `gpt-6-luna` MAX)
+- **`A-01` / `S-10` (честная атрибуция бандита и миграция v2):** добавлена схема `PRAGMA user_version = 2` (`applications.letter_style`, `applications.bandit_pull_counted`); `ThompsonSamplingRouter.update_arm_incremental()` учитывает первый переход из `SUBMITTED` ровно один раз (`pull_already_counted`); Web UI обновляет реально сохранённую руку `rec.letter_style` атомарно.
+- **`A-02` (`upsert_vacancy`):** `ON CONFLICT(vacancy_id) DO UPDATE SET` обновляет `employer_id`, `employer_name`, `salary_currency`, `salary_gross` и `published_at`.
+- **`A-03` (единые правила профиля):** выделен чистый доменный модуль `src/hh_agent/domain/profile_rules.py`, используемый одновременно `UnifiedProfileAuditor` и `HH8ReaderDigitalTwin`.
+- **`A-04` (мультидоменная таксономия):** `KNOWN_TECH_TERMS`, `SYNONYM_MAP` и `TECH_DOMAINS` вынесены во встроенный `src/hh_agent/data/tech_taxonomy.json` (7 доменов, включая `ros2`, `stm32`, `lightgbm`, `pytest`, `pydantic`, `prometheus`).
+- **`A-05` (`redraft_awaiting`):** добавлены опциональные `letter_style` и `reselect_slot=True` с сохранением выбранной руки и слота.
+- **`S-01` / `S-02` / `S-03` / `S-04` / `S-05` / `S-07` / `S-08` / `S-09`:** единый `parse_dotenv_lines()` (`utf-8-sig`), скрыт `db_path` из `/api/state` (`db_name`), в Web UI добавлены `employer_name`, `letter_style` и кнопка «Перегенерировать», выделены общие `handle_mcp_http_post()`/`handle_mcp_http_delete()`, дедуплицирован `safe_equal_str()`, заменён хардкод версии на `__version__`, усилена валидация `SplitConformalClassifier.fit()` (`{0, 1}` + `low_sample_warning`) и добавлена проверка схемы `http`/`https` в `StreamableHTTPBridge`.
+
+### Добавлено
+- **`mypy --strict` (`strict = true`) + PEP 561 `src/hh_agent/py.typed`** (исправлены все `9` строгих ошибок в 6 файлах) и `[tool.setuptools.package-data]` (`py.typed`, `data/*.json`).
+- Флаг **`hh-agent --version`**.
+- `ignore` для минорных/мажорных обновлений `python` выше `3.12` в `.github/dependabot.yml`.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/18_AUDIT_FIXES_AND_STRICT_TYPING_V150.md`](docs/18_AUDIT_FIXES_AND_STRICT_TYPING_V150.md), `tests/test_audit_fixes_v150.py` и утверждения `C-95`–`C-104`.
+
+### Изменено
+- Версия синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `mcp_server.py`, `CITATION.cff`) на `1.5.0`.
+
 ## [1.4.1] — 2026-12-27
 
 ### Безопасность и надёжность

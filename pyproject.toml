@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hh-agent"
-version = "1.4.1"
+version = "1.5.0"
 description = "Комплаентный Personal Career OS и Co-Pilot для hh.ru на чистом Python 3.12+ stdlib (HITL, 8-Reader Twin, Zero-Fabrication ATS, 24 MCP-инструмента)"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -40,6 +40,9 @@ hh-agent-web = "hh_agent.interfaces.web_dashboard:main_cli"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+hh_agent = ["py.typed", "data/*.json"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
@@ -57,3 +60,4 @@ ignore = ["E501", "UP042"]
 python_version = "3.12"
 ignore_missing_imports = true
 warn_unused_ignores = true
+strict = true

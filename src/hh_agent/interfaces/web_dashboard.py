@@ -1,4 +1,4 @@
-"""Локальный Web Control Center для hh-agent v1.4.1 (Career OS, чистый Python 3.12+ stdlib).
+"""Локальный Web Control Center для hh-agent v1.5.0 (Career OS, чистый Python 3.12+ stdlib).
 
 Объединяет в одном процессе и одной SQLite WAL БД:
 - защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
@@ -111,8 +111,15 @@ from hh_agent.safety import (
 )
 
 from .attestation_export import render_sarif_json
-from .mcp_http import is_host_allowed, is_loopback_host, is_origin_allowed, safe_equal_str
-from .mcp_server import DEFAULT_MCP_PROTOCOL_VERSION, MCPToolRegistry
+from .mcp_http import (
+    handle_mcp_http_delete,
+    handle_mcp_http_post,
+    is_host_allowed,
+    is_loopback_host,
+    is_origin_allowed,
+    safe_equal_str,
+)
+from .mcp_server import MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = 8 * 1024 * 1024
@@ -314,8 +321,11 @@ _DASHBOARD_JS: Final = """(() => {
     }
     items.forEach((it) => {
       const card = el("div", "card");
-      card.appendChild(el("h3", "", it.vacancy_id + " — " + (it.title || it.employer_id)));
-      card.appendChild(el("div", "meta", it.state + " · slot=" + (it.resume_id || "-") + " · T1=" + (it.tier1_score ?? "-") + " · Judge=" + (it.judge_score ?? "-")));
+      const employer = it.employer_name ? " · " + it.employer_name : "";
+      card.appendChild(el("h3", "", it.vacancy_id + " — " + (it.title || it.employer_id) + employer));
+      const styleInfo = it.letter_style ? " · style=" + it.letter_style : "";
+      const charsInfo = it.cover_letter ? " · " + it.cover_letter.length + " симв." : "";
+      card.appendChild(el("div", "meta", it.state + " · slot=" + (it.resume_id || "-") + styleInfo + " · T1=" + (it.tier1_score ?? "-") + " · Judge=" + (it.judge_score ?? "-") + charsInfo));
       if (it.pause_reason) card.appendChild(el("div", "chip warn", it.pause_reason));
       if (it.cover_letter) card.appendChild(el("pre", "", it.cover_letter));
       const row = el("div", "row");
@@ -329,6 +339,15 @@ _DASHBOARD_JS: Final = """(() => {
           } catch (e) { setStatus("Ошибка одобрения: " + e.message, "err"); }
         });
         row.appendChild(bDraft);
+        const bRedraft = el("button", "sm", "Перегенерировать");
+        bRedraft.addEventListener("click", async () => {
+          try {
+            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/redraft", {});
+            setStatus("Черновик перегенерирован: " + r.vacancy_id + " (" + (r.letter_style || "-") + ")", "ok");
+            await refresh();
+          } catch (e) { setStatus("Ошибка перегенерации: " + e.message, "err"); }
+        });
+        row.appendChild(bRedraft);
         const bSent = el("button", "sm", "Подтвердить отправку на hh.ru");
         bSent.addEventListener("click", async () => {
           try {
@@ -1030,6 +1049,7 @@ class _DashboardRuntime:
                             "hh_url": vac.hh_url if vac else None,
                             "state": rec.state.value,
                             "resume_id": rec.resume_id,
+                            "letter_style": rec.letter_style,
                             "tier1_score": rec.tier1_score,
                             "judge_score": rec.judge_score,
                             "cover_letter": rec.cover_letter,
@@ -1042,7 +1062,7 @@ class _DashboardRuntime:
         diagnostics = FunnelDiagnosticsEngine().diagnose(funnel.get("by_state", {}))
         return {
             "version": __version__,
-            "db_path": self.db_path,
+            "db_name": Path(self.db_path).name,
             "mcp_enabled": self.enable_mcp,
             "profile_meta": {
                 "city": self.profile.city,
@@ -1428,12 +1448,11 @@ def _make_handler(
             if path == "/mcp" and runtime.enable_mcp:
                 if not self._check_origin() or not self._check_auth():
                     return
-                sid = self.headers.get("Mcp-Session-Id")
-                if not sid or sid not in mcp_sessions:
-                    self._send_json(404, {"error": "Missing, unknown, or expired Mcp-Session-Id"})
-                    return
-                mcp_sessions.discard(sid)
-                self._send_bytes(204, b"", "application/json")
+                status, payload = handle_mcp_http_delete(self.headers.get("Mcp-Session-Id"), mcp_sessions)
+                if payload is None:
+                    self._send_bytes(status, b"", "application/json")
+                else:
+                    self._send_json(status, payload)
                 return
             self._send_json(404, {"error": "Not found"})
 
@@ -1444,64 +1463,18 @@ def _make_handler(
             if path == "/mcp" and runtime.enable_mcp:
                 if not self._check_origin() or not self._check_auth():
                     return
-                raw_len = self.headers.get("Content-Length")
-                if raw_len is None:
-                    self._send_json(400, {"error": "Missing Content-Length"})
-                    return
-                try:
-                    length = int(raw_len)
-                except ValueError:
-                    self._send_json(400, {"error": "Invalid Content-Length"})
-                    return
-                if length < 0 or length > _MAX_BODY_BYTES:
-                    self._send_json(413, {"error": "Invalid or oversized Content-Length"})
-                    return
-                try:
-                    parsed = json.loads(self.rfile.read(length).decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}})
-                    return
-                headers = {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION}
-                if isinstance(parsed, list):
-                    self._send_json(
-                        400,
-                        {
-                            "jsonrpc": "2.0",
-                            "id": None,
-                            "error": {
-                                "code": -32600,
-                                "message": "JSON-RPC batches are not supported in MCP 2025-11-25",
-                            },
-                        },
-                        headers,
-                    )
-                    return
-                if not isinstance(parsed, dict):
-                    self._send_json(400, {"error": "Expected JSON-RPC object"})
-                    return
-                if parsed.get("method") != "initialize":
-                    sid = self.headers.get("Mcp-Session-Id")
-                    if not sid or sid not in mcp_sessions:
-                        self._send_json(
-                            404,
-                            {
-                                "jsonrpc": "2.0",
-                                "id": parsed.get("id"),
-                                "error": {"code": -32001, "message": "Missing, unknown, or expired Mcp-Session-Id"},
-                            },
-                            headers,
-                        )
-                        return
-                resp = runtime.mcp_registry.handle_message(parsed)
-                if resp is None:
-                    self._send_bytes(202, b"", "application/json", headers)
-                    return
-                if parsed.get("method") == "initialize" and "result" in resp:
-                    sid = secrets.token_hex(16)
-                    mcp_sessions.add(sid)
-                    headers["Mcp-Session-Id"] = sid
-                    headers["MCP-Protocol-Version"] = str(resp["result"].get("protocolVersion", DEFAULT_MCP_PROTOCOL_VERSION))
-                self._send_json(200, resp, headers)
+                status, payload, headers = handle_mcp_http_post(
+                    runtime.mcp_registry,
+                    raw_content_length=self.headers.get("Content-Length"),
+                    rfile=self.rfile,
+                    session_id=self.headers.get("Mcp-Session-Id"),
+                    sessions=mcp_sessions,
+                    max_body_bytes=_MAX_BODY_BYTES,
+                )
+                if payload is None:
+                    self._send_bytes(status, b"", "application/json", headers)
+                else:
+                    self._send_json(status, payload, headers)
                 return
 
             if not path.startswith("/api/"):
@@ -1808,18 +1781,26 @@ def _make_handler(
 
                 if path.startswith("/api/applications/") and path.endswith("/redraft"):
                     vid = unquote(path[len("/api/applications/") : -len("/redraft")]).strip()
+                    req_style = str(body.get("letter_style") or "").strip() or None
+                    reselect_slot = bool(body.get("reselect_slot", False))
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                         vac = repo.get_vacancy(vid)
                         if vac is None:
                             self._send_json(404, {"error": f"Vacancy not found: {vid}"})
                             return
-                        updated = runtime._build_pipeline(repo).redraft_awaiting(vac, runtime.profile)
+                        updated = runtime._build_pipeline(repo).redraft_awaiting(
+                            vac,
+                            runtime.profile,
+                            letter_style=req_style,
+                            reselect_slot=reselect_slot,
+                        )
                     self._send_json(
                         200,
                         {
                             "vacancy_id": updated.vacancy_id,
                             "state": updated.state.value,
                             "resume_id": updated.resume_id,
+                            "letter_style": updated.letter_style,
                             "judge_score": updated.judge_score,
                             "cover_letter": updated.cover_letter,
                         },
@@ -1848,14 +1829,29 @@ def _make_handler(
                             f"WEB_OUTCOME:{target_state.value}",
                             now=utc_now(),
                         )
-                        repo.commit_transition_atomic(rec, event)
-                        if rec.resume_id:
-                            arm_id = ThompsonSamplingRouter.make_arm_id(rec.resume_id, "direct_tech_bullets")
+                        pull_already = rec.bandit_pull_counted
+                        if rec.resume_id and target_state in {
+                            ApplicationState.VIEWED,
+                            ApplicationState.CHAT_AI_FOLLOWUP,
+                            ApplicationState.INVITED,
+                            ApplicationState.REJECTED,
+                        }:
+                            arm_id = ThompsonSamplingRouter.make_arm_id(
+                                rec.resume_id, rec.letter_style or "direct_tech_bullets"
+                            )
                             arms = {a.arm_id: a for a in repo.bandit_get_arms()}
                             if arm_id in arms:
                                 router = ThompsonSamplingRouter()
-                                updated_arm = router.update_arm_incremental(arms[arm_id], prev_outcome=from_state, outcome=target_state)
+                                updated_arm = router.update_arm_incremental(
+                                    arms[arm_id],
+                                    prev_outcome=from_state,
+                                    outcome=target_state,
+                                    pull_already_counted=pull_already,
+                                )
                                 repo.bandit_upsert_arm(updated_arm)
+                                if updated_arm.pulls > arms[arm_id].pulls:
+                                    rec.bandit_pull_counted = True
+                        repo.commit_transition_atomic(rec, event)
                     self._send_json(200, {"vacancy_id": vid, "from": from_state.value, "state": target_state.value})
                     return
 

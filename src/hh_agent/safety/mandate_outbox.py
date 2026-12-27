@@ -55,12 +55,15 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def _safe_equal_str(left: str, right: str) -> bool:
+def safe_equal_str(left: str, right: str) -> bool:
     """Сравнение в постоянном времени для произвольных Unicode-строк (фикс K-01 из Mandat)."""
     return hmac.compare_digest(
         left.encode("utf-8", "surrogatepass"),
         right.encode("utf-8", "surrogatepass"),
     )
+
+
+_safe_equal_str = safe_equal_str
 
 
 class MandateAuthority:

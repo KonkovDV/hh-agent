@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 import re
@@ -16,6 +15,7 @@ from typing import Any
 
 from hh_agent.domain.errors import AlreadyRunningError
 from hh_agent.domain.models import ApplicationRecord, ApplicationState, CandidateProfile, Vacancy
+from hh_agent.safety.mandate_outbox import safe_equal_str
 
 log = logging.getLogger(__name__)
 
@@ -23,13 +23,7 @@ _MAX_TG_TEXT = 4000
 _HH_URL_RE = re.compile(r"https?://(?:[a-z]+\.)?hh\.ru/vacancy/(\d+)", re.IGNORECASE)
 
 TelegramApiCaller = Callable[[str, dict[str, Any]], dict[str, Any]]
-
-
-def _safe_equal_str(left: str, right: str) -> bool:
-    return hmac.compare_digest(
-        left.encode("utf-8", "surrogatepass"),
-        right.encode("utf-8", "surrogatepass"),
-    )
+_safe_equal_str = safe_equal_str
 
 
 def _default_telegram_api_call(bot_token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -42,7 +36,10 @@ def _default_telegram_api_call(bot_token: str, method: str, payload: dict[str, A
     )
     try:
         with urllib.request.urlopen(req, timeout=35) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            parsed = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise RuntimeError(f"Telegram API {method} returned non-object JSON")
+            return parsed
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         # Никогда не включаем bot_token в текст ошибки

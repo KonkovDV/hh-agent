@@ -17,7 +17,7 @@ tags: [hh-agent, documentation, diataxis, architecture, mcp]
 | Кто читает | С чего начать | Дальше |
 |---|---|---|
 | Кандидат | [Быстрый старт в README](../README.md#быстрый-старт) | [Живой рабочий режим (13)](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md), [8 читателей (11)](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md), [«К Собесу!» / ATS (10)](10_KSOBESU_AND_PRODUCT_RADAR_SOTA.md) |
-| Разработчик | [Архитектура (02)](02_ARCHITECTURE_AND_SCHEMAS.md) | [Алгоритмы (03)](03_ALGORITHMS_AND_LOGIC.md), [14 закрытых швов (09)](09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md), [CONTRIBUTING](../CONTRIBUTING.md), [AGENTS](../AGENTS.md) |
+| Разработчик | [ARCHITECTURE.md](../ARCHITECTURE.md), [Архитектура (02)](02_ARCHITECTURE_AND_SCHEMAS.md) | [Алгоритмы (03)](03_ALGORITHMS_AND_LOGIC.md), [14 закрытых швов (09)](09_DEEP_SEAMS_AND_FORMAL_ARCHITECTURE.md), [CONTRIBUTING](../CONTRIBUTING.md), [AGENTS](../AGENTS.md) |
 | Безопасность и комплаенс (ИБ / 152-ФЗ) | [SECURITY](../SECURITY.md), [ADR-001](adr/ADR-001-verdict-ownership-and-notary-off-equals-on.md) | [Red-Team и Murder Board (05)](05_AUDIT_REDTEAM_MURDER_BOARD.md), [ADR-002](adr/ADR-002-hitl-dual-guard-and-signed-mandates.md), [LIMITS](../LIMITS.md) |
 | Внешний ИИ-агент / MCP-интегратор | [Интеграция MCP (12)](12_MCP_AGENT_INTEGRATION.md) | [ADR-004](adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md), [Конфиги MCP](../examples/mcp/), [A2A / W3C VC 2.0 (06)](06_OSINT_SOTA_2027_MASTERPLAN.md) |
 | Исследователь / ML-инженер | [Исследование hh.ru (01)](01_RESEARCH_AND_HH_ENGINE.md) | [Precision-First математика (07)](07_PRECISION_FIRST_STRATEGY_2026_2028.md), [OSINT & RRF/PAVA/Bandit (06)](06_OSINT_SOTA_2027_MASTERPLAN.md), [Цифровой двойник (11)](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) |
@@ -70,6 +70,7 @@ tags: [hh-agent, documentation, diataxis, architecture, mcp]
 | 15 | [15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md](15_FSP_TALENT_GITHUB_AND_PRODUCT_RADAR_SOTA.md) | `v1.2.0` | SOTA из `FSP Talent`, GitHub и Product Radar: `SKILL_IMPLIES`, `career_gap`, пульс рынка, A–F, LaTeX/JSON Resume, 24 MCP |
 | 16 | [16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md](16_EXTERNAL_SECURITY_AUDIT_HARDENING_V130.md) | `v1.3.0` | Закрытие всех пунктов внешнего аудита: `Host`/DNS-rebinding, обязательные мандаты, двухшаговый HITL, нотариус, Telegram authz, MCP `2025-11-25` |
 | 17 | [17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md](17_LIVE_HH_RU_DEPLOYMENT_AND_OLLAMA_V140.md) | `v1.4.0` | Живой мост `hh-agent mcp-bridge`, локальная Ollama в Docker (`host.docker.internal`), уточнённый аудитор профиля, `employer_name` и Zero-PII подпись |
+| 18 | [18_AUDIT_FIXES_AND_STRICT_TYPING_V150.md](18_AUDIT_FIXES_AND_STRICT_TYPING_V150.md) | `v1.5.0` | Исправления `A-01`–`A-05`/`S-01`–`S-10`, миграция SQLite v2, `profile_rules.py`, 7-доменная таксономия JSON, `mypy --strict` + `py.typed` |
 
 ## Архитектурные решения (`docs/adr/`)
 

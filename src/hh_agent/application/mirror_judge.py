@@ -18,6 +18,7 @@ from hh_agent.domain.models import (
 )
 from hh_agent.domain.ports import LLMProviderPort
 
+from .calibration import IsotonicCalibrator
 from .nlp_guard import quote_names_criterion
 from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
 
@@ -92,7 +93,7 @@ class MirrorHHJudge:
         self,
         llm: LLMProviderPort,
         policy: ApplicationPolicy,
-        calibrator=None,
+        calibrator: IsotonicCalibrator | None = None,
     ) -> None:
         self.llm = llm
         self.policy = policy

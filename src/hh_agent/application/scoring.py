@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.resources
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -32,100 +34,25 @@ STOP_WORDS = frozenset(
     }
 )
 
-SYNONYM_MAP: dict[str, str] = {
-    "питон": "python",
-    "python3": "python",
-    "python": "python",
-    "докер": "docker",
-    "docker": "docker",
-    "dockerfile": "docker",
-    "постгрес": "postgresql",
-    "постгре": "postgresql",
-    "postgres": "postgresql",
-    "postgresql": "postgresql",
-    "кубер": "kubernetes",
-    "кубернетес": "kubernetes",
-    "k8s": "kubernetes",
-    "kubernetes": "kubernetes",
-    "helm": "kubernetes",
-    "баш": "bash",
-    "bash": "bash",
-    "shell": "bash",
-    "линукс": "linux",
-    "linux": "linux",
-    "гит": "git",
-    "git": "git",
-    "gitlab": "gitlab",
-    "гитлаб": "gitlab",
-    "фастапи": "fastapi",
-    "fastapi": "fastapi",
-    "джанго": "django",
-    "django": "django",
-    "редис": "redis",
-    "redis": "redis",
-    "sql": "sql",
-    "ci/cd": "ci/cd",
-    "cicd": "ci/cd",
-    "asyncio": "asyncio",
-    "асинхронный": "asyncio",
-    "асинхронного": "asyncio",
-    "rest": "rest",
-    "openapi": "rest",
-    "c++": "c++",
-    "cpp": "c++",
-    "c#": "c#",
-    "csharp": "c#",
-    "bioinfo": "bioinformatics",
-    "биоинформатик": "bioinformatics",
-    "биоинформатика": "bioinformatics",
-    "биоинформатики": "bioinformatics",
-    "биоинформатику": "bioinformatics",
-    "cwl": "cwl",
-    "cwl-пайплайнами": "cwl",
-    "wgs": "wgs",
-    "wgs-пайплайн": "wgs",
-    "rna-seq": "rna-seq",
-    "slurm": "slurm",
-    "php": "php",
-    "битрикс": "bitrix",
-    "1с-битрикс": "bitrix",
-    "1c": "1c",
-    "1с": "1c",
-    "java": "java",
-    "spring": "spring",
-    "react": "react",
-    "typescript": "typescript",
-    "go": "go",
-    "golang": "go",
-    "terraform": "terraform",
-    "airflow": "airflow",
-    "figma": "figma",
-    "разработчик": "developer",
-    "developer": "developer",
-    "engineer": "developer",
-    "инженер": "developer",
-    "программист": "developer",
-    "backend": "backend",
-    "бэкенд": "backend",
-    "backend-разработчик": "backend",
-    "базами": "db",
-    "база": "db",
-    "данных": "data",
-    "данные": "data",
-}
-
-# Эталонный словарь известных технологий для Truth-Grounding линтера писем.
-KNOWN_TECH_TERMS: frozenset[str] = frozenset(
-    {
-        "python", "fastapi", "django", "flask", "asyncio", "postgresql", "mysql",
-        "oracle", "redis", "clickhouse", "kafka", "rabbitmq", "docker", "kubernetes",
-        "terraform", "ansible", "linux", "bash", "git", "gitlab", "github", "ci/cd",
-        "sql", "c++", "c#", "go", "rust", "java", "spring", "kotlin", "php", "bitrix",
-        "1c", "javascript", "typescript", "react", "vue.js", "node.js", "next.js",
-        "airflow", "spark", "hadoop", "pytorch", "tensorflow", "cwl", "wgs", "rna-seq",
-        "slurm", "htslib", "samtools", "bcftools", "graphql", "grpc", "rest",
+def _load_tech_taxonomy() -> tuple[dict[str, frozenset[str]], dict[str, str], frozenset[str]]:
+    raw = json.loads(
+        importlib.resources.files("hh_agent.data")
+        .joinpath("tech_taxonomy.json")
+        .read_text(encoding="utf-8")
+    )
+    domains = {
+        str(domain): frozenset(str(term).lower() for term in terms)
+        for domain, terms in dict(raw.get("domains", {})).items()
     }
-)
+    synonyms = {
+        str(k).lower(): str(v).lower()
+        for k, v in dict(raw.get("synonyms", {})).items()
+    }
+    all_terms = frozenset().union(*domains.values()) if domains else frozenset()
+    return domains, synonyms, all_terms
+
+
+TECH_DOMAINS, SYNONYM_MAP, KNOWN_TECH_TERMS = _load_tech_taxonomy()
 
 
 def canonicalize_token(raw: str) -> str:
