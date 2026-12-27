@@ -1,0 +1,69 @@
+"""Run boundary tests against one seeded defect at a time, outside the working tree."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = "test_safety_boundaries.py"
+# Each replacement must be unique and fail the intended test by assertion.
+CASES = (
+    ("safety/notary.py", "warning_count > 0", "warning_count > 1", "test_one_warning_changes_outcome"),
+    ("safety/mandate_outbox.py", "max(1, ttl_minutes)", "max(2, ttl_minutes)", "test_minimum_mandate_lifetime"),
+    ("safety/jcs_merkle.py", "abs(value) > MAX_SAFE_INT", "abs(value) > MAX_SAFE_INT + 1", "test_json_integer_range"),
+    ("safety/url_guard.py", "100.100.100.200", "100.100.100.202", "test_metadata_exception_is_narrow"),
+    ("interfaces/mcp_framing.py", "int(digits) > MAX_MESSAGE_BYTES", "int(digits) > MAX_MESSAGE_BYTES + 1",
+     "test_frame_limit_is_inclusive"),
+)
+
+
+def check(directory: Path, expected_failure: str | None) -> None:
+    report = directory / "results.xml"
+    report.unlink(missing_ok=True)
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml", str(report), TEST],
+        cwd=directory, capture_output=True, text=True, timeout=60,
+        env={**os.environ, "PYTHONPATH": str(directory), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": ""},
+    )
+    cases = ElementTree.parse(report).findall(".//testcase") if report.exists() else []
+    failures = {case.get("name"): case.find("failure") for case in cases if case.find("failure") is not None}
+    if (
+        result.returncode != int(expected_failure is not None)
+        or not {item[-1] for item in CASES} <= {case.get("name") for case in cases}
+        or any(case.find("error") is not None or case.find("skipped") is not None for case in cases)
+        or set(failures) != ({expected_failure} if expected_failure else set())
+        or any(not f.get("message", "").startswith(("assert ", "AssertionError: assert ", "Failed: DID NOT RAISE")) for f in failures.values())
+    ):
+        messages = [f.get("message") for f in failures.values()]
+        raise SystemExit(f"Unexpected result for {expected_failure or 'baseline'}: {messages}\n{result.stdout}\n{result.stderr}")
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="hh-agent-check-") as temp:
+        directory = Path(temp)
+        package = directory / "hh_agent"
+        shutil.copytree(ROOT / "src/hh_agent", package, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copyfile(ROOT / "tests" / TEST, directory / TEST)
+        check(directory, None)
+        for module, old, new, test in CASES:
+            source = package / module
+            original = source.read_text(encoding="utf-8")
+            if original.count(old) != 1:
+                raise SystemExit(f"Expected one occurrence of {old!r} in {module}")
+            source.write_text(original.replace(old, new), encoding="utf-8")
+            try:
+                check(directory, test)
+            finally:
+                source.write_text(original, encoding="utf-8")
+            print(f"Detected: {module} ({test})")
+    print(f"Detected {len(CASES)}/{len(CASES)} seeded defects")
+
+
+if __name__ == "__main__":
+    main()

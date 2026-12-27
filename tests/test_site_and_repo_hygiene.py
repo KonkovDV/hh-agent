@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -96,3 +98,34 @@ def test_workflow_actions_are_sha_pinned() -> None:
         assert refs, f"{wf.name}: не найдено ни одного uses:"
         for ref in refs:
             assert sha_pin_re.search(ref), f"{wf.name}: action не закреплён полным SHA: {ref}"
+
+def test_release_packages_and_manifest(tmp_path: Path) -> None:
+    verifier = _load_script("verify_dist")
+    wheel = tmp_path / "hh_agent-1.0.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as data:
+        for name in sorted(verifier.REQUIRED):
+            data.writestr(name, b"")
+    with tarfile.open(tmp_path / "hh_agent-1.0.0.tar.gz", "w:gz") as source:
+        for name in sorted(verifier.REQUIRED):
+            source.addfile(tarfile.TarInfo(f"hh_agent-1.0.0/src/{name}"))
+    manifest = verifier.verify_dist(tmp_path, "1.0.0")
+    assert (tmp_path / "SHA256SUMS.txt").read_bytes() == manifest.encode("ascii")
+    assert len(manifest.splitlines()) == 2
+    assert verifier.verify_dist(tmp_path, "1.0.0") == manifest
+    with zipfile.ZipFile(wheel, "a") as data:
+        data.writestr("hh_agent/extra.py", b"")
+    with pytest.raises(ValueError, match="manifest"):
+        verifier.verify_dist(tmp_path, "1.0.0")
+    with zipfile.ZipFile(wheel, "a") as data:
+        data.writestr("hh_agent/private/resume.json", b"")
+    with pytest.raises(ValueError, match="Unexpected package entry"):
+        verifier.verify_dist(tmp_path, "1.0.0")
+
+
+def test_release_rejects_missing_duplicate_or_unsafe_entries() -> None:
+    verifier = _load_script("verify_dist")
+    with pytest.raises(ValueError, match="Missing"):
+        verifier.check_names(["hh_agent/__init__.py"], "")
+    for name in ("hh_agent/py.typed", "core.db", ".env", "config.local.toml", "../outside", "C:/outside", "/outside"):
+        with pytest.raises(ValueError):
+            verifier.check_names([*verifier.REQUIRED, name], "")
