@@ -58,6 +58,7 @@ from hh_agent.application.radar_tools import (
 )
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.search_review import calendar_entry, compare_stages, mark_overlaps, meeting_values
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import (
     DraftChangedError,
@@ -112,6 +113,7 @@ from .mcp_http import (
     safe_equal_str,
 )
 from .mcp_server import MCPToolRegistry
+from .meetings_ui import MEETINGS_CSS, MEETINGS_HTML, MEETINGS_JS
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = 8 * 1024 * 1024
@@ -184,7 +186,7 @@ h3{margin:0 0 6px;font-size:15px}
 button:disabled{opacity:.55;cursor:not-allowed}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .mb{margin-bottom:12px}
-""" + PREP_CSS
+""" + PREP_CSS + MEETINGS_CSS
 
 _DASHBOARD_JS: Final = """(() => {
   "use strict";
@@ -282,7 +284,7 @@ _DASHBOARD_JS: Final = """(() => {
 
   function populateVacancySelects(state) {
     const vacs = state.vacancies || [];
-    ["twin-vac-select", "prep-vac-select"].forEach((id) => {
+    ["twin-vac-select", "prep-vac-select", "meeting-vac"].forEach((id) => {
       const sel = document.getElementById(id);
       if (!sel) return;
       const prev = sel.value;
@@ -724,7 +726,7 @@ _DASHBOARD_JS: Final = """(() => {
     }
   }
 
-""" + PREP_JS + """
+""" + PREP_JS + MEETINGS_JS + """
   async function refresh() {
     try {
       currentState = await apiGet("/api/state");
@@ -741,6 +743,7 @@ _DASHBOARD_JS: Final = """(() => {
     document.querySelectorAll("button.tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
     document.querySelectorAll("section.panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + id));
     if (id === "prep") loadClarifications();
+    if (id === "meetings") loadMeetings();
   }
 
   document.querySelectorAll("button.tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
@@ -995,6 +998,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<button type="button" class="tab" data-tab="ingest">Вакансии</button>'
         '<button type="button" class="tab" data-tab="twin">Резюме</button>'
         '<button type="button" class="tab" data-tab="prep">Собеседование</button>'
+        '<button type="button" class="tab" data-tab="meetings">Встречи и сравнение</button>'
         '<button type="button" class="tab" data-tab="profile">Профиль</button>'
         "</nav>"
         '<div class="row"><button type="button" id="refresh-btn">Обновить</button>'
@@ -1088,6 +1092,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div id="clarifications-list" class="grid-1"></div></div>'
         '<pre id="prep-out"></pre></details></section>'
         # Tab 6: Profile, Import & System
+        + MEETINGS_HTML +
         '<section id="panel-profile" class="panel"><h2>Профиль и настройки</h2>'
         '<div class="card mb"><h3>Импорт резюме</h3>'
         '<label for="imp-format">Формат</label>'
@@ -1656,6 +1661,28 @@ def _make_handler(
                 return
 
             try:
+                if path == "/api/funnel/compare":
+                    self._send_json(200, {"stages": compare_stages(body.get("samples", []))})
+                    return
+                if path == "/api/meetings":
+                    action = body.get("action")
+                    if action not in ("list", "save", "delete"):
+                        raise ValueError("Выберите действие со встречей.")
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        if action != "list":
+                            mid, rev = body.get("id", 0), body.get("revision", 0)
+                            if (any(type(n) is not int or not 0 <= n < 2**63 for n in (mid, rev))
+                                    or bool(mid) != bool(rev) or (action == "delete" and not mid)):
+                                raise ValueError("Проверьте номер встречи и версию.")
+                            values = meeting_values(body) if action == "save" else None
+                            repo.save_meeting(str(body.get("vacancy_id", "")), values, mid, rev)
+                        meetings = repo.list_meetings()
+                    mark_overlaps(meetings)
+                    for meeting in meetings:
+                        meeting["calendar"] = calendar_entry(meeting, utc_now())
+                        meeting.pop("uid")
+                    self._send_json(200, {"meetings": meetings})
+                    return
                 if path == "/api/demo/seed":
                     vac_file = _resolve_fixture_path("sample_vacancies_osint.json")
                     vacs = load_vacancies(vac_file)
