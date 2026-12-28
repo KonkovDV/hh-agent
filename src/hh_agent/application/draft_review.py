@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
+from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
@@ -14,6 +16,36 @@ def _revision(*fields: object) -> str:
     """Локальный контроль изменений. Не удостоверяет правдивость сведений."""
     raw = json.dumps(fields, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _profile_version(profile: CandidateProfile) -> str:
+    # Импорт заново проставляет время обновления резюме даже для того же исходника.
+    fields = asdict(profile)
+    for slot in fields["resume_slots"]:
+        slot.pop("updated_at")
+    return _revision("profile-v2", fields)
+
+
+def _seal(data: dict[str, Any], vacancy_id: str, resume_id: str, letter: str) -> None:
+    # Новый просмотр нужен даже при возврате к прежнему тексту после правки.
+    data.pop("revision", None)
+    data["review_id"] = secrets.token_hex(16)
+    data["revision"] = _revision(vacancy_id, resume_id, letter, data)
+
+
+def approval_revision(record: ApplicationRecord) -> str:
+    """Версия одобренной карточки, включая старые записи без источников письма."""
+    return _revision(
+        record.vacancy_id, record.resume_id, record.cover_letter, record.report_json, record.updated_at.timestamp(),
+    )
+
+
+def renew_review(record: ApplicationRecord) -> None:
+    """При отзыве меняем версию, не восстанавливая доверие к повреждённым данным."""
+    if record.report_json and record.resume_id and record.cover_letter and review_draft(record)["status"] == "ready":
+        data = json.loads(record.report_json)
+        _seal(data, record.vacancy_id, record.resume_id, record.cover_letter)
+        record.report_json = json.dumps(data, ensure_ascii=False)
 
 
 def assessment_summary(report: JudgeReport) -> dict[str, Any]:
@@ -57,14 +89,26 @@ def serialize_report(
         "proactive_chat_gaps": report.proactive_chat_gaps,
     }
     if draft is not None:
-        data["candidate_revision"] = _revision(profile.candidate_id, profile.full_name)
+        data["candidate_revision"] = _profile_version(profile)
         data["letter_evidence"] = [asdict(item) for item in draft.evidence]
-        data["revision"] = _revision(draft.vacancy_id, draft.resume_id, draft.cover_letter, data)
+        _seal(data, draft.vacancy_id, draft.resume_id, draft.cover_letter)
     return json.dumps(data, ensure_ascii=False)
 
 
 def review_draft(record: ApplicationRecord, profile: CandidateProfile | None = None) -> dict[str, Any]:
     """Старым карточкам нельзя приписывать факты, найденные в сегодняшнем профиле."""
+    return _review(record, profile, _profile_version(profile) if profile is not None else None)
+
+
+def batch_reviewer(profile: CandidateProfile) -> Callable[[ApplicationRecord], dict[str, Any]]:
+    """Одна версия неизменяемого профиля на запрос очереди. Без общего кэша резюме."""
+    version = _profile_version(profile)
+    return lambda record: _review(record, profile, version)
+
+
+def _review(
+    record: ApplicationRecord, profile: CandidateProfile | None, version: str | None,
+) -> dict[str, Any]:
     if not record.cover_letter or not record.report_json or not record.resume_id:
         return {"status": "unavailable"}
     try:
@@ -76,9 +120,11 @@ def review_draft(record: ApplicationRecord, profile: CandidateProfile | None = N
     revision = report.pop("revision", None)
     if revision != _revision(record.vacancy_id, record.resume_id, record.cover_letter, report):
         return {"status": "changed"}
+    if not report.get("review_id"):
+        return {"status": "profile_changed"}
     evidence = report["letter_evidence"]
     if profile is not None:
-        if report.get("candidate_revision") != _revision(profile.candidate_id, profile.full_name):
+        if report.get("candidate_revision") != version:
             return {"status": "profile_changed"}
         try:
             slot = profile.get_slot(record.resume_id)

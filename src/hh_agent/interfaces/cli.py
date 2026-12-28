@@ -23,7 +23,7 @@ from hh_agent.application.bandit import DEFAULT_LETTER_STYLES, ThompsonSamplingR
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.draft_review import review_draft
+from hh_agent.application.draft_review import approval_revision, review_draft
 from hh_agent.application.employer_osint import (
     EmployerGroupResolver,
     EmployerOSINTEngine,
@@ -510,6 +510,7 @@ def _cmd_review_draft(args: argparse.Namespace) -> int:
             "resume_id": record.resume_id,
             "state": record.state.value,
             "cover_letter": record.cover_letter,
+            "approval_revision": approval_revision(record) if record.state is ApplicationState.APPROVED else None,
             **review,
         }, ensure_ascii=False, indent=2))
     return 0 if review["status"] == "ready" else 1
@@ -525,11 +526,19 @@ def _cmd_approve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_revoke(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(load_policy(args.policy), repo, args.review_dir)
+        record = pipeline.revoke_approval(args.vacancy_id, expected_revision=args.approval_revision)
+        print(f"Одобрение отозвано. Черновик {record.vacancy_id} снова на проверке.")
+    return 0
+
+
 def _cmd_confirm_sent(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
     with SQLiteStateRepository(args.db) as repo:
         pipeline, _, _ = _build_pipeline(policy, repo, args.review_dir)
-        record = pipeline.confirm_submitted(args.vacancy_id)
+        record = pipeline.confirm_submitted(args.vacancy_id, expected_revision=args.approval_revision)
         print(
             f"Отправка {record.vacancy_id} подтверждена: {record.state.value} "
             f"(submitted_at={record.submitted_at.isoformat() if record.submitted_at else None})"
@@ -1621,11 +1630,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_approve.add_argument("--revision", help="Версия из review-draft для защиты от одобрения изменённого письма")
     p_approve.set_defaults(func=_cmd_approve)
 
+    revoke = sub.add_parser("revoke-approval", help="Отозвать одобрение до ручной отправки")
+    revoke.add_argument("--db", default=DEFAULT_DB_PATH)
+    revoke.add_argument("--vacancy-id", required=True)
+    revoke.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    revoke.add_argument("--review-dir", default="outputs/review_queue")
+    revoke.add_argument("--approval-revision", required=True, help="Поле approval_revision из review-draft")
+    revoke.set_defaults(func=_cmd_revoke)
+
     p_conf = sub.add_parser("confirm-sent", help="Шаг 2 двухфазного HITL: подтвердить ручную отправку (APPROVED -> SUBMITTED)")
     p_conf.add_argument("--vacancy-id", required=True)
     p_conf.add_argument("--policy", default=DEFAULT_POLICY_PATH)
     p_conf.add_argument("--db", default=DEFAULT_DB_PATH)
     p_conf.add_argument("--review-dir", default="outputs/review_queue")
+    p_conf.add_argument("--approval-revision", help="Версия одобрения из review-draft")
     p_conf.set_defaults(func=_cmd_confirm_sent)
 
     p_rd = sub.add_parser("redraft", help="Перегенерировать черновик и карточку ревью для AWAITING_APPROVAL")

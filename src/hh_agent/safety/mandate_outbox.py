@@ -1,6 +1,6 @@
 """Подписанные мандаты одобрения (KonkovDV/Poruchenie) и модель Outbox (KonkovDV/Vesta).
 
-Zero-PII мандат привязывает одобрение человека к `(vacancy_id, resume_id, SHA-256(cover_letter))`
+Zero-PII мандат привязывает одобрение человека к `(vacancy_id, resume_id, SHA-256(cover_letter), draft_revision)`
 с одноразовым `nonce` и сроком действия. Ошибка проверки подписи/срока/текста НЕ «сжигает» nonce.
 """
 
@@ -36,6 +36,7 @@ class ApprovalMandate:
     issued_at: str
     expires_at: str
     signature_hmac: str
+    draft_revision: str = ""
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class MandateAuthority:
         vacancy_id: str,
         resume_id: str,
         cover_letter_sha256: str,
+        draft_revision: str,
         nonce: str,
         issued_at: str,
         expires_at: str,
@@ -90,6 +92,7 @@ class MandateAuthority:
             "vacancy_id": vacancy_id,
             "resume_id": resume_id,
             "cover_letter_sha256": cover_letter_sha256,
+            "draft_revision": draft_revision,
             "nonce": nonce,
             "issued_at": issued_at,
             "expires_at": expires_at,
@@ -103,6 +106,7 @@ class MandateAuthority:
         resume_id: str,
         cover_letter: str,
         *,
+        draft_revision: str = "",
         ttl_minutes: int = 30,
         now: datetime | None = None,
     ) -> ApprovalMandate:
@@ -117,6 +121,7 @@ class MandateAuthority:
             vacancy_id=vacancy_id,
             resume_id=resume_id,
             cover_letter_sha256=letter_digest,
+            draft_revision=draft_revision,
             nonce=nonce,
             issued_at=issued_iso,
             expires_at=expires_iso,
@@ -126,6 +131,7 @@ class MandateAuthority:
             vacancy_id=vacancy_id,
             resume_id=resume_id,
             cover_letter_sha256=letter_digest,
+            draft_revision=draft_revision,
             nonce=nonce,
             issued_at=issued_iso,
             expires_at=expires_iso,
@@ -138,6 +144,7 @@ class MandateAuthority:
         cover_letter: str,
         *,
         consume_nonce: Callable[[str], bool],
+        draft_revision: str = "",
         now: datetime | None = None,
     ) -> None:
         ref = now or utc_now()
@@ -146,6 +153,7 @@ class MandateAuthority:
             vacancy_id=mandate.vacancy_id,
             resume_id=mandate.resume_id,
             cover_letter_sha256=mandate.cover_letter_sha256,
+            draft_revision=mandate.draft_revision,
             nonce=mandate.nonce,
             issued_at=mandate.issued_at,
             expires_at=mandate.expires_at,
@@ -161,6 +169,7 @@ class MandateAuthority:
         if not _safe_equal_str(actual_digest, mandate.cover_letter_sha256):
             raise MandateError("COVER_LETTER_TAMPERED", "текст письма изменён после одобрения")
 
-        # Nonce расходуется ТОЛЬКО после того, как подпись, срок и хэш письма сошлись!
+        if not _safe_equal_str(mandate.draft_revision, draft_revision):
+            raise MandateError("DRAFT_REVISION_MISMATCH", "мандат относится к другой версии черновика")
         if consume_nonce(mandate.nonce) is not True:
             raise MandateError("NONCE_REPLAYED", f"nonce мандата {mandate.mandate_id} уже использован")

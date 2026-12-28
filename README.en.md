@@ -80,6 +80,8 @@ hh-agent verify-consistency --db outputs/demo.db
 hh-agent eval-sandbox --dataset data/fixtures/sandbox_multidomain.json
 ```
 
+An approved draft can be returned to review with **Отозвать одобрение** before manual submission. This invalidates the previous approval. If you have already applied on the job site, record the submission instead.
+
 ## Scope and privacy
 
 Profile labels describe where claims came from. The software cannot establish whether an employer attested to them. The ranking model is a simulation, and its scores do not measure hiring outcomes. See the [evaluation](docs/evaluation.md) and [verification registry](CLAIMS_REGISTRY.md).

@@ -509,7 +509,20 @@ def test_web_dashboard_api_csrf_origin_hitl_and_cohosted_mcp(tmp_path: Path) -> 
             f"{endpoint}/approve", method="POST", body={"revision": item["review"]["revision"]}, headers=headers
         )
         assert st_app == 200 and json.loads(body_app)["state"] == "APPROVED"
-        st_sent, _, body_sent = _http_call(f"{endpoint}/confirm-sent", method="POST", body={}, headers=headers)
+        old = {"approval_revision": json.loads(body_app)["approval_revision"]}
+        for action in ("confirm-sent", "revoke"):
+            assert _http_call(f"{endpoint}/{action}", method="POST", body={}, headers=headers)[0] == 428
+        assert _http_call(f"{endpoint}/revoke", method="POST", body=old, headers=headers)[0] == 200
+        _, _, current = _http_call(f"{base}/api/state")
+        reopened = next(row for row in json.loads(current)["review_items"] if row["vacancy_id"] == vid)
+        assert reopened["state"] == "AWAITING_APPROVAL"
+        st_app, _, body_app = _http_call(
+            f"{endpoint}/approve", method="POST", body={"revision": reopened["review"]["revision"]}, headers=headers
+        )
+        assert st_app == 200
+        assert _http_call(f"{endpoint}/confirm-sent", method="POST", body=old, headers=headers)[0] == 409
+        receipt = {"approval_revision": json.loads(body_app)["approval_revision"]}
+        st_sent, _, body_sent = _http_call(f"{endpoint}/confirm-sent", method="POST", body=receipt, headers=headers)
         assert st_sent == 200 and json.loads(body_sent)["state"] == ApplicationState.SUBMITTED.value
 
         st_out, _, body_out = _http_call(

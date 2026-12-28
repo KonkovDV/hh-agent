@@ -53,6 +53,7 @@ ALLOWED_TRANSITIONS: dict[ApplicationState, frozenset[ApplicationState]] = {
     ),
     ApplicationState.APPROVED: frozenset(
         {
+            ApplicationState.AWAITING_APPROVAL,
             ApplicationState.SUBMITTED,
             ApplicationState.UNCERTAIN,
             ApplicationState.PAUSED_HUMAN_ACTION,
@@ -124,8 +125,12 @@ class ApplicationStateMachine:
     ) -> StateEvent:
         from_state = record.state
         regenerating = from_state is to_state is ApplicationState.AWAITING_APPROVAL
-        if (not ApplicationStateMachine.can_transition(from_state, to_state)
-                or regenerating != (reason == "DRAFT_REGENERATED")):
+        revoking = from_state is ApplicationState.APPROVED and to_state is ApplicationState.AWAITING_APPROVAL
+        if (
+            not ApplicationStateMachine.can_transition(from_state, to_state)
+            or regenerating != (reason == "DRAFT_REGENERATED")
+            or revoking != (reason == "APPROVAL_REVOKED")
+        ):
             raise IllegalStateTransitionError(from_state.value, to_state.value, reason)
 
         ts = now or utc_now()

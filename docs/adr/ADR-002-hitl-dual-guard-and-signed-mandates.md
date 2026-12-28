@@ -16,11 +16,13 @@ last_updated: "2026-12-28"
 ## Решение
 
 1. **HITL по умолчанию (`mode = "approval"`).** Реальная автоподача невозможна без одновременного выполнения трёх условий: `enable_real_apply=true`, `auto_apply_enabled=true` и `score >= auto_min_score` (`C-02`).
-2. **Подписанный мандат (`MandateAuthority`).** Одобрение привязывается криптографически (HMAC-SHA256) к `vacancy_id`, `resume_id`, `SHA-256(cover_letter)`, сроку действия и одноразовому `nonce`, который не сжигается при неверной подписи или подмене хэша ([`mandate_outbox.py`](../../src/hh_agent/safety/mandate_outbox.py), `C-23`).
+2. **Подписанный мандат (`MandateAuthority`).** Одобрение привязывается криптографически (HMAC-SHA256) к `vacancy_id`, `resume_id`, `SHA-256(cover_letter)`, `draft_revision`, сроку действия и одноразовому `nonce`, который не сжигается при неверной подписи или подмене хэша ([`mandate_outbox.py`](../../src/hh_agent/safety/mandate_outbox.py), `C-23`).
 3. **Атомарный FSM и Outbox.** Переходы фиксируются в одной ACID-транзакции (`commit_transition_atomic`) вместе с `state_events`, `seen`, `employer_cooldowns`, `outbox_events` (идемпотентный ключ `submit:<vacancy_id>`) и `manual_queue` (`C-30`).
 4. **Неопределённость не равна успеху.** Таймаут или обрыв `POST` переводит запись в `UNCERTAIN`, резервирует слот в 24-часовом лимите и открывает `CircuitBreaker` (`C-03`).
 5. **Fail-closed при барьерах `hh.ru`.** Любые `403`, `captcha_required`, `has_test` и внешние `response_url` переводят вакансию в `PAUSED_HUMAN_ACTION` / `manual_queue` без попыток обхода.
 6. **Повторная проверка.** `AWAITING_APPROVAL → AWAITING_APPROVAL` разрешён только с `DRAFT_REGENERATED`. При одобрении из веб-панели сервер сравнивает версию показанного письма с текущей записью в той же транзакции, где проверяет мандат и расходует одноразовый идентификатор. Команда `approve` и HTTP-метод одобрения никогда не подтверждают отправку.
+
+7. **Отзыв до отправки.** Только событие `APPROVAL_REVOKED` возвращает запись из `APPROVED` в `AWAITING_APPROVAL`. Отзыв меняет версию черновика, оставляет использованный nonce погашенным и не создаёт событие отправки. Для стороннего вызова `MandateAuthority.issue` передайте `draft_revision` из `review_draft(...)["revision"]`. Мандат без версии конвейер отклоняет. При пересборке меняется идентификатор просмотра даже для того же текста.
 
 ## Последствия
 

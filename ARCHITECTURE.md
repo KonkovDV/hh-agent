@@ -34,6 +34,7 @@ flowchart LR
     D["DRAFTED / AntiSlop + Palermo + Notary"] --> AA["AWAITING_APPROVAL"]
     AA -->|"DRAFT_REGENERATED (без квоты)"| AA
     AA -->|"approve_draft + Mandate (HMAC + nonce)"| AP["APPROVED (квота не списана)"]
+    AP -->|"APPROVAL_REVOKED · до отправки"| AA
     AP -->|"ручная отправка на hh.ru + confirm_submitted"| SUB["SUBMITTED (квота + cooldown + outbox)"]
     SUB -->|"WEB outcome + letter_style arm"| BAN["VIEWED / CHAT / INVITED / REJECTED"]
 ```

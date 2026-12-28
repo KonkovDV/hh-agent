@@ -94,13 +94,19 @@ hh-agent review-draft --vacancy-id VACANCY_ID --db outputs/hh_agent.db --profile
 hh-agent approve --vacancy-id VACANCY_ID --db outputs/hh_agent.db --profile data/private/candidate_profile.json --policy config/config.local.toml --revision REVISION
 ```
 
-`approve` всегда оставляет запись в `APPROVED`. Старый флаг `--approve-only` можно убрать. Без `--revision` CLI одобряет текущую версию в базе, без `--profile` проверяет только сохранённые данные. После самостоятельной отправки на площадке выполните отдельную команду.
+`approve` всегда оставляет запись в `APPROVED`. Старый флаг `--approve-only` можно убрать. Без `--revision` CLI одобряет текущую версию в базе, без `--profile` проверяет только сохранённые данные. До отправки на площадке кнопка **Отозвать одобрение** возвращает письмо на проверку. В CLI вызовите `review-draft` ещё раз и подставьте значение `approval_revision` вместо `APPROVAL_REVISION`. Отзыв меняет версию карточки. Одобрите актуальный текст заново, если решили откликнуться.
+
+```bash
+hh-agent revoke-approval --vacancy-id VACANCY_ID --db outputs/hh_agent.db --approval-revision APPROVAL_REVISION
+```
+
+Если отклик уже отправлен на площадке, зафиксируйте отправку. Флаг `--approval-revision APPROVAL_REVISION` у команды `confirm-sent` дополнительно сверяет версию одобрения.
 
 ```bash
 hh-agent confirm-sent --vacancy-id VACANCY_ID --policy config/config.local.toml --db outputs/hh_agent.db
 ```
 
-При `unavailable`, `changed` или `profile_changed` проверьте профиль, выполните следующую команду и повторите просмотр. Флаг `--reselect-slot` нужен для повторного выбора резюме.
+Карточки, созданные до введения проверки версии профиля, требуют обновления. Если черновик одобрен, но ещё не отправлен, сначала отзовите одобрение. Изменение должности, периода работы или других полей профиля требует новой проверки даже при том же тексте письма. Само обновление времени в `resume_slots[].updated_at` не меняет содержание. При `unavailable`, `changed` или `profile_changed` проверьте профиль, выполните следующую команду и повторите просмотр. Флаг `--reselect-slot` нужен для повторного выбора резюме.
 
 ```bash
 hh-agent redraft --vacancy-id VACANCY_ID --db outputs/hh_agent.db --policy config/config.local.toml --profile data/private/candidate_profile.json --reselect-slot
@@ -116,9 +122,10 @@ hh-agent redraft --vacancy-id VACANCY_ID --db outputs/hh_agent.db --policy confi
 |---|---|---|
 | `POST redraft` | `{"revision":"REVISION","fact_ids":["ID"]}` | Сохранён выбор примеров. Снова запросите карточку |
 | `POST approve` | `{"revision":"REVISION"}` | Версия одобрена. Квота не расходуется |
-| `POST confirm-sent` | `{}` | Зафиксирована ручная отправка |
+| `POST revoke` | `{"approval_revision":"APPROVAL_REVISION"}` | Одобрение отозвано, письмо возвращено в очередь |
+| `POST confirm-sent` | `{"approval_revision":"APPROVAL_REVISION"}` | Зафиксирована ручная отправка |
 
-При одобрении без версии сервер возвращает `428`, при устаревшей версии — `409`. Откройте обновлённое письмо перед повторной попыткой. Совмещённый запрос с `approve_only: false` отклоняется. Старые HTTP-клиенты необходимо обновить.
+Версию одобрения `approval_revision` возвращают `POST approve` и `GET /api/state` в одобренной карточке. Для одобрения, отзыва и отметки об отправке без нужной версии сервер возвращает `428`, при устаревшей версии — `409`. Откройте обновлённое письмо перед повторной попыткой. Совмещённый запрос с `approve_only: false` отклоняется. Старые HTTP-клиенты необходимо обновить.
 
 ## Экспорт
 
