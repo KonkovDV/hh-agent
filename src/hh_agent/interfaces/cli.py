@@ -474,6 +474,18 @@ def _cmd_chat_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_history(args: argparse.Namespace) -> int:
+    if not Path(args.db).is_file():
+        print("Не найдена база. Проверьте путь --db.", file=sys.stderr)
+        return 1
+    with SQLiteStateRepository(args.db) as repo:
+        if repo.get_application(args.vacancy_id) is None:
+            print("Карточка не найдена.", file=sys.stderr)
+            return 1
+        print(json.dumps(repo.vacancy_history(args.vacancy_id), ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_stats(args: argparse.Namespace) -> int:
     with SQLiteStateRepository(args.db) as repo:
         print(json.dumps(repo.get_funnel_stats(), ensure_ascii=False, indent=2))
@@ -1538,6 +1550,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_chat.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_chat.add_argument("--db", help="SQLite БД для базы разъяснений (Svod loop)")
     p_chat.set_defaults(func=_cmd_chat_draft)
+
+    history = sub.add_parser("history", help="Последние изменения вакансии и оценки профиля")
+    history.add_argument("--db", required=True)
+    history.add_argument("--vacancy-id", required=True)
+    history.set_defaults(func=_cmd_history)
 
     p_stats = sub.add_parser("stats", help="Статистика воронки из SQLite БД")
     p_stats.add_argument("--db", default="outputs/demo.db")

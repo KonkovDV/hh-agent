@@ -110,6 +110,12 @@ def test_career_os_web_bearer_auth_demo_seed_plan_day_and_recourse(tmp_path: Pat
         assert len(state_data["vacancies"]) > 0
         vid = state_data["vacancies"][0]["vacancy_id"]
 
+        history_url = f"{base}/api/applications/{vid}/history"
+        assert _http_call(history_url)[0] == 401
+        status, _, history = _http_call(history_url, headers=hdrs)
+        assert status == 200 and set(json.loads(history)) == {"versions", "assessments"}
+        assert _http_call(f"{base}/api/applications/missing/history", headers=hdrs)[0] == 404
+
         st_rec, _, body_rec = _http_call(
             f"{base}/api/recourse",
             method="POST",
@@ -190,6 +196,15 @@ def test_career_os_web_jd_ingest_prep_pack_mock_eval_and_clarifications(tmp_path
             it["vacancy_id"] == "123456789" and it["hh_url"] == "https://hh.ru/vacancy/123456789"
             for it in json.loads(body_st)["review_items"]
         )
+
+        code, _, test_response = _http_call(
+            f"{base}/api/ingest/jd", method="POST", headers=hdrs,
+            body={"title": "Python", "description": "Нужен Python.", "has_test": True},
+        )
+        assert code == 200
+        test_id = json.loads(test_response)["vacancy_id"]
+        code, _, plan = _http_call(f"{base}/api/plan-day", method="POST", headers=hdrs, body={})
+        assert code == 200 and json.loads(plan)["skipped_reasons"][test_id] == "EMPLOYER_TEST_REQUIRED"
 
         st_prep, _, body_prep = _http_call(
             f"{base}/api/prep/pack",

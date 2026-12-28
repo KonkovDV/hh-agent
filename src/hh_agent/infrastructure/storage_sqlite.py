@@ -11,7 +11,7 @@ import secrets
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS vacancies (
 
 CREATE INDEX IF NOT EXISTS idx_vacancies_ingested ON vacancies(ingested_at);
 CREATE INDEX IF NOT EXISTS idx_vacancies_employer_ingested ON vacancies(employer_id, ingested_at);
+
+CREATE TABLE IF NOT EXISTS vacancy_versions (
+    vacancy_id TEXT NOT NULL REFERENCES vacancies(vacancy_id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    observed_at TEXT NOT NULL,
+    field_hashes TEXT NOT NULL,
+    changed_fields TEXT NOT NULL,
+    PRIMARY KEY (vacancy_id, version)
+);
 
 CREATE TABLE IF NOT EXISTS applications (
     vacancy_id TEXT PRIMARY KEY REFERENCES vacancies(vacancy_id) ON DELETE CASCADE,
@@ -348,6 +357,66 @@ class SQLiteStateRepository:
         )
         self._maybe_commit()
 
+    @staticmethod
+    def _field_hashes(vacancy: Vacancy) -> dict[str, str]:
+        # published_at часто назначается парсером при повторной вставке того же текста.
+        return {
+            key: hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+            for key, value in asdict(vacancy).items()
+            if key not in {"vacancy_id", "published_at", "reviewed_requirement"}
+        }
+
+    def observe_vacancy(self, vacancy: Vacancy, now: datetime, previous: Vacancy | None = None) -> None:
+        """Фиксирует значимые изменения без копий текста, в том числе возврат к старым условиям."""
+        vid = vacancy.vacancy_id
+        with self.transaction():
+            row = self._conn.execute(
+                "SELECT version, field_hashes FROM vacancy_versions WHERE vacancy_id=? ORDER BY version DESC LIMIT 1",
+                (vid,),
+            ).fetchone()
+            version = int(row["version"]) if row else 0
+            last = json.loads(row["field_hashes"]) if row else {}
+            if not version and previous is not None:
+                # Первая встреча с карточкой из базы до появления истории.
+                last = self._field_hashes(previous)
+                self._conn.execute(
+                    "INSERT INTO vacancy_versions SELECT vacancy_id, 1, ingested_at, ?, '[]' "
+                    "FROM vacancies WHERE vacancy_id=?", (json.dumps(last), vid),
+                )
+                version = 1
+            current = self._field_hashes(vacancy)
+            if last == current:
+                return
+            fields = sorted(k for k in current if current[k] != last.get(k)) if version else []
+            self._conn.execute(
+                "INSERT INTO vacancy_versions (vacancy_id, version, observed_at, field_hashes, changed_fields) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (vid, version + 1, now.isoformat(), json.dumps(current), json.dumps(fields)),
+            )
+
+    def vacancy_history(self, vacancy_id: str) -> dict[str, Any]:
+        """Два независимых ряда. Повторная оценка возможна и без изменения условий."""
+        versions = self._conn.execute(
+            "SELECT version, observed_at, changed_fields FROM vacancy_versions "
+            "WHERE vacancy_id=? ORDER BY version DESC LIMIT 20", (vacancy_id,),
+        )
+        events = self._conn.execute(
+            "SELECT created_at, metadata_json FROM state_events WHERE vacancy_id=? "
+            "AND metadata_json LIKE '%\"assessment\"%' ORDER BY id DESC LIMIT 20", (vacancy_id,),
+        )
+        assessments = []
+        for event in events:
+            data = json.loads(event["metadata_json"]).get("assessment")
+            if isinstance(data, dict):
+                assessments.append({"at": event["created_at"], **{
+                    k: data.get(k) for k in ("score", "bucket", "confirmed", "total", "uncertain")
+                }})
+        return {
+            "versions": [{"version": row["version"], "at": row["observed_at"],
+                          "fields": json.loads(row["changed_fields"])} for row in versions],
+            "assessments": assessments,
+        }
+
     def get_vacancy(self, vacancy_id: str) -> Vacancy | None:
         row = self._conn.execute(
             """
@@ -369,7 +438,7 @@ class SQLiteStateRepository:
             payload = json.loads(str(row["raw_json"]))
         except json.JSONDecodeError:
             return None
-        if not isinstance(payload, dict):
+        if not isinstance(payload, dict) or payload.get("purged"):
             return None
         if "salary" not in payload and (row["salary_from"] is not None or row["salary_to"] is not None):
             payload["salary"] = {
@@ -663,6 +732,7 @@ class SQLiteStateRepository:
                     "UPDATE vacancies SET raw_json = '{\"purged\":true}' WHERE vacancy_id = ?",
                     (row["vacancy_id"],),
                 )
+                self._conn.execute("DELETE FROM vacancy_versions WHERE vacancy_id=?", (row["vacancy_id"],))
                 purged_vac += 1
 
         app_rows = self._conn.execute(
