@@ -103,6 +103,11 @@ def test_career_os_web_bearer_auth_demo_seed_plan_day_and_recourse(tmp_path: Pat
         assert st_plan == 200
         plan_data = json.loads(body_plan)
         assert "selected" in plan_data and plan_data["regime"] == "core_precision"
+        status, _, payload = _http_call(f"{base}/api/search-lab", method="POST", headers=hdrs, body={})
+        assert status == 200
+        lab = json.loads(payload)
+        assert lab["k"] == 5 and lab["expanded"]["checked"] <= lab["budget"]
+        assert all(hit["vacancy_id"] in lab["titles"] for hit in lab["expanded"]["results"])
 
         st_state, _, body_state = _http_call(f"{base}/api/state", headers={"Authorization": f"Bearer {token}"})
         assert st_state == 200
@@ -220,6 +225,8 @@ def test_career_os_web_jd_ingest_prep_pack_mock_eval_and_clarifications(tmp_path
         )
         assert code == 200
         test_id = json.loads(test_response)["vacancy_id"]
+        code, _, search = _http_call(f"{base}/api/search-lab", method="POST", headers=hdrs, body={})
+        assert code == 200 and test_id not in json.loads(search)["titles"]
         code, _, plan = _http_call(f"{base}/api/plan-day", method="POST", headers=hdrs, body={})
         assert code == 200 and json.loads(plan)["skipped_reasons"][test_id] == "EMPLOYER_TEST_REQUIRED"
 

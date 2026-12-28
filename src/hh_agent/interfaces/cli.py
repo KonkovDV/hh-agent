@@ -57,6 +57,7 @@ from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem, SandboxMetrics
 from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.search_lab import compare_search
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import ConfigValidationError, HHAgentError
 from hh_agent.domain.models import (
@@ -825,6 +826,17 @@ def _cmd_bandit_status(args: argparse.Namespace) -> int:
     print(f"=== Thompson Sampling Arms ({len(arms)}) ===")
     for arm in arms:
         print(f"- {arm.arm_id:<42} | Beta({arm.alpha:.2f}, {arm.beta:.2f}) | mean={arm.posterior_mean:.3f} | pulls={arm.pulls}")
+    return 0
+
+
+def _cmd_search_lab(args: argparse.Namespace) -> int:
+    result = compare_search(
+        FixtureVacancySource(args.vacancies).fetch_vacancies(),
+        load_candidate_profile(args.profile),
+        load_policy(args.policy),
+        k=args.k, budget=args.budget, now=parse_iso_dt(args.now),
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -1668,6 +1680,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_bandit.add_argument("--db", default="outputs/demo.db")
     p_bandit.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_bandit.set_defaults(func=_cmd_bandit_status)
+
+    lab = sub.add_parser("search-lab", help="Сравнить узкий и расширенный поиск на локальных данных")
+    lab.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    lab.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    lab.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    lab.add_argument("--now", default=FIXTURE_TIME)
+    lab.add_argument("--k", type=int, default=5)
+    lab.add_argument("--budget", type=int, default=20)
+    lab.set_defaults(func=_cmd_search_lab)
 
     p_plan = sub.add_parser("plan-day", help="Сформировать суточный precision-first портфель откликов")
     p_plan.add_argument("--regime", choices=[r.value for r in SearchRegime], default=SearchRegime.CORE_PRECISION.value)

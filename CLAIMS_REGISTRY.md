@@ -2,7 +2,7 @@
 
 [README](README.md) · [English](README.en.md) · [Границы](LIMITS.md) · [Безопасность](SECURITY.md) · [Карта документов](docs/README.md)
 
-Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-123`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
+Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-125`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
 
 | ID | Утверждение | Модуль | Подтверждающий тест / команда |
 |---|---|---|---|
@@ -129,3 +129,5 @@
 | **C-121** | Два адреса облачных метаданных блокируются и при разрешённых частных сетях. | [url_guard.py](src/hh_agent/safety/url_guard.py) | `tests/test_review_and_transport.py::test_cloud_metadata_is_blocked_without_banning_overlay_networks` |
 | **C-122** | При оценке порядка учитываются все равные баллы на границе первых K мест. | [sandbox_eval.py](src/hh_agent/application/sandbox_eval.py) | `tests/test_sandbox_and_mcp.py::test_average_ndcg_accounts_for_ties_across_top_k_and_input_order` |
 | **C-123** | Проверка выпуска останавливается при изменении архива после создания манифеста и при обнаружении приватного каталога. | [verify_dist.py](scripts/verify_dist.py) | `tests/test_site_and_repo_hygiene.py::test_release_packages_and_manifest` |
+| **C-124** | Поиск проверяет каждый ID один раз, учитывает пустые позиции и исключает явно ненужный навык. | [search_lab.py](src/hh_agent/application/search_lab.py) | `tests/test_search_lab.py::test_search_expands_once_per_id_and_pads_empty_slots` |
+| **C-125** | Расширение поиска соблюдает фильтры и останавливается при достаточном числе полных совпадений. | [search_lab.py](src/hh_agent/application/search_lab.py) | `tests/test_search_lab.py::test_search_respects_policy_ambiguity_and_stopping_rule` |
