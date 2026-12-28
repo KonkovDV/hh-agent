@@ -62,6 +62,8 @@ Open `konkovdv.github.io/hh-agent/en.html` for interactive examples built from `
 
 ## Reviewing a vacancy
 
+For a preview without saving, open **Старт и Автопилот → Экспресс-разбор вакансии** and paste the job description. Check the match, gaps and evidence for each draft. **Перенести текст в «Вакансии»** fills in the vacancy form for review. API clients should display the letter only when `cover_letter.status` is `draft`. Skipped scores are `null`.
+
 1. Open **Профиль** to import a résumé as hh.ru JSON, Markdown or text. Use the CLI for DOCX. Select **Сравнить с профилем** to check missing facts, repeated claims and conflicting dates. **Заменить профиль** replaces the entire profile.
 2. Paste the vacancy in **Вакансии**. Add the location and work format. Live API access depends on permissions.
 3. In **Очередь**, choose **Сверить с резюме** to inspect which profile entries support the résumé. Choose which contact fields to export.

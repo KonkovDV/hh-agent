@@ -161,6 +161,12 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;pa
 .tabs{display:flex;gap:5px;flex-wrap:wrap}
 button,.btn{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--ink);border-radius:7px;padding:6px 10px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:4px;font-size:13px}
 button.sm{padding:3px 7px;font-size:11px}
+button:disabled{opacity:.6;cursor:default}
+.jd-test{display:flex;align-items:center;gap:8px}
+.jd-test input{width:auto;margin:0}
+#express-card{grid-column:1/-1;min-width:0;overflow-wrap:anywhere}
+#express-result{max-width:78ch}
+#express-result h3{margin-top:12px}
 button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 [data-theme="dark"] button.primary,[data-theme="dark"] .btn.primary{color:#0b1120}
 button.tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -1244,18 +1250,111 @@ _DASHBOARD_JS: Final = """(() => {
   });
 
   const btnExpress = document.getElementById("btn-express-run");
-  const expressOut = document.getElementById("express-out");
-  if (btnExpress) btnExpress.addEventListener("click", async () => {
-    const raw = (document.getElementById("express-text")?.value || "").trim();
-    if (!raw) { setStatus("Вставьте текст вакансии для экспресс-разбора.", "warn"); return; }
+  const expressText = document.getElementById("express-text");
+  const expressUrl = document.getElementById("express-url");
+  const expressTest = document.getElementById("express-test");
+  const expressResult = document.getElementById("express-result");
+  let expressRevision = 0;
+  for (const field of [expressText, expressUrl, expressTest]) {
+    field.addEventListener("input", () => {
+      expressRevision++;
+      expressResult.replaceChildren();
+    });
+  }
+
+  function transferVacancy(data, res) {
+    const field = key => document.getElementById("jd-" + key);
+    const filled = ["desc", "title", "url", "employer", "salary"].some(k => field(k).value.trim())
+      || field("test").checked || field("area").value !== "Москва" || field("format").selectedIndex !== 0;
+    if (filled && !window.confirm("Заменить заполненные поля в разделе «Вакансии»?")) return;
+    for (const key of ["title", "employer", "salary"]) field(key).value = "";
+    field("desc").value = data.description;
+    field("test").checked = data.has_test;
+    field("url").value = data.url;
+    field("area").value = res.area;
+    field("format").value = res.work_format;
+    switchTab("ingest");
+    field("desc").focus();
+    setStatus("Текст перенесён. Проверьте поля и нажмите «Оценить вакансию», чтобы сохранить результат.", "ok");
+  }
+
+  function renderExpress(res, data) {
+    const box = expressResult;
+    box.replaceChildren();
+    const letter = res.cover_letter;
+    const ready = letter.status === "draft";
+    const steps = el("div", "review");
+    steps.appendChild(el("h3", "", res.verdict_ru));
+    for (const step of res.next_steps) steps.appendChild(el("p", "", step));
+    box.appendChild(steps);
+
+    const gap = res.keyword_gap_diff;
+    if (gap) {
+      box.appendChild(el("h3", "", res.selected_resume_title));
+      const { judge, ats_score_10: ats } = res.scores;
+      if (judge != null && ats != null) {
+        box.appendChild(el("p", "meta", "Совпадение " + Math.round(judge * 100) + "% · Оформление резюме " + ats + "/10"));
+        box.appendChild(el("p", "note", "Оценка по тексту вакансии. Вероятность приглашения неизвестна."));
+      }
+      const groups = [
+        ["Совпали", gap.exact_matches],
+        ["Смежные навыки", gap.transferable_implied.map(t => t.skill + " через " + t.via)],
+        ["В резюме не найдены", gap.genuine_gaps]
+      ];
+      for (const [label, terms] of groups) {
+        if (terms.length) box.appendChild(el("p", "", label + " — " + terms.join(", ")));
+      }
+    }
+    const questions = (res.red_flags?.findings || []).filter(f => f.severity !== "info");
+    if (questions.length) {
+      box.appendChild(el("h3", "", "Что уточнить у работодателя"));
+      for (const f of questions) box.appendChild(el("p", "col-item", f.question_to_ask));
+    }
+    if (ready) {
+      box.appendChild(el("h3", "", "Черновик письма"));
+      box.appendChild(el("pre", "letter", letter.text));
+      const facts = el("details", "review");
+      facts.appendChild(el("summary", "", "Факты из профиля · " + letter.evidence.length));
+      for (const fact of letter.evidence) {
+        const item = el("div", "col-item");
+        item.appendChild(el("strong", "", fact.criteria.join(", ")));
+        item.appendChild(el("p", "", fact.exact_claim));
+        if (fact.personal_role) item.appendChild(el("p", "", fact.personal_role));
+        const source = sourceLabels[fact.verification_status] || "Источник не указан";
+        item.appendChild(el("p", "meta", "Метка профиля · " + source + " · " + fact.fact_id));
+        facts.appendChild(item);
+      }
+      box.appendChild(facts);
+    }
+    if (ready || ["NO_CRITERIA", "QUALIFICATION_UNKNOWN"].includes(res.decision_reason)) {
+      const transfer = el("button", "", "Перенести текст в «Вакансии»");
+      transfer.type = "button";
+      transfer.addEventListener("click", () => transferVacancy(data, res));
+      box.appendChild(transfer);
+    }
+    const details = el("details", "review");
+    details.appendChild(el("summary", "", "Подробности разбора · JSON"));
+    const output = el("pre", "", JSON.stringify(res, null, 2));
+    output.id = "express-out";
+    details.appendChild(output);
+    box.appendChild(details);
+    setStatus(res.verdict_ru, ready ? "ok" : "warn");
+  }
+
+  btnExpress.addEventListener("click", async () => {
+    const data = { description: expressText.value.trim(), url: expressUrl.value.trim(), has_test: expressTest.checked };
+    if (!data.description) { setStatus("Вставьте текст вакансии.", "warn"); expressText.focus(); return; }
+    const rev = ++expressRevision;
     btnExpress.disabled = true;
+    expressResult.textContent = "Разбираем вакансию…";
     try {
-      const res = await apiPost("/api/express", { description: raw });
-      if (expressOut) expressOut.textContent = JSON.stringify(res, null, 2);
-      setStatus("Экспресс-разбор готов за " + res.elapsed_ms + " мс: " + res.verdict_ru, "ok");
+      const res = await apiPost("/api/express", data);
+      if (rev === expressRevision) renderExpress(res, data);
     } catch (e) {
-      if (expressOut) expressOut.textContent = "Ошибка: " + e.message;
-      setStatus("Ошибка экспресс-разбора: " + e.message, "err");
+      if (rev === expressRevision) {
+        expressResult.textContent = e.message;
+        setStatus("Ошибка экспресс-разбора. " + e.message, "err");
+      }
     } finally { btnExpress.disabled = false; }
   });
 
@@ -1370,11 +1469,15 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<div class="row"><button type="button" class="primary" id="btn-connect-agents">Подключить Antigravity и Codex</button>'
         '<button type="button" id="btn-probe-agents">Проверить статус конфигов</button></div>'
         '<pre id="agents-out"></pre></div>'
-        '<div class="card"><h3>5. Экспресс-разбор вакансии за 1 клик</h3>'
-        '<label for="express-text">Вставьте текст вакансии (1 проход: скор, 3 папки ИИ hh, флаги, пробелы и письмо)</label>'
-        '<textarea id="express-text" placeholder="Senior Python Backend Developer, удалённо, 260–340к net..."></textarea>'
-        '<div class="row"><button type="button" class="primary" id="btn-express-run">Разобрать за 1 клик</button></div>'
-        '<pre id="express-out"></pre></div>'
+        '<div class="card" id="express-card"><h3>5. Экспресс-разбор вакансии</h3>'
+        '<p class="note">Сверка с текущим резюме. Вакансия не сохраняется, отклик не отправляется.</p>'
+        '<label for="express-text">Текст вакансии</label>'
+        '<textarea id="express-text" placeholder="Вставьте описание, требования и условия работы"></textarea>'
+        '<label for="express-url">Ссылка на вакансию или внешнюю форму, если есть</label>'
+        '<input id="express-url" type="url" placeholder="https://hh.ru/vacancy/…">'
+        '<label class="jd-test"><input type="checkbox" id="express-test">Есть обязательный тест</label>'
+        '<div class="row"><button type="button" class="primary" id="btn-express-run">Разобрать вакансию</button></div>'
+        '<div id="express-result" aria-live="polite"></div></div>'
         '</div></section>'
         # Tab 2: Kanban & Funnel
         '<section id="panel-kanban" class="panel"><h2>Мои отклики</h2>'
