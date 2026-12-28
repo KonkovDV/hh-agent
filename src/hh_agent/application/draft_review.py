@@ -34,6 +34,7 @@ def serialize_report(
             {
                 "criterion_id": e.criterion_id,
                 "criterion_text": e.criterion_text,
+                "vacancy_quote": e.vacancy_quote,
                 "is_mandatory": e.is_mandatory,
                 "verdict": e.verdict.value,
                 "source": e.source,

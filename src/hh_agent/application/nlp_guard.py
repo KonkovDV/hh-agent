@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from functools import lru_cache
 
 from hh_agent.domain.models import Vacancy
 
@@ -79,6 +80,22 @@ def is_negated(text: str, start: int) -> bool:
     return any(len(_WORD_RE.findall(left[m.end() :])) <= _NEG_WINDOW_WORDS for m in _NEG_TRIGGER_RE.finditer(left))
 
 
+@lru_cache(maxsize=64)
+def _patterns(
+    terms: frozenset[str], synonyms: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, re.Pattern[str], bool], ...]:
+    """Кэшируем только словарь. Тексты кандидатов и вакансий в ключ не входят."""
+    names = {term: term for term in terms}
+    names.update((alias, term) for alias, term in synonyms if term in terms)
+    return tuple(
+        (term, re.compile(
+            rf"(?<![A-Za-zА-Яа-яёЁ0-9+#/]){re.escape(alias)}(?![A-Za-zА-Яа-яёЁ0-9+#/])",
+            re.IGNORECASE,
+        ), alias.isascii())
+        for alias, term in sorted(names.items(), key=lambda kv: -len(kv[0]))
+    )
+
+
 def extract_positive_tech_terms(
     text: str,
     known_terms: frozenset[str],
@@ -88,24 +105,15 @@ def extract_positive_tech_terms(
     folded = fold_lookalikes(text)
     found: set[str] = set()
 
-    # Сортируем алиасы от длинных к коротким для приоритета C++/CI/CD/RNA-seq
-    candidates: dict[str, str] = {term: term for term in known_terms}
-    for alias, canonical in synonym_map.items():
-        if canonical in known_terms:
-            candidates[alias] = canonical
-
-    for alias, canonical in sorted(candidates.items(), key=lambda kv: -len(kv[0])):
+    for canonical, pat, allow_fold in _patterns(known_terms, tuple(synonym_map.items())):
         if canonical in found:
             continue
-        pat = re.compile(
-            rf"(?<![A-Za-zА-Яа-яёЁ0-9+#/]){re.escape(alias)}(?![A-Za-zА-Яа-яёЁ0-9+#/])",
-            re.IGNORECASE,
-        )
-        haystacks = (text, folded) if alias.isascii() else (text,)
-        for haystack in haystacks:
-            matched = any(not is_negated(text, m.start()) for m in pat.finditer(haystack))
-            if matched:
-                found.add(canonical)
+        for haystack in (text, folded) if allow_fold and folded != text else (text,):
+            for match in pat.finditer(haystack):
+                if not is_negated(text, match.start()):
+                    found.add(canonical)
+                    break
+            if canonical in found:
                 break
     return found
 
@@ -123,7 +131,7 @@ def quote_names_criterion(
     tech_required = {s.lower() for s in required_skills} & known_terms
     if not tech_required:
         return True
-    present = extract_positive_tech_terms(quote, known_terms, synonym_map)
+    present = extract_positive_tech_terms(quote, frozenset(tech_required), synonym_map)
     return bool(tech_required & present)
 
 

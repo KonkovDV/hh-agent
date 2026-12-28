@@ -740,6 +740,8 @@ class HH8ReaderDigitalTwin:
             fix_hint="Уберите нерелевантные навыки из слота (оставьте 15–20 фокусных) и совпадите по professional_role.",
         )
 
+        if judge_report.deterministic_score is None or judge_report.mandatory_pass_ratio is None:
+            raise ValueError(judge_report.summary_50_words)
         # Читатель 4: LLM Neuro-Screening (10 Rubrics, Push + Pull)
         atom_warn_cnt = sum(1 for f in citation_findings if f.severity in {"warning", "critical"})
         atom_penalty = min(0.28, 0.06 * atom_warn_cnt)

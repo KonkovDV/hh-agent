@@ -13,9 +13,12 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from hh_agent.application.scoring import KNOWN_TECH_TERMS
 from hh_agent.domain.errors import AlreadyRunningError
 from hh_agent.domain.models import ApplicationRecord, ApplicationState, CandidateProfile, Vacancy
 from hh_agent.safety.mandate_outbox import safe_equal_str
+
+from .interview import saved_interview
 
 log = logging.getLogger(__name__)
 
@@ -265,9 +268,27 @@ class TelegramInteractiveBot:
         if text.startswith(("/start", "/help")):
             return (
                 "hh-agent HITL Bot активен.\n"
-                "Команды: /stats, /queue, /profile, /approve <id>, /sent <id>, /reject <id>.\n"
+                "Команды: /stats, /queue, /profile, /prep <id> [hr|manager|technical|ai], /approve <id>, /sent <id>, /reject <id>.\n"
                 "Или перешлите текст вакансии / ссылку https://hh.ru/vacancy/<id>."
             )
+        if text.split()[0] == "/prep":
+            if not from_user or chat.get("type") != "private" or not self.notifier._is_authorized_sender(chat, from_user, require_private=True):
+                return None
+            args = text.split()
+            if len(args) not in {2, 3}:
+                return "Формат команды /prep <id> [hr|manager|technical|ai]"
+            try:
+                pack = saved_interview(repo, profile, args[1], args[2] if len(args) == 3 else "technical")
+            except (KeyError, ValueError):
+                return "Проверьте идентификатор вакансии и роль собеседника."
+            brief = pack.brief
+            # В мессенджер не копируем исходные тексты, названия компаний, ответы и зарплату.
+            topics = [p.topic.lower() for p in brief.priorities if p.topic.lower() in KNOWN_TECH_TERMS]
+            return "\n".join([
+                f"Подготовка · {brief.role_name}", brief.agenda[1], brief.objections[0],
+                f"Темы — {', '.join(topics)}" if topics else "Выберите пример своей работы.",
+                "Обсудите задачи первых месяцев и следующий этап. Подробный разбор доступен в локальной панели.",
+            ])
         if text.startswith("/stats"):
             stats = repo.get_funnel_stats()
             return f"Воронка hh-agent:\n{json.dumps(stats.get('by_state', {}), ensure_ascii=False, indent=2)}"
@@ -275,7 +296,11 @@ class TelegramInteractiveBot:
             items = [r for r in repo.list_applications() if r.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED, ApplicationState.PAUSED_HUMAN_ACTION}]
             if not items:
                 return "Очередь ревью пуста."
-            lines = [f"- [{r.vacancy_id}] {r.state.value} (J={r.judge_score or 0:.2f})" for r in items[:15]]
+            lines = [
+                f"- [{r.vacancy_id}] {r.state.value} · "
+                + (f"{r.judge_score:.2f}" if r.judge_score is not None else "нет оценки")
+                for r in items[:15]
+            ]
             return "Очередь HITL:\n" + "\n".join(lines)
         if text.startswith("/profile"):
             slots = [f"- {s.resume_id}: {s.title} (visible={s.visible_to_all})" for s in profile.resume_slots]

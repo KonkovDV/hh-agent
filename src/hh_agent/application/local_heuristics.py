@@ -2,131 +2,25 @@
 
 from __future__ import annotations
 
-import re
-
 from hh_agent.domain.models import (
     CandidateProfile,
     CriterionEvaluation,
     EvidenceFact,
     ResumeSlot,
-    Vacancy,
     VacancyRequirement,
     Verdict,
 )
 
 from .cover_letter import generate_cover_letter as render_local_letter
-from .mirror_judge import evaluate_tenure
-from .nlp_guard import extract_positive_tech_terms
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, canonicalize_skill_phrase, tokenize_tech
-
-YEARS_RE = re.compile(r"от\s*(\d+(?:[.,]\d+)?)\s*(?:лет|года|год)", re.IGNORECASE)
+from .qualifications import check_qualification
+from .requirements import extract_requirements
+from .scoring import canonicalize_skill_phrase, tokenize_tech
 
 
 class LocalHeuristicLLMProvider:
     """Разбор без сетевых запросов."""
 
-    def extract_requirements(self, vacancy: Vacancy) -> list[VacancyRequirement]:
-        requirements: list[VacancyRequirement] = []
-        desc = vacancy.description
-        lower = desc.lower()
-
-        # 1. Проверка жёсткого порога по стажу (cutoff)
-        years_match = YEARS_RE.search(desc)
-        if years_match:
-            years = float(years_match.group(1).replace(",", "."))
-            requirements.append(
-                VacancyRequirement(
-                    criterion_id="req_years",
-                    text=f"Опыт работы от {years:g} лет",
-                    is_mandatory=True,
-                    is_cutoff=True,
-                    min_years=years,
-                )
-            )
-
-        # 2. Высшее образование (cutoff)
-        if "высшее" in lower:
-            requirements.append(
-                VacancyRequirement(
-                    criterion_id="req_edu",
-                    text="Высшее техническое образование",
-                    is_mandatory=True,
-                    is_cutoff=True,
-                )
-            )
-
-        # 3. Очный формат в другом городе (cutoff)
-        if vacancy.work_format.lower() == "office" and vacancy.area:
-            requirements.append(
-                VacancyRequirement(
-                    criterion_id="req_office_city",
-                    text=f"Очный формат работы в городе {vacancy.area}",
-                    is_mandatory=True,
-                    is_cutoff=True,
-                )
-            )
-
-        # 4. Делим описание на обязательную и желательную части
-        desirable_text = ""
-        mandatory_text = desc
-        if "желательно:" in lower:
-            idx = lower.index("желательно:")
-            mandatory_text = desc[:idx]
-            desirable_text = desc[idx:]
-
-        mand_tokens = extract_positive_tech_terms(mandatory_text, KNOWN_TECH_TERMS, SYNONYM_MAP)
-        des_tokens = extract_positive_tech_terms(desirable_text, KNOWN_TECH_TERMS, SYNONYM_MAP) - mand_tokens
-
-        # Добавляем key_skills в обязательные, если они не попали в желательные
-        skill_tokens_added: set[str] = set()
-        for skill in vacancy.key_skills:
-            st = canonicalize_skill_phrase(skill)
-            tech = st & KNOWN_TECH_TERMS
-            target = tech if tech else st
-            if not target:
-                continue
-            key = ",".join(sorted(target))
-            if key in skill_tokens_added:
-                continue
-            skill_tokens_added.add(key)
-            is_des = bool(tech) and tech.issubset(des_tokens)
-            requirements.append(
-                VacancyRequirement(
-                    criterion_id=f"req_skill_{len(requirements) + 1}",
-                    text=skill,
-                    is_mandatory=not is_des,
-                    is_cutoff=False,
-                    required_skills=tuple(sorted(target)),
-                )
-            )
-
-        # Добавляем важные тех-навыки из описания, которых не было в key_skills
-        existing_tech: set[str] = set()
-        for req in requirements:
-            existing_tech.update(req.required_skills)
-
-        for tech_name in sorted(mand_tokens - existing_tech):
-            requirements.append(
-                VacancyRequirement(
-                    criterion_id=f"req_mand_{tech_name}",
-                    text=f"Практический опыт с {tech_name}",
-                    is_mandatory=True,
-                    is_cutoff=False,
-                    required_skills=(tech_name,),
-                )
-            )
-        for tech_name in sorted(des_tokens - existing_tech):
-            requirements.append(
-                VacancyRequirement(
-                    criterion_id=f"req_des_{tech_name}",
-                    text=f"Желателен опыт с {tech_name}",
-                    is_mandatory=False,
-                    is_cutoff=False,
-                    required_skills=(tech_name,),
-                )
-            )
-
-        return requirements
+    extract_requirements = staticmethod(extract_requirements)
 
     def evaluate_criterion(
         self,
@@ -135,26 +29,9 @@ class LocalHeuristicLLMProvider:
         slot: ResumeSlot,
         profile: CandidateProfile,
     ) -> CriterionEvaluation:
-        _ = slot
-
-        if requirement.min_years is not None:
-            return evaluate_tenure(requirement, profile)
-
-        # Порог по высшему образованию
-        if "высшее" in requirement.text.lower():
-            edu_fact = next((f for f in facts if "высшее" in f.exact_claim.lower()), None)
-            if edu_fact:
-                return CriterionEvaluation(
-                    criterion_id=requirement.criterion_id,
-                    criterion_text=requirement.text,
-                    is_mandatory=requirement.is_mandatory,
-                    is_cutoff=requirement.is_cutoff,
-                    verdict=Verdict.YES,
-                    source="resume",
-                    cited_fact_ids=(edu_fact.fact_id,),
-                    verbatim_quote=edu_fact.exact_claim,
-                    reasoning="Высшее образование подтверждено текстом факта.",
-                )
+        checked = check_qualification(requirement, facts, slot, profile)
+        if checked is not None:
+            return checked
 
         # Порог по очному формату в городе
         if "очный формат" in requirement.text.lower():

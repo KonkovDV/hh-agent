@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS vacancies (
     ingested_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_vacancies_ingested ON vacancies(ingested_at);
+CREATE INDEX IF NOT EXISTS idx_vacancies_employer_ingested ON vacancies(employer_id, ingested_at);
+
 CREATE TABLE IF NOT EXISTS applications (
     vacancy_id TEXT PRIMARY KEY REFERENCES vacancies(vacancy_id) ON DELETE CASCADE,
     employer_id TEXT NOT NULL,
@@ -89,6 +92,8 @@ CREATE TABLE IF NOT EXISTS state_events (
     prev_hash TEXT NOT NULL DEFAULT '',
     event_hash TEXT NOT NULL DEFAULT ''
 );
+
+CREATE INDEX IF NOT EXISTS idx_events_vacancy_id ON state_events(vacancy_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS employer_cooldowns (
     employer_id TEXT PRIMARY KEY,
@@ -339,11 +344,9 @@ class SQLiteStateRepository:
                 utc_now().isoformat(),
             ),
         )
-        self._conn.commit()
+        self._maybe_commit()
 
     def get_vacancy(self, vacancy_id: str) -> Vacancy | None:
-        from .loaders import vacancy_from_dict
-
         row = self._conn.execute(
             """
             SELECT vacancy_id, salary_from, salary_to, salary_currency, salary_gross, raw_json
@@ -352,7 +355,13 @@ class SQLiteStateRepository:
             """,
             (vacancy_id,),
         ).fetchone()
-        if row is None or not row["raw_json"]:
+        return self._decode_vacancy(row) if row is not None else None
+
+    @staticmethod
+    def _decode_vacancy(row: sqlite3.Row) -> Vacancy | None:
+        from .loaders import vacancy_from_dict
+
+        if not row["raw_json"]:
             return None
         try:
             payload = json.loads(str(row["raw_json"]))
@@ -369,17 +378,21 @@ class SQLiteStateRepository:
             }
         return vacancy_from_dict(payload)
 
-    def list_vacancies(self, limit: int = 100) -> list[Vacancy]:
+    def list_vacancies(self, limit: int = 100, *, employer_id: str | None = None) -> list[Vacancy]:
+        query = ("SELECT salary_from, salary_to, salary_currency, salary_gross, raw_json "
+                 "FROM vacancies WHERE raw_json IS NOT NULL")
+        params: list[str | int] = []
+        if employer_id is not None:
+            query += " AND employer_id = ?"
+            params.append(employer_id)
+        rows = self._conn.execute(query + " ORDER BY ingested_at DESC, rowid DESC LIMIT ?", [*params, limit])
+        return [v for row in rows if (v := self._decode_vacancy(row)) is not None]
+
+    def recent_stages(self, vacancy_id: str) -> tuple[ApplicationState, ...]:
         rows = self._conn.execute(
-            "SELECT vacancy_id FROM vacancies WHERE raw_json IS NOT NULL ORDER BY ingested_at DESC LIMIT ?",
-            (limit,),
+            "SELECT to_state FROM state_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 20", (vacancy_id,),
         ).fetchall()
-        result: list[Vacancy] = []
-        for row in rows:
-            vac = self.get_vacancy(str(row["vacancy_id"]))
-            if vac is not None:
-                result.append(vac)
-        return result
+        return tuple(ApplicationState(row["to_state"]) for row in reversed(rows))
 
     def _row_to_application(self, row: sqlite3.Row) -> ApplicationRecord:
         return ApplicationRecord(
@@ -549,26 +562,29 @@ class SQLiteStateRepository:
             if outbox is not None:
                 idem_key, ev_type, vid, payload, ref_now = outbox
                 self.outbox_enqueue(idem_key, ev_type, vid, payload, now=ref_now)
+            if event.from_state is ApplicationState.PAUSED_HUMAN_ACTION:
+                self.remove_manual_queue(record.vacancy_id)
             if manual_queue is not None:
                 vid, reason, preview, action_url, ref_now = manual_queue
                 self.add_manual_queue(vid, reason, preview=preview, action_url=action_url, now=ref_now)
 
     def verify_state_event_consistency(self) -> tuple[bool, list[str]]:
         """Проверяет отсутствие split-brain: applications.state == последнему state_events.to_state."""
-        rows = self._conn.execute("SELECT vacancy_id, state FROM applications ORDER BY vacancy_id ASC").fetchall()
-        mismatches: list[str] = []
-        for row in rows:
-            vid = str(row["vacancy_id"])
-            app_state = str(row["state"])
-            last_ev = self._conn.execute(
-                "SELECT to_state FROM state_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1",
-                (vid,),
-            ).fetchone()
-            if last_ev is not None and str(last_ev["to_state"]) != app_state:
-                mismatches.append(
-                    f"{vid}: applications.state={app_state} != last_event.to_state={last_ev['to_state']}"
-                )
-        return (not mismatches, mismatches)
+        # Один снимок базы. У новой записи до первого перехода нет события для сравнения.
+        rows = self._conn.execute("""
+            SELECT a.vacancy_id, a.state, last.to_state
+            FROM applications AS a
+            JOIN state_events AS last ON last.id = (
+                SELECT e.id FROM state_events AS e
+                WHERE e.vacancy_id = a.vacancy_id ORDER BY e.id DESC LIMIT 1
+            )
+            WHERE last.to_state <> a.state ORDER BY a.vacancy_id
+        """)
+        mismatches = [
+            f"{row['vacancy_id']}: applications.state={row['state']} != last_event.to_state={row['to_state']}"
+            for row in rows
+        ]
+        return not mismatches, mismatches
 
     def _get_or_create_retention_key(self) -> bytes:
         existing = self.kv_get("retention_hmac_key")
@@ -591,9 +607,11 @@ class SQLiteStateRepository:
 
     def verify_audit_chain(self) -> tuple[bool, int, str | None]:
         """Пересчитывает SHA-256 хэш-цепочку state_events (паттерн Provero)."""
-        rows = self._conn.execute("SELECT * FROM state_events ORDER BY id ASC").fetchall()
+        rows = self._conn.execute("SELECT * FROM state_events ORDER BY id ASC")
         expected_prev = "GENESIS"
+        count = 0
         for row in rows:
+            count += 1
             actual_prev = str(row["prev_hash"])
             actual_hash = str(row["event_hash"])
             if not actual_hash:
@@ -612,7 +630,7 @@ class SQLiteStateRepository:
             if recomputed != actual_hash:
                 return False, int(row["id"]), "EVENT_HASH_MISMATCH"
             expected_prev = actual_hash
-        return True, len(rows), None
+        return True, count, None
 
     def assert_audit_chain_intact(self) -> int:
         ok, count_or_id, reason = self.verify_audit_chain()
@@ -861,7 +879,7 @@ class SQLiteStateRepository:
 
     def remove_manual_queue(self, vacancy_id: str) -> bool:
         cur = self._conn.execute("DELETE FROM manual_queue WHERE vacancy_id = ?", (vacancy_id,))
-        self._conn.commit()
+        self._maybe_commit()
         return cur.rowcount > 0
 
     def kv_get(self, key: str) -> str | None:

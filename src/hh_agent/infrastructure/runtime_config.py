@@ -367,6 +367,13 @@ def import_resume_text_to_profile(
         and not any(rx.search(ln) for rx in (_EMAIL_RE, _PHONE_RE, _TG_RE))
     ]
 
+    education_lines = [
+        line.lstrip("-•* ").strip() for line in lines[1:]
+        if re.search(r"\bвысш(?:ее|его|им|ем)\s+(?:\w+\s+)?образовани\w*\b", line, re.I)
+        and not any(rx.search(line) for rx in (_EMAIL_RE, _PHONE_RE, _TG_RE))
+    ]
+    bullets = list(dict.fromkeys([*bullets, *education_lines]))
+
     variant = ExperienceVariant(
         variant_id="exp_imp_1",
         company="",
@@ -380,7 +387,7 @@ def import_resume_text_to_profile(
         EvidenceFact(
             fact_id=f"fact_imp_{idx}",
             experience_variant_id=variant.variant_id,
-            category="experience",
+            category="education" if claim in education_lines else "experience",
             exact_claim=claim,
             personal_role="",
             skills=_extract_known_skills(claim),
@@ -408,7 +415,7 @@ def import_resume_text_to_profile(
         telegram=tg_val,
         city=city,
         metro="",
-        education="",
+        education="\n".join(education_lines[:3]),
         total_years_experience=years,
         gosuslugi_verified=False,
         verified_skills=(),

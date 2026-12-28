@@ -34,6 +34,12 @@ class Tier0Filter:
     ) -> Tier0Decision:
         _ = now  # оставлено для совместимости интерфейса и будущих временных правил
 
+        if vacancy.has_test:
+            return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "EMPLOYER_TEST_REQUIRED")
+
+        if vacancy.response_url:
+            return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "EXTERNAL_RESPONSE_URL")
+
         if vacancy.archived:
             return Tier0Decision(False, ApplicationState.HARD_FILTERED, "ARCHIVED")
 
@@ -81,12 +87,5 @@ class Tier0Filter:
                 ApplicationState.HARD_FILTERED,
                 f"CITY_MISMATCH ({vacancy.area} != {profile.city})",
             )
-
-        # Ручные гейты hh.ru — не отбрасываем, а передаём человеку (HITL)
-        if vacancy.has_test:
-            return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "EMPLOYER_TEST_REQUIRED")
-
-        if vacancy.response_url:
-            return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "EXTERNAL_RESPONSE_URL")
 
         return Tier0Decision(True, None, "PASSED_TIER0")

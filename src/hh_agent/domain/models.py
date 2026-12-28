@@ -61,12 +61,14 @@ class Verdict(str, Enum):
     YES = "yes"
     PARTIALLY = "partially"
     NO = "no"
+    UNKNOWN = "unknown"
 
 
 class FitBucket(str, Enum):
     STRONG_FIT = "STRONG_FIT"
     CONSIDER = "CONSIDER"
     SKIP = "SKIP"
+    REVIEW = "REVIEW"
 
 
 class VacancyTier(str, Enum):
@@ -222,6 +224,8 @@ class VacancyRequirement:
     min_years: float | None = None
     is_compound: bool = False
     sub_parts: tuple[str, ...] = ()
+    qualification: str = ""
+    vacancy_quote: str = ""
 
 
 @dataclass(frozen=True)
@@ -245,6 +249,7 @@ class CriterionEvaluation:
     verbatim_quote: str
     reasoning: str
     rubric_flags: tuple[str, ...] = ()
+    vacancy_quote: str = ""
 
 
 @dataclass
@@ -252,8 +257,8 @@ class JudgeReport:
     vacancy_id: str
     resume_id: str
     evaluations: list[CriterionEvaluation]
-    deterministic_score: float
-    mandatory_pass_ratio: float
+    deterministic_score: float | None
+    mandatory_pass_ratio: float | None
     cutoff_failed: bool
     bucket: FitBucket
     rubric_warnings: list[str]

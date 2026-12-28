@@ -438,10 +438,13 @@ class MCPToolRegistry:
             },
             {
                 "name": "build_interview_prep",
-                "description": "Строит пакет подготовки к интервью (Topic Map, STAR-банк, мок-вопросы с рубрикой, бриф по ЗП).",
+                "description": "План встречи, вопросы и основания для тренировки по выбранной роли.",
                 "inputSchema": {
                     "type": "object",
-                    "properties": {"vacancy": _VACANCY_SCHEMA},
+                    "properties": {
+                        "vacancy": _VACANCY_SCHEMA,
+                        "interview_role": {"type": "string", "enum": ["technical", "manager", "hr", "ai"]},
+                    },
                     "required": ["vacancy"],
                 },
             },
@@ -1148,18 +1151,10 @@ class MCPToolRegistry:
         profile = self._require_profile()
         vacancy = vacancy_from_dict(args["vacancy"])
         rf = self._red_flags.analyze(vacancy)
-        pack = self._interview_prep.build_prep_pack(vacancy, profile, red_flag_report=rf)
-        return {
-            "vacancy_id": pack.vacancy_id,
-            "vacancy_title": pack.vacancy_title,
-            "employer_name": pack.employer_name,
-            "topic_map": [asdict(t) for t in pack.topic_map],
-            "star_stories": [asdict(s) for s in pack.star_stories],
-            "mock_questions": [asdict(q) for q in pack.mock_questions],
-            "five_minute_traps": pack.five_minute_traps,
-            "salary_brief": asdict(pack.salary_brief),
-            "questions_for_employer": pack.questions_for_employer,
-        }
+        pack = self._interview_prep.build_prep_pack(
+            vacancy, profile, red_flag_report=rf, interview_role=str(args.get("interview_role", "technical")),
+        )
+        return asdict(pack)
 
     def _tool_parse_telegram_vacancy(self, args: dict[str, Any]) -> dict[str, Any]:
         parsed = self._tg_parser.parse_raw_post(

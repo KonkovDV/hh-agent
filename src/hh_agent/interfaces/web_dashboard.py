@@ -62,6 +62,7 @@ from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import (
     DraftChangedError,
     HHAgentError,
+    HumanInterventionRequired,
     IllegalStateTransitionError,
     MandateError,
     SecurityViolationError,
@@ -78,6 +79,7 @@ from hh_agent.domain.models import (
 )
 from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateMachine
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
+from hh_agent.infrastructure.interview import saved_interview
 from hh_agent.infrastructure.loaders import load_vacancies
 from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
@@ -100,6 +102,7 @@ from hh_agent.safety import (
 )
 
 from .attestation_export import render_sarif_json
+from .interview_ui import PREP_CSS, PREP_HTML, PREP_JS
 from .mcp_http import (
     handle_mcp_http_delete,
     handle_mcp_http_post,
@@ -181,7 +184,7 @@ h3{margin:0 0 6px;font-size:15px}
 button:disabled{opacity:.55;cursor:not-allowed}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .mb{margin-bottom:12px}
-"""
+""" + PREP_CSS
 
 _DASHBOARD_JS: Final = """(() => {
   "use strict";
@@ -390,7 +393,38 @@ _DASHBOARD_JS: Final = """(() => {
       const format = { concise_star: "Короткое письмо", osint_problem_fit: "С вопросом о задаче", direct_tech_bullets: "Примеры из резюме" };
       const style = it.cover_letter ? " · " + (format[it.letter_style] || "Письмо") : "";
       card.appendChild(el("div", "note", stage[it.state] + style + score + " · " + it.vacancy_id));
-      if (it.pause_reason) card.appendChild(el("div", "chip warn", it.pause_reason));
+      const pause = {
+        NO_CRITERIA: "Требования не распознаны. Выберите одно условие из текста вакансии.",
+        QUALIFICATION_UNKNOWN: "Уточните информацию в резюме и сохраните профиль.",
+        VACANCY_CHANGED: "Условия вакансии изменились. Отправка по старому черновику приостановлена.",
+        EMPLOYER_TEST_REQUIRED: "В вакансии есть тест. Откройте её на площадке.",
+        EXTERNAL_RESPONSE_URL: "Требуется внешняя форма. Сверьте её на сайте работодателя."
+      };
+      if (it.pause_reason) card.appendChild(el("div", "chip warn", pause[it.pause_reason] || it.pause_reason));
+      if (it.pause_reason === "NO_CRITERIA" || it.pause_reason === "QUALIFICATION_UNKNOWN") {
+        const field = el("input");
+        if (it.requirement_text) {
+          card.appendChild(el("p", "prep-source", it.requirement_text));
+          field.maxLength = 100;
+          field.placeholder = "Скопируйте фрагмент с требованием";
+          field.setAttribute("aria-label", "Требование из текста");
+          card.appendChild(field);
+        }
+        (it.clarification || []).forEach(c => card.append(el("p","note",c.quote),el("p","",c.question)));
+        const bCheck = el("button","primary","Проверить заново");
+        bCheck.addEventListener("click", async () => {
+          bCheck.disabled = true;
+          try {
+            const data = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/recheck",
+                                       {requirement:field.value});
+            setStatus(pause[data.reason] || ("Повторная оценка · " + data.reason), "ok");
+            await refresh();
+          } catch (e) { setStatus(e.message,"err"); }
+          finally { bCheck.disabled = false; }
+        });
+        card.appendChild(bCheck);
+      }
+      if (it.pause_reason === "VACANCY_CHANGED") it.cover_letter = null;
       if (it.cover_letter) {
         card.appendChild(el("pre", "letter", it.cover_letter));
         if (it.cover_letter.includes("[Ваше имя]")) {
@@ -650,26 +684,7 @@ _DASHBOARD_JS: Final = """(() => {
     }
   }
 
-  async function runPrepPack(vid) {
-    switchTab("prep");
-    document.getElementById("prep-vac-id").value = vid;
-    try {
-      const pack = await apiPost("/api/prep/pack", { vacancy_id: vid });
-      lastPrepPack = pack;
-      document.getElementById("prep-out").textContent = JSON.stringify(pack, null, 2);
-      const qSel = document.getElementById("mock-q-select");
-      qSel.textContent = "";
-      (pack.mock_questions || []).forEach((q) => {
-        const opt = el("option", "", q.question_id + " · " + q.question);
-        opt.value = q.question_id;
-        qSel.appendChild(opt);
-      });
-      setStatus("Prep Pack построен: тем=" + (pack.topic_map || []).length + ", вопросов=" + (pack.mock_questions || []).length, "ok");
-    } catch (e) {
-      setStatus("Ошибка prep-pack: " + e.message, "err");
-    }
-  }
-
+""" + PREP_JS + """
   async function refresh() {
     try {
       currentState = await apiGet("/api/state");
@@ -784,7 +799,11 @@ _DASHBOARD_JS: Final = """(() => {
       document.getElementById("ingest-out").textContent = JSON.stringify(res, null, 2);
       setStatus("Обработано вакансий: " + res.count, "ok");
       await refresh();
-    } catch (e) { setStatus("Ошибка live sync: " + e.message, "err"); }
+    } catch (e) {
+      document.getElementById("ingest-out").textContent = e.message;
+      setStatus(e.message, "err");
+      document.getElementById("jd-desc").focus();
+    }
   });
 
   document.getElementById("btn-tg-ingest").addEventListener("click", async () => {
@@ -807,10 +826,16 @@ _DASHBOARD_JS: Final = """(() => {
         area: document.getElementById("jd-area").value,
         work_format: document.getElementById("jd-format").value,
         salary_text: document.getElementById("jd-salary").value,
+        has_test: document.getElementById("jd-test").checked,
         description: document.getElementById("jd-desc").value,
       });
       document.getElementById("ingest-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("Вакансия разобрана: " + res.vacancy_id + " -> " + res.state, "ok");
+      const note = {SKIPPED_DUPLICATE:"Вакансия уже есть в истории.",VACANCY_CHANGED:"Условия изменились. Проверьте карточку.",
+        QUALIFICATION_UNKNOWN:"Уточните опыт в очереди.",NO_CRITERIA:"Выберите требование в очереди.",
+        CUTOFF_VETO:"Обязательное условие не выполнено.",EXTERNAL_RESPONSE_URL:"Требуется внешняя форма.",
+        EMPLOYER_TEST_REQUIRED:"У работодателя есть обязательный тест."};
+      setStatus(note[res.reason] || (res.state === "AWAITING_APPROVAL" ? "Черновик в очереди на проверку." :
+        "Результат разбора · " + res.reason), "ok");
       await refresh();
     } catch (e) { setStatus("Ошибка JD ingest: " + e.message, "err"); }
   });
@@ -819,6 +844,7 @@ _DASHBOARD_JS: Final = """(() => {
     document.getElementById("twin-vac-id").value = ev.target.value;
   });
   document.getElementById("prep-vac-select").addEventListener("change", (ev) => {
+    resetPrep();
     document.getElementById("prep-vac-id").value = ev.target.value;
   });
 
@@ -841,20 +867,8 @@ _DASHBOARD_JS: Final = """(() => {
 
   document.getElementById("btn-run-prep").addEventListener("click", () => {
     const vid = document.getElementById("prep-vac-id").value.trim() || document.getElementById("prep-vac-select").value;
-    if (vid) runPrepPack(vid);
+    runPrepPack(vid);
   });
-  document.getElementById("btn-eval-mock").addEventListener("click", async () => {
-    const vid = document.getElementById("prep-vac-id").value.trim() || document.getElementById("prep-vac-select").value;
-    const qid = document.getElementById("mock-q-select").value;
-    const answer_text = document.getElementById("mock-answer").value;
-    if (!vid || !answer_text.trim()) return;
-    try {
-      const res = await apiPost("/api/prep/evaluate", { vacancy_id: vid, question_id: qid, answer_text });
-      document.getElementById("prep-out").textContent = JSON.stringify({ mock_evaluation: res, pack_summary: lastPrepPack ? lastPrepPack.vacancy_id : vid }, null, 2);
-      setStatus("Тренировочный ответ оценён: " + res.score_10 + "/10", "ok");
-    } catch (e) { setStatus("Ошибка оценки ответа: " + e.message, "err"); }
-  });
-
   document.getElementById("btn-chat-draft").addEventListener("click", async () => {
     const vacancy_id = document.getElementById("chat-vac-id").value.trim() || "vac_chat";
     const question = document.getElementById("chat-q").value.trim();
@@ -887,6 +901,7 @@ _DASHBOARD_JS: Final = """(() => {
         format: document.getElementById("imp-format").value,
         persist: true,
       });
+      resetPrep();
       document.getElementById("imp-out").textContent = JSON.stringify(res, null, 2);
       setStatus("Профиль сохранён (резюме=" + res.slots_count + ", фактов=" + res.facts_count + ")", "ok");
       await refresh();
@@ -989,6 +1004,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<option value="hybrid">hybrid</option><option value="office">office</option></select>'
         '<label for="jd-salary">Зарплата (опционально, напр. 250-350к net)</label><input id="jd-salary" placeholder="250-350к net">'
         '<label for="jd-desc">Скопированный текст вакансии</label><textarea id="jd-desc" placeholder="Ctrl+A -> Ctrl+C со страницы вакансии hh.ru или JD с сайта..."></textarea>'
+        '<label class="jd-test"><input type="checkbox" id="jd-test">В вакансии есть обязательный тест</label>'
         '<div class="row"><button type="button" class="primary" id="btn-jd-ingest">Оценить вакансию</button></div></div>'
         '<div class="card"><h3>Вставка поста из Telegram</h3>'
         '<label for="tg-channel">Канал</label><input id="tg-channel" value="@python_jobs_ru">'
@@ -1020,18 +1036,8 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<button type="button" id="btn-dl-jr">Скачать JSON Resume</button></div></div>'
         '<div id="resume-evidence" aria-live="polite"></div>'
         '<details><summary>Подробный расчёт и рекомендации</summary><pre id="twin-out"></pre></details></section>'
-        # Tab 5: Interview Prep & Chat
-        '<section id="panel-prep" class="panel"><h2>Подготовка к собеседованию и ответы работодателю</h2>'
-        '<div class="grid">'
-        '<div class="card"><h3>Пакет подготовки (без live-подсказок)</h3>'
-        '<label for="prep-vac-select">Сохранённая вакансия</label><select id="prep-vac-select"></select>'
-        '<label for="prep-vac-id">Или vacancy_id</label><input id="prep-vac-id" placeholder="id вакансии">'
-        '<div class="row"><button type="button" class="primary" id="btn-run-prep">Подготовить вопросы</button></div>'
-        '<label for="mock-q-select">Вопрос для тренировки</label><select id="mock-q-select"></select>'
-        '<label for="mock-answer">Ваш тренировочный ответ (STAR)</label>'
-        '<textarea id="mock-answer" placeholder="Опишите ситуацию, ваши личные действия и результат с цифрами..."></textarea>'
-        '<div class="row"><button type="button" id="btn-eval-mock">Оценить ответ (/10)</button></div></div>'
-        '<div class="card"><h3>Ответ для ИИ-чата работодателя</h3>'
+        + PREP_HTML +
+        '<details class="card"><summary>Репетиция переписки с работодателем</summary><div>'
         '<label for="chat-vac-id">vacancy_id</label><input id="chat-vac-id" value="vac_chat">'
         '<label for="chat-q">Вопрос</label><input id="chat-q" placeholder="Расскажите про опыт с Docker и Python?">'
         '<div class="row"><button type="button" class="primary" id="btn-chat-draft">Подготовить черновик</button></div>'
@@ -1040,7 +1046,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<label for="clr-a">Ваш честный ответ</label><input id="clr-a" placeholder="Предпочитаю удалёнку, гибрид в Москве обсуждаем.">'
         '<div class="row"><button type="button" id="btn-add-clarify">Сохранить разъяснение</button></div>'
         '<div id="clarifications-list" class="grid-1"></div></div>'
-        '</div><pre id="prep-out"></pre></section>'
+        '<pre id="prep-out"></pre></details></section>'
         # Tab 6: Profile, Import & System
         '<section id="panel-profile" class="panel"><h2>Профиль и настройки</h2>'
         '<div class="card mb"><h3>Импорт резюме</h3>'
@@ -1171,6 +1177,8 @@ class _DashboardRuntime:
                             "cover_letter": rec.cover_letter,
                             "review": review_draft(rec, self.profile),
                             "pause_reason": rec.pause_reason,
+                            "clarification": _clarification(rec.report_json, rec.pause_reason),
+                            "requirement_text": vac.description if vac and rec.pause_reason == "NO_CRITERIA" else None,
                         }
                     )
         kanban_board = KanbanTrackerEngine().build_board(records)
@@ -1186,7 +1194,7 @@ class _DashboardRuntime:
                 "total_years_experience": self.profile.total_years_experience,
                 "slots_count": len(self.profile.resume_slots),
                 "facts_count": len(self.profile.evidence_facts),
-                "persisted_path": str(self.profile_path) if self.profile_path else None,
+                "persisted_path": self.profile_path.name if self.profile_path else None,
             },
             "vacancies": [
                 {
@@ -1233,6 +1241,20 @@ class _DashboardRuntime:
 _HH_VAC_URL_RE: Final = re.compile(r"https?://(?:[a-z]+\.)?hh\.ru/vacancy/(\d+)", re.IGNORECASE)
 
 
+def _clarification(raw: str | None, reason: str | None) -> list[dict[str, str]]:
+    if reason != "QUALIFICATION_UNKNOWN" or not raw:
+        return []
+    try:
+        report = json.loads(raw)
+        questions = {g["criterion_id"]: g["likely_question"] for g in report["proactive_chat_gaps"]}
+        return [
+            {"quote": ev.get("vacancy_quote") or ev["criterion_text"], "question": questions[ev["criterion_id"]]}
+            for ev in report["evaluations"] if ev["is_mandatory"] and ev["verdict"] == "unknown"
+        ]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
     title = str(body.get("title") or "").strip()
     employer_name = str(body.get("employer_name") or "").strip()
@@ -1255,15 +1277,20 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
     if work_format not in {"remote", "hybrid", "office", "field"}:
         work_format = parsed.work_format
 
-    hh_match = _HH_VAC_URL_RE.search(url_raw) or _HH_VAC_URL_RE.search(desc)
+    if url_raw and (urlsplit(url_raw).scheme not in {"https", "http"} or not urlsplit(url_raw).hostname):
+        raise ValueError("Укажите полную ссылку на вакансию или оставьте поле пустым.")
+    hh_match = (_HH_VAC_URL_RE.fullmatch(url_raw.split("?")[0].split("#")[0].rstrip("/"))
+                if url_raw else _HH_VAC_URL_RE.search(desc))
     if hh_match:
         vid = safe_slug(hh_match.group(1), "vacancy_id")
         resp_url: str | None = None
     else:
         digest = hashlib.sha256(f"{title}|{employer_name}|{desc}".encode()).hexdigest()
         vid = safe_slug(f"jd_{digest[:12]}", "vacancy_id")
-        resp_url = url_raw if url_raw.startswith(("https://", "http://")) else None
+        resp_url = url_raw or None
 
+    if not isinstance(body.get("has_test", False), bool):
+        raise ValueError("Уточните, есть ли у вакансии тестовое задание.")
     emp_digest = hashlib.sha256(employer_name.casefold().encode()).hexdigest()[:10]
     emp_id = safe_slug(f"emp_jd_{emp_digest}", "employer_id")
 
@@ -1298,6 +1325,7 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
         published_at=utc_now(),
         salary=salary,
         response_url=resp_url,
+        has_test=body.get("has_test", False),
     )
 
 
@@ -1682,6 +1710,9 @@ def _make_handler(
                     return
 
                 if path == "/api/ingest/hh-live":
+                    if not runtime.hh_client.access_token:
+                        self._send_json(403, {"error": "Не настроен доступ к API hh.ru. Вставьте разрешённый текст вакансии вручную."})
+                        return
                     query_text = str(body.get("query") or "Python").strip()
                     area = str(body.get("area") or "").strip() or None
                     per_page = max(1, min(50, int(body.get("per_page", 5))))
@@ -1747,51 +1778,36 @@ def _make_handler(
                     self._send_json(200, dataclasses.asdict(rec_out))
                     return
 
-                if path == "/api/prep/pack":
+                if path in {"/api/prep/pack", "/api/prep/evaluate"}:
                     vid = str(body.get("vacancy_id") or "").strip()
-                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                        vac = repo.get_vacancy(vid)
-                        if vac is None:
-                            self._send_json(404, {"error": f"Vacancy not found: {vid}"})
-                            return
-                        llm = build_llm_provider(runtime.policy, runtime.settings, cache_repo=repo, provider_mode=runtime.llm_mode)
-                        rf = VacancyRedFlagDetector().analyze(vac)
-                        pack = InterviewPrepEngine(llm).build_prep_pack(vac, runtime.profile, red_flag_report=rf)
-                    self._send_json(200, dataclasses.asdict(pack))
-                    return
-
-                if path == "/api/prep/evaluate":
-                    answer_text = str(body.get("answer_text") or "").strip()
-                    vid = str(body.get("vacancy_id") or "").strip()
+                    role = str(body.get("interview_role", "technical"))
                     qid = str(body.get("question_id") or "").strip()
-                    if not answer_text:
-                        self._send_json(400, {"error": "answer_text is required"})
-                        return
-                    question_obj: MockInterviewQuestion | None = None
-                    if vid:
-                        with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                            vac = repo.get_vacancy(vid)
-                            if vac is None:
-                                self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        profile = runtime.profile
+                        if vid:
+                            trace: list[dict[str, object]] = []
+                            pack = saved_interview(repo, profile, vid, role, trace=trace)
+                            if path == "/api/prep/pack":
+                                self._send_json(200, {**dataclasses.asdict(pack), "trace": trace})
                                 return
-                            llm = build_llm_provider(runtime.policy, runtime.settings, cache_repo=repo, provider_mode=runtime.llm_mode)
-                            pack = InterviewPrepEngine(llm).build_prep_pack(vac, runtime.profile)
-                        for mq in pack.mock_questions:
-                            if mq.question_id == qid:
-                                question_obj = mq
-                                break
-                        if question_obj is None and pack.mock_questions:
-                            question_obj = pack.mock_questions[0]
-                    if question_obj is None:
-                        question_obj = MockInterviewQuestion(
-                            question_id=qid or "q_custom",
-                            category="technical",
-                            topic=str(body.get("topic") or "backend"),
-                            question=str(body.get("question") or "Расскажите о вашем опыте"),
-                            evaluation_rubric=tuple(str(x) for x in (body.get("evaluation_rubric") or ())),
-                            anchor_fact_ids=tuple(str(x) for x in (body.get("anchor_fact_ids") or ())),
-                        )
-                    eval_res = InterviewPrepEngine().evaluate_mock_answer(question_obj, answer_text, runtime.profile)
+                            if "revision" in body and pack.revision != body["revision"]:
+                                raise DraftChangedError("Профиль или вопросы изменились. Обновите план подготовки.")
+                            question_obj = next((q for q in pack.mock_questions if q.question_id == qid), None)
+                            if question_obj is None:
+                                raise ValueError("Выберите вопрос из текущего плана подготовки.")
+                        else:
+                            if path == "/api/prep/pack" or not body.get("question"):
+                                raise ValueError("Сначала выберите вакансию.")
+                            question_obj = MockInterviewQuestion(
+                                qid or "q_custom", "technical", str(body.get("topic") or ""),
+                                str(body["question"]), (), (),
+                            )
+                    answer_text = body.get("answer_text")
+                    if not isinstance(answer_text, str) or not answer_text.strip():
+                        raise ValueError("Введите ответ для тренировки.")
+                    eval_res = InterviewPrepEngine().evaluate_mock_answer(
+                        question_obj, answer_text, profile, slot=profile.get_slot(pack.resume_id) if vid else None,
+                    )
                     self._send_json(200, eval_res)
                     return
 
@@ -1822,7 +1838,7 @@ def _make_handler(
                     with runtime.lock:
                         if persist and runtime.profile_path is not None:
                             saved = save_profile_json(new_profile, runtime.profile_path)
-                            persisted_to = str(saved)
+                            persisted_to = Path(saved).name
                         runtime.profile = new_profile
                         runtime.mcp_registry = MCPToolRegistry(
                             policy=runtime.policy,
@@ -1855,6 +1871,15 @@ def _make_handler(
                             vid, profile=runtime.profile, expected_revision=revision,
                         )
                     self._send_json(200, {"vacancy_id": updated.vacancy_id, "state": updated.state.value})
+                    return
+
+                if path.startswith("/api/applications/") and path.endswith("/recheck"):
+                    vid = unquote(path[len("/api/applications/") : -len("/recheck")]).strip()
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        item = runtime._build_pipeline(repo).recheck(
+                            vid, runtime.profile, requirement=str(body.get("requirement") or ""),
+                        )
+                    self._send_json(200, {"state": item.state.value, "reason": item.reason})
                     return
 
                 if path.startswith("/api/applications/") and path.endswith("/confirm-sent"):
@@ -1996,6 +2021,9 @@ def _make_handler(
                 self._send_json(404, {"error": "Not found"})
             except KeyError:
                 self._send_json(404, {"error": "Resource not found"})
+            except HumanInterventionRequired:
+                self._send_json(403, {"error": "Площадка запросила действие человека. Откройте hh.ru и проверьте доступ. "
+                                               "Для разбора текста доступен ручной ввод."})
             except (MandateError, SecurityViolationError) as exc:
                 self._send_json(403, {"error": str(exc)})
             except (DraftChangedError, IllegalStateTransitionError) as exc:
