@@ -214,6 +214,16 @@ def test_career_os_web_jd_ingest_prep_pack_mock_eval_and_clarifications(tmp_path
         )
         assert st_eval == 200
         assert json.loads(body_eval)["score_10"] > 0
+        for patch, expected in (
+            ({"question_id": "missing"}, 400), ({"revision": "stale"}, 409),
+            ({"interview_role": "hr"}, 409), ({"answer_text": "   "}, 400),
+        ):
+            status, _, _ = _http_call(
+                f"{base}/api/prep/evaluate", method="POST", headers=hdrs,
+                body={"vacancy_id": vid, "question_id": qid, "revision": pack["revision"],
+                      "answer_text": "Пример", **patch},
+            )
+            assert status == expected
 
         st_add, _, body_add = _http_call(
             f"{base}/api/clarifications",

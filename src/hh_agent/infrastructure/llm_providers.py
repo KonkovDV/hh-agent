@@ -12,8 +12,8 @@ from typing import Any
 
 from hh_agent.application.cover_letter import generate_cover_letter as render_local_letter
 from hh_agent.application.local_heuristics import LocalHeuristicLLMProvider as LocalHeuristicLLMProvider
-from hh_agent.application.mirror_judge import evaluate_tenure
 from hh_agent.application.pii import PIIRedactor
+from hh_agent.application.qualifications import check_qualification
 from hh_agent.domain.errors import LLMParseError
 from hh_agent.domain.models import (
     CandidateProfile,
@@ -138,8 +138,9 @@ class OpenAICompatibleLLMProvider:
         profile: CandidateProfile,
     ) -> CriterionEvaluation:
         """При ошибке разбора ответа модели применяет локальные правила."""
-        if requirement.min_years is not None:
-            return evaluate_tenure(requirement, profile)
+        checked = check_qualification(requirement, facts, slot, profile)
+        if checked is not None:
+            return checked
         facts_block = "\n".join(f"- [{f.fact_id}] {f.exact_claim}" for f in facts[:12])
         sys_p = (
             'Оцени критерий строго по фактам ниже. Верни только JSON: '

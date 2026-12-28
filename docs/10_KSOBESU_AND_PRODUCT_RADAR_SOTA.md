@@ -1,7 +1,7 @@
 ---
 title: "10. «К Собесу!» и экосистема Product Radar: перенос SOTA-решений"
 doc_id: "10"
-status: active
+status: archived
 version: "1.0.0"
 last_updated: "2026-12-26"
 ---
@@ -10,7 +10,7 @@ last_updated: "2026-12-26"
 
 # «К Собесу!» и экосистема Product Radar: перенос SOTA-решений в `hh-agent v0.8.0`
 
-Документ подводит итог исследования проекта **«К Собесу!»** (`roadtosobes.ru` / `к-собесу.рф`, основатель Георгий Баканов — ex-Product ВТБ и Door407, **«Продукт недели #1»** в 161-м наборе Product Radar, декабрь 2026) и смежных продуктов поиска работы на **Product Radar** и российском HR-Tech рынке.
+> Архив обзора версии 0.8.0. Обновлённое сравнение и задачи по итогам проверки приведены в [плане работ](roadmap.md).
 
 ---
 
@@ -24,7 +24,7 @@ last_updated: "2026-12-26"
 - **Преодоление поломанной 2-колоночной вёрстки hh.ru PDF.** Простая одноколоночная структура критична для стабильного разбора корпоративными ATS-парсерами.
 - **Многоканальность и STAR-истории** (импорт из разных площадок/TG, подготовка сопроводительных писем и STAR-кейсов).
 
-В `hh-agent v0.8.0` все эти принципы реализованы **детерминированно, бесплатно и оффлайн** на чистом Python 3.12 stdlib ([resume_adapter.py](../src/hh_agent/application/resume_adapter.py), [interview_prep.py](../src/hh_agent/application/interview_prep.py), [radar_tools.py](../src/hh_agent/application/radar_tools.py)).
+К этому обзору относятся модули адаптации резюме и подготовки к интервью ([resume_adapter.py](../src/hh_agent/application/resume_adapter.py), [interview_prep.py](../src/hh_agent/application/interview_prep.py), [radar_tools.py](../src/hh_agent/application/radar_tools.py)).
 
 ---
 

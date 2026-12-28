@@ -521,6 +521,15 @@ def _cmd_confirm_sent(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_recheck(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    with SQLiteStateRepository(args.db) as repo:
+        pipeline, _, _ = _build_pipeline(load_policy(args.policy), repo, args.review_dir, llm_mode="heuristic")
+        item = pipeline.recheck(args.vacancy_id, profile, requirement=args.requirement)
+        print(f"{item.vacancy_id} · {item.state.value} · {item.reason}")
+    return 0
+
+
 def _cmd_redraft(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
     profile = load_candidate_profile(args.profile)
@@ -1170,18 +1179,9 @@ def _cmd_prep_interview(args: argparse.Namespace) -> int:
         profile,
         osint_dossier=dossier,
         red_flag_report=red_flags,
+        interview_role=args.interview_role,
     )
-    payload = {
-        "vacancy_id": pack.vacancy_id,
-        "vacancy_title": pack.vacancy_title,
-        "employer_name": pack.employer_name,
-        "topic_map": [dataclasses.asdict(t) for t in pack.topic_map],
-        "star_stories": [dataclasses.asdict(s) for s in pack.star_stories],
-        "mock_questions": [dataclasses.asdict(q) for q in pack.mock_questions],
-        "five_minute_traps": pack.five_minute_traps,
-        "salary_brief": dataclasses.asdict(pack.salary_brief),
-        "questions_for_employer": pack.questions_for_employer,
-    }
+    payload = dataclasses.asdict(pack)
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1189,6 +1189,7 @@ def _cmd_prep_interview(args: argparse.Namespace) -> int:
     print(json.dumps(
         {
             "vacancy_id": pack.vacancy_id,
+            "interview": dataclasses.asdict(pack.brief),
             "topics": len(pack.topic_map),
             "star_stories": len(pack.star_stories),
             "mock_questions": len(pack.mock_questions),
@@ -1487,6 +1488,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_queue.add_argument("--mark-viewed", help="Пометить вакансию просмотренной")
     p_queue.set_defaults(func=_cmd_queue)
 
+    recheck = sub.add_parser("recheck", help="Уточнить профиль или выбрать требование для повторного разбора")
+    recheck.add_argument("--vacancy-id", required=True)
+    recheck.add_argument("--profile", required=True)
+    recheck.add_argument("--db", required=True)
+    recheck.add_argument("--policy", default="config/config.example.toml")
+    recheck.add_argument("--review-dir", default="outputs/review_queue")
+    recheck.add_argument("--requirement", default="")
+    recheck.set_defaults(func=_cmd_recheck)
+
     p_run = sub.add_parser("run", help="Запустить цикл CycleRunner под instance_lock")
     p_run.add_argument("--policy")
     p_run.add_argument("--profile")
@@ -1727,6 +1737,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--vacancy-id", required=True)
     p_prep.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_prep.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
+    p_prep.add_argument("--interview-role", choices=["technical", "manager", "hr", "ai"], default="technical")
     p_prep.add_argument("--out")
     p_prep.add_argument("--now", default=FIXTURE_TIME)
     p_prep.set_defaults(func=_cmd_prep_interview)

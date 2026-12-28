@@ -137,7 +137,9 @@ class ApplicationStateMachine:
                 record.submitted_at = ts
         if to_state == ApplicationState.PAUSED_HUMAN_ACTION:
             record.pause_reason = reason
-        elif to_state in {ApplicationState.APPROVED, ApplicationState.SUBMITTED, ApplicationState.DRAFTED}:
+        elif from_state is ApplicationState.PAUSED_HUMAN_ACTION or to_state in {
+            ApplicationState.APPROVED, ApplicationState.SUBMITTED, ApplicationState.DRAFTED,
+        }:
             record.pause_reason = None
 
         return StateEvent(

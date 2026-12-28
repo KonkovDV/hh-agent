@@ -1,0 +1,112 @@
+"""Разбор опубликованных требований. Отрицание и пожелание ограничены своей фразой."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+
+from hh_agent.domain.models import Vacancy, VacancyRequirement
+
+from .nlp_guard import extract_positive_tech_terms
+from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, canonicalize_skill_phrase
+
+_BOUNDARY = re.compile(r"(?:[.!?;](?=\s|$)|[\n•]|(?<!\w)(?:но|однако|зато|а также|а)(?!\w))", re.I)
+_OPTION = re.compile(
+    r"\b(?:желательн\w*|приветству\w*|плюсом|преимуществом|необязательн\w*|не\s+обязательн\w*"
+    r"|optional|nice\s+to\s+have|preferred)\b", re.I,
+)
+_REQUIRED = re.compile(r"\b(?:обязательн\w*|требуется|требуются|нужен|нужно|нужны|must\s+have|required)\b", re.I)
+_NOT_NEEDED = re.compile(r"\b(?:не\s+(?:требу\w*|нуж\w*)|не\s+имеет\s+значения|not\s+required)\b", re.I)
+_DEGREE = re.compile(r"\bвысш(?:ее|его|им|ем)\s+(?:(\w+)\s+)?образовани\w*\b", re.I)
+_LEAD = re.compile(
+    r"\b(?:(?:руководств\w*|управлени\w*)\s+(?:\w+\s+){0,2}(?:команд\w*|людьми|разработчиками|отдел\w*)"
+    r"|тимлид\w*|team\s*lead|руководител\w*\s+(?:команд\w*|групп\w*|отдел\w*))\b", re.I,
+)
+_THRESHOLD = re.compile(r"\b(?:от|не\s+менее|минимум)\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*(лет|года?|месяц\w*)\b", re.I)
+_EXPERIENCE = re.compile(r"\b(?:опыт\w*|стаж\w*|работ\w*|разработк\w*)\b", re.I)
+
+
+def _clauses(text: str) -> Iterator[tuple[str, bool]]:
+    optional_section = False
+    for sentence in _BOUNDARY.split(text):
+        sentence = sentence.strip(" \t\r,–—-")
+        if not sentence:
+            continue
+        if sentence.endswith(":"):
+            optional_section = bool(_OPTION.search(sentence))
+            continue
+        optional = optional_section
+        for part in re.split(r",(?!\d)", sentence):
+            clause = part.strip()
+            if not clause:
+                continue
+            # Префикс списка действует до конца предложения. Суффикс относится к своему пункту.
+            marker = _OPTION.search(clause)
+            if _NOT_NEEDED.search(clause):
+                yield clause, False
+                continue
+            if marker and marker.start() == 0:
+                optional = True
+            elif not marker and _REQUIRED.search(clause):
+                optional = False
+                optional_section = False
+            yield clause, optional or bool(marker)
+
+
+def extract_requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
+    rules: dict[str, VacancyRequirement] = {}
+    terms: dict[str, tuple[bool, str]] = {}
+    excluded: set[str] = set()
+    for clause, optional in _clauses(vacancy.description):
+        if _NOT_NEEDED.search(clause):
+            positive = _NOT_NEEDED.sub(" ", clause)
+            excluded.update(extract_positive_tech_terms(positive, KNOWN_TECH_TERMS, SYNONYM_MAP))
+            continue
+        required = not optional
+        degree = _DEGREE.search(clause)
+        if degree and ("req_edu" not in rules or required):
+            rules["req_edu"] = VacancyRequirement(
+                "req_edu", degree[0], required, required, qualification="degree", vacancy_quote=clause,
+            )
+        leadership = bool(_LEAD.search(clause))
+        limit = _THRESHOLD.search(clause)
+        if leadership or (limit and _EXPERIENCE.search(clause)):
+            years = 0.0
+            if limit:
+                years = float(limit[1].replace(",", "."))
+                if limit[2].lower().startswith("месяц"):
+                    years /= 12
+            key = "req_leadership" if leadership else "req_years"
+            previous = rules.get(key)
+            if not previous or (required, years) > (previous.is_mandatory, previous.min_years or 0):
+                rules[key] = VacancyRequirement(
+                    key, clause, required, required, min_years=years,
+                    qualification="leadership" if leadership else "tenure", vacancy_quote=clause,
+                )
+        for term in extract_positive_tech_terms(clause, KNOWN_TECH_TERMS, SYNONYM_MAP):
+            if required or term not in terms:
+                terms[term] = (required, clause)
+
+    if vacancy.work_format.lower() == "office" and vacancy.area:
+        rules["req_office_city"] = VacancyRequirement(
+            "req_office_city", f"Очный формат работы в городе {vacancy.area}", True, True,
+        )
+
+    skills: dict[tuple[str, ...], str] = {}
+    labels = (vacancy.reviewed_requirement,) if vacancy.reviewed_requirement else vacancy.key_skills
+    for label in labels:
+        tokens = canonicalize_skill_phrase(label)
+        target = (tokens & KNOWN_TECH_TERMS or tokens) - (excluded - terms.keys())
+        if target:
+            skills.setdefault(tuple(sorted(target)), label)
+    covered = {token for group in skills for token in group}
+    for term in sorted(terms.keys() - covered):
+        skills[(term,)] = term
+    for i, (group, label) in enumerate(skills.items(), 1):
+        required = any(terms.get(term, (True, ""))[0] for term in group)
+        quotes = dict.fromkeys(terms[term][1] for term in group if term in terms)
+        key = f"req_skill_{i}"
+        rules[key] = VacancyRequirement(
+            key, label, required, required_skills=group, vacancy_quote=" / ".join(quotes) or label,
+        )
+    return list(rules.values())

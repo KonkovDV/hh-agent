@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 import secrets
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -221,6 +222,7 @@ class ApplicationPipeline:
             self.policy.mode is ExecutionMode.AUTO
             and self.policy.enable_real_apply
             and self.policy.auto_apply_enabled
+            and report.deterministic_score is not None
             and report.deterministic_score >= self.policy.auto_min_score
             and not getattr(self.submitter, "requires_manual_submission", False)
         ):
@@ -405,10 +407,23 @@ class ApplicationPipeline:
         batch_vacancies: list[Vacancy] | None = None,
     ) -> PipelineItemResult:
         ref_now = now or utc_now()
-        self.repository.upsert_vacancy(vacancy)
-
         existing = self.repository.get_application(vacancy.vacancy_id)
         if existing is not None and existing.state != ApplicationState.COOLDOWN_DEFERRED:
+            saved = self.repository.get_vacancy(vacancy.vacancy_id)
+            changed = saved is not None and dataclasses.replace(vacancy, published_at=saved.published_at) != saved
+            recheckable = existing.state is ApplicationState.PAUSED_HUMAN_ACTION and existing.pause_reason in {
+                "NO_CRITERIA", "QUALIFICATION_UNKNOWN",
+            }
+            if changed and (recheckable or existing.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED}):
+                with self._transaction():
+                    if recheckable:
+                        self._record_transition(existing, ApplicationState.DISCOVERED, "VACANCY_UPDATED", now=ref_now)
+                    self._record_transition(
+                        existing, ApplicationState.PAUSED_HUMAN_ACTION, "VACANCY_CHANGED", now=ref_now,
+                        manual_queue=(vacancy.vacancy_id, "VACANCY_CHANGED",
+                                      "Условия изменились. Перед отправкой сверьте актуальную вакансию.", None, ref_now),
+                    )
+            vacancy = saved or vacancy
             return PipelineItemResult(
                 vacancy_id=vacancy.vacancy_id,
                 title=vacancy.title,
@@ -417,7 +432,7 @@ class ApplicationPipeline:
                 resume_id=existing.resume_id,
                 tier1_score=existing.tier1_score,
                 judge_score=existing.judge_score,
-                reason="SKIPPED_DUPLICATE",
+                reason="VACANCY_CHANGED" if changed else "SKIPPED_DUPLICATE",
                 artifact_path=existing.review_artifact_path,
             )
 
@@ -433,6 +448,7 @@ class ApplicationPipeline:
                 reason="SKIPPED_SEEN_TTL",
             )
 
+        self.repository.upsert_vacancy(vacancy)
         if existing is None:
             record = ApplicationRecord(
                 vacancy_id=vacancy.vacancy_id,
@@ -446,6 +462,38 @@ class ApplicationPipeline:
             record = existing
             self._record_transition(record, ApplicationState.DISCOVERED, "COOLDOWN_RECHECK")
 
+        return self._assess(record, vacancy, profile, ref_now, None)
+
+    def recheck(
+        self, vacancy_id: str, profile: CandidateProfile, *, requirement: str = "",
+        now: datetime | None = None,
+    ) -> PipelineItemResult:
+        """Переоценка после уточнения. Не снимает ограничения платформы и не отправляет откликов."""
+        ref = now or utc_now()
+        with ExitStack() as artifacts, self._transaction():
+            record = self._load_application(vacancy_id, ApplicationState.PAUSED_HUMAN_ACTION)
+            vacancy = self.repository.get_vacancy(vacancy_id)
+            if vacancy is None or record.pause_reason not in {"NO_CRITERIA", "QUALIFICATION_UNKNOWN"}:
+                raise ValueError("Эту паузу нельзя снять повторной оценкой.")
+            quote = requirement.strip()
+            if record.pause_reason == "NO_CRITERIA":
+                if not 2 <= len(quote) <= 100 or not re.search(
+                    rf"(?<!\w){re.escape(quote)}(?!\w)", vacancy.description, re.I,
+                ):
+                    raise ValueError("Выберите требование из исходного описания вакансии (2–100 символов).")
+                vacancy = dataclasses.replace(vacancy, reviewed_requirement=quote)
+                self.repository.upsert_vacancy(vacancy)
+            elif quote:
+                raise ValueError("Сначала уточните сведения в профиле.")
+            record.report_json = None
+            record.fit_bucket = None
+            self._record_transition(record, ApplicationState.DISCOVERED, "REVIEW_REQUESTED", now=ref)
+            return self._assess(record, vacancy, profile, ref, artifacts)
+
+    def _assess(
+        self, record: ApplicationRecord, vacancy: Vacancy, profile: CandidateProfile,
+        ref_now: datetime, review_files: ExitStack | None,
+    ) -> PipelineItemResult:
         # 1. Tier 0 Gate (учитывает cooldown как по employer_id, так и по холдингу ATS)
         on_cooldown = self.repository.is_employer_on_cooldown(vacancy.employer_id, ref_now)
         if not on_cooldown and self.holding_resolver is not None:
@@ -459,23 +507,16 @@ class ApplicationPipeline:
             now=ref_now,
         )
         if not t0.passed and t0.target_state is not None:
-            self._record_transition(record, t0.target_state, t0.reason)
-            if t0.target_state == ApplicationState.HARD_FILTERED:
-                self.repository.mark_seen(
-                    vacancy.vacancy_id, t0.reason, self._filtered_ttl_sec(), now=ref_now
-                )
-            elif t0.target_state == ApplicationState.PAUSED_HUMAN_ACTION:
-                action_url = vacancy.response_url or vacancy.hh_url
-                self.repository.add_manual_queue(
-                    vacancy.vacancy_id,
-                    t0.reason,
-                    preview=f"{vacancy.title} — {vacancy.employer_name}",
-                    action_url=action_url,
-                    now=ref_now,
-                )
-                self.repository.mark_seen(
-                    vacancy.vacancy_id, "manual_queue", self._applied_ttl_sec(), now=ref_now
-                )
+            manual = t0.target_state is ApplicationState.PAUSED_HUMAN_ACTION
+            seen = None
+            if manual or t0.target_state is ApplicationState.HARD_FILTERED:
+                seen = (vacancy.vacancy_id, "manual_queue" if manual else t0.reason,
+                        self._applied_ttl_sec() if manual else self._filtered_ttl_sec(), ref_now)
+            self._record_transition(
+                record, t0.target_state, t0.reason, now=ref_now, seen=seen,
+                manual_queue=(vacancy.vacancy_id, t0.reason, f"{vacancy.title} — {vacancy.employer_name}",
+                              vacancy.response_url or vacancy.hh_url, ref_now) if manual else None,
+            )
             return PipelineItemResult(
                 vacancy_id=vacancy.vacancy_id,
                 title=vacancy.title,
@@ -521,6 +562,17 @@ class ApplicationPipeline:
         record.judge_score = report.deterministic_score
         record.fit_bucket = report.bucket
         record.cutoff_failed = report.cutoff_failed
+        if report.deterministic_score is None:
+            reason = "NO_CRITERIA" if not report.evaluations else "QUALIFICATION_UNKNOWN"
+            record.report_json = serialize_report(report, slot_selection.candidates, profile)
+            self._record_transition(
+                record, ApplicationState.PAUSED_HUMAN_ACTION, reason, now=ref_now,
+                manual_queue=(vacancy.vacancy_id, reason, report.summary_50_words, None, ref_now),
+            )
+            return PipelineItemResult(
+                vacancy.vacancy_id, vacancy.title, vacancy.employer_name, record.state,
+                slot.resume_id, t1.score, None, reason,
+            )
         if report.cutoff_failed or report.bucket == FitBucket.SKIP:
             record.report_json = serialize_report(report, slot_selection.candidates, profile)
             reason = "CUTOFF_VETO" if report.cutoff_failed else f"JUDGE_SKIP ({report.deterministic_score:.2f})"
@@ -640,6 +692,8 @@ class ApplicationPipeline:
                 )
 
         mode = self.policy.mode
+        if review_files is not None and mode is ExecutionMode.AUTO:
+            mode = ExecutionMode.APPROVAL
 
         # 6a. Режим DRY_RUN — только превью, никаких побочных эффектов
         if mode is ExecutionMode.DRY_RUN:
@@ -675,7 +729,7 @@ class ApplicationPipeline:
                 reason = "AUTO_GUARDS_OFF"
             try:
                 cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-                with self._review_transaction(record, vacancy, draft, report):
+                with self._review_transaction(record, vacancy, draft, report, enclosing=review_files):
                     self._record_transition(
                         record,
                         ApplicationState.AWAITING_APPROVAL,
@@ -703,7 +757,7 @@ class ApplicationPipeline:
                     self.repository.set_employer_cooldown(
                         hkey, vacancy.vacancy_id, cd_until, reason="AWAITING_APPROVAL_EMPLOYER_GUARD"
                     )
-            if self.notifier is not None:
+            if self.notifier is not None and review_files is None:
                 self.notifier.preview(vacancy, report.deterministic_score, draft.cover_letter)
                 if not abstain_hitl and self.notifier.request_approval(
                     vacancy, report.deterministic_score, draft.cover_letter
@@ -784,10 +838,11 @@ class ApplicationPipeline:
     @contextmanager
     def _review_transaction(
         self, record: ApplicationRecord, vacancy: Vacancy, draft: ApplicationDraft, report: JudgeReport,
-        *, previous: ApplicationRecord | None = None,
+        *, previous: ApplicationRecord | None = None, enclosing: ExitStack | None = None,
     ) -> Iterator[None]:
         # Файлы восстанавливаются и при ошибке выхода из SQLite-транзакции.
-        with ExitStack() as artifacts, self._transaction():
+        with ExitStack() as local_files, self._transaction():
+            artifacts = enclosing if enclosing is not None else local_files
             if previous is not None and self.repository.get_application(vacancy.vacancy_id) != previous:
                 raise DraftChangedError("Карточка изменилась во время подготовки. Обновите очередь.")
             stage = getattr(self.submitter, "stage_review", None)
@@ -878,6 +933,8 @@ class ApplicationPipeline:
             if not chosen_style:
                 chosen_style = record.letter_style or "direct_tech_bullets"
         report = self.judge.evaluate(vacancy, slot, profile)
+        if report.deterministic_score is None:
+            raise ValueError(report.summary_50_words)
         if report.cutoff_failed:
             raise ValueError("Новое резюме не проходит обязательные условия вакансии.")
         draft = self.cover_letter_gen.draft(

@@ -117,7 +117,7 @@ class HITLAssistedSubmitter:
                 f"- **Компания:** {_sanitize_md_inline(vacancy.employer_name)} (`{_sanitize_md_inline(vacancy.employer_id)}`)",
                 f"- **Локация / формат:** {_sanitize_md_inline(vacancy.area)} / `{_sanitize_md_inline(vacancy.work_format)}`",
                 f"- **Выбранное резюме:** `{draft.resume_id}`",
-                f"- **Итоговый балл Mirror Judge:** `{judge_report.deterministic_score:.2f}` (`{judge_report.bucket.value}`, verification_lift=`+{judge_report.verification_lift:.2f}`)",
+                f"- **Итоговый балл Mirror Judge:** `{format(judge_report.deterministic_score, '.2f') if judge_report.deterministic_score is not None else 'нет оценки'}` (`{judge_report.bucket.value}`, verification_lift=`+{judge_report.verification_lift:.2f}`)",
                 f"- **Саммари (≤50 слов):** {judge_report.summary_50_words}",
                 f"- **Anti-Slop проверка:** `{'PASSED' if draft.lint_result.passed else 'FAILED'}` (длина={draft.lint_result.char_count}, overlap4={draft.lint_result.jd_overlap_ratio:.2f})",
                 *( [f"- **Внешняя ссылка:** {safe_ext_url}"] if safe_ext_url else [] ),

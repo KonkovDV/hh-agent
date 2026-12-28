@@ -20,6 +20,7 @@ from hh_agent.domain.profile_rules import has_multi_role_title
 from .cover_letter import AI_SLOP_PHRASES
 from .market_intelligence import select_contact_scope
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE
+from .requirements import extract_requirements
 from .scoring import (
     KNOWN_TECH_TERMS,
     ResumeSlotSelector,
@@ -40,8 +41,8 @@ _BUREAUCRATESE: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class ATSReadinessBreakdown:
-    total_score_10: float
-    keyword_coverage_10: float
+    total_score_10: float | None
+    keyword_coverage_10: float | None
     metrics_xyz_10: float
     action_verbs_10: float
     ats_structure_10: float
@@ -88,13 +89,11 @@ class ZeroFabricationResumeAdapter:
         # Целевые ключевые навыки/термины вакансии
         vac_skill_map: dict[str, set[str]] = {}
         vac_all_tokens: set[str] = set()
-        for sk in vacancy.key_skills:
-            toks = canonicalize_skill_phrase(sk)
-            if toks:
-                vac_skill_map[sk] = toks
+        for requirement in extract_requirements(vacancy):
+            if requirement.required_skills:
+                toks = set(requirement.required_skills)
+                vac_skill_map[requirement.text] = toks
                 vac_all_tokens.update(toks)
-        vac_desc_tech = set(tokenize_tech(f"{vacancy.title}\n{vacancy.description}")) & KNOWN_TECH_TERMS
-        vac_all_tokens.update(vac_desc_tech)
 
         # Известные навыки кандидата (источник правды для Zero-Fabrication)
         cand_known_raw = profile.all_known_skills()
@@ -191,12 +190,7 @@ class ZeroFabricationResumeAdapter:
                 matched_kw.append(sk)
             else:
                 missing_kw.append(sk)
-        if vac_skill_map:
-            kw_10 = 10.0 * (len(matched_kw) / len(vac_skill_map))
-        elif vac_desc_tech:
-            kw_10 = 10.0 * (len(vac_desc_tech & cand_output_tokens) / len(vac_desc_tech))
-        else:
-            kw_10 = 10.0
+        kw_10 = 10.0 * len(matched_kw) / len(vac_skill_map) if vac_skill_map else None
 
         bullets_total = max(1, len(tailored_bullets))
         with_metrics = sum(1 for b in tailored_bullets if _METRIC_RE.search(b["exact_claim"]))
@@ -239,13 +233,15 @@ class ZeroFabricationResumeAdapter:
         if missing_kw:
             warnings.append(f"MISSING_KEYWORDS_HONEST: {', '.join(missing_kw[:6])}")
 
-        total_10 = round(
+        if kw_10 is None:
+            warnings.append("NO_KEYWORDS: недостаточно данных для оценки покрытия и итогового балла.")
+        total_10 = None if kw_10 is None else round(
             0.35 * kw_10 + 0.20 * metrics_10 + 0.15 * verbs_10 + 0.15 * struct_10 + 0.15 * natural_10,
             2,
         )
         ats = ATSReadinessBreakdown(
             total_score_10=total_10,
-            keyword_coverage_10=round(kw_10, 2),
+            keyword_coverage_10=None if kw_10 is None else round(kw_10, 2),
             metrics_xyz_10=round(metrics_10, 2),
             action_verbs_10=round(verbs_10, 2),
             ats_structure_10=round(struct_10, 2),

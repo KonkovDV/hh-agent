@@ -13,7 +13,6 @@ from hh_agent.domain.models import (
     JudgeReport,
     ResumeSlot,
     Vacancy,
-    VacancyRequirement,
     Verdict,
     VerificationLevel,
 )
@@ -21,6 +20,7 @@ from hh_agent.domain.ports import LLMProviderPort
 
 from .calibration import IsotonicCalibrator
 from .nlp_guard import quote_names_criterion
+from .qualifications import check_qualification
 from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
 
 VERIFIED_LEVELS = frozenset(
@@ -35,6 +35,7 @@ VERDICT_POINTS: dict[Verdict, float] = {
     Verdict.YES: 1.0,
     Verdict.PARTIALLY: 0.45,
     Verdict.NO: 0.0,
+    Verdict.UNKNOWN: 0.0,
 }
 
 WEAK_VERB_RE = re.compile(
@@ -47,13 +48,13 @@ STRONG_VERB_RE = re.compile(
 )
 
 
-def compute_deterministic_score(evaluations: list[CriterionEvaluation]) -> tuple[float, float, bool]:
+def compute_deterministic_score(evaluations: list[CriterionEvaluation]) -> tuple[float | None, float | None, bool]:
     """Считает скор строго в коде (не доверяет математике LLM).
 
     Возвращает (deterministic_score, mandatory_pass_ratio, cutoff_failed).
     """
     if not evaluations:
-        return 0.0, 0.0, False
+        return None, None, False
 
     total_weight = 0.0
     earned_weight = 0.0
@@ -75,6 +76,8 @@ def compute_deterministic_score(evaluations: list[CriterionEvaluation]) -> tuple
             if ev.is_cutoff and ev.verdict == Verdict.NO:
                 cutoff_failed = True
 
+    if not cutoff_failed and any(e.is_mandatory and e.is_cutoff and e.verdict is Verdict.UNKNOWN for e in evaluations):
+        return None, None, False
     score = earned_weight / total_weight if total_weight > 0 else 0.0
     mandatory_ratio = mandatory_passed / mandatory_total if mandatory_total > 0 else 1.0
     return round(score, 4), round(mandatory_ratio, 4), cutoff_failed
@@ -85,24 +88,6 @@ def _trim_to_words(text: str, max_words: int = 50) -> str:
     if len(words) <= max_words:
         return " ".join(words)
     return " ".join(words[: max_words - 1]) + "…"
-
-
-def evaluate_tenure(req: VacancyRequirement, profile: CandidateProfile) -> CriterionEvaluation:
-    """Порог общего стажа сравнивается с полем профиля. Цитата из проекта его не подтверждает."""
-    if req.min_years is None:
-        raise ValueError("Не указан порог стажа")
-    years = profile.total_years_experience
-    return CriterionEvaluation(
-        criterion_id=req.criterion_id,
-        criterion_text=req.text,
-        is_mandatory=req.is_mandatory,
-        is_cutoff=req.is_cutoff,
-        verdict=Verdict.YES if years >= req.min_years else Verdict.NO,
-        source="profile.total_years_experience",
-        cited_fact_ids=(),
-        verbatim_quote="",
-        reasoning=f"Общий стаж в годах по профилю — {years:g}. Требуется от {req.min_years:g}.",
-    )
 
 
 class MirrorHHJudge:
@@ -138,8 +123,10 @@ class MirrorHHJudge:
         proactive_chat_gaps: list[dict[str, str]] = []
 
         for req in requirements:
-            ev = (evaluate_tenure(req, profile) if req.min_years is not None
-                  else self.llm.evaluate_criterion(req, facts, slot, profile))
+            ev = check_qualification(req, facts, slot, profile)
+            if ev is None:
+                ev = self.llm.evaluate_criterion(req, facts, slot, profile)
+            ev.vacancy_quote = req.vacancy_quote
             flags = list(ev.rubric_flags)
 
             # Для качественных требований нужны идентификатор и цитата из одной записи.
@@ -177,7 +164,7 @@ class MirrorHHJudge:
                         ev.verbatim_quote = ""
                         ev.reasoning = f"{ev.reasoning} [аудит LLM01: цитата не называет требуемый навык]".strip()
 
-            if ev.verdict == Verdict.NO:
+            if ev.verdict in {Verdict.NO, Verdict.UNKNOWN}:
                 ev.cited_fact_ids = ()
                 ev.verbatim_quote = ""
 
@@ -219,12 +206,12 @@ class MirrorHHJudge:
             for flag in ev.rubric_flags:
                 rubric_warnings.append(f"{req.criterion_id}: {flag}")
 
-            if ev.verdict == Verdict.PARTIALLY:
+            if ev.verdict in {Verdict.PARTIALLY, Verdict.UNKNOWN}:
                 proactive_chat_gaps.append(
                     {
                         "criterion_id": req.criterion_id,
                         "criterion_text": req.text,
-                        "likely_question": f"Уточните, пожалуйста, ваш практический опыт по требованию: {req.text}",
+                        "likely_question": ev.reasoning if ev.verdict is Verdict.UNKNOWN else f"Какой у вас опыт по требованию «{req.text}»?",
                         "suggested_fact_ids": ", ".join(ev.cited_fact_ids),
                     }
                 )
@@ -232,6 +219,17 @@ class MirrorHHJudge:
             evaluations.append(ev)
 
         score, mandatory_ratio, cutoff_failed = compute_deterministic_score(evaluations)
+
+        if score is None or mandatory_ratio is None:
+            reason = "NO_CRITERIA" if not evaluations else "QUALIFICATION_UNKNOWN"
+            summary = ("Не удалось выделить требования. Проверьте описание вакансии."
+                       if not evaluations else "Для проверки обязательных требований нужно уточнить резюме.")
+            return JudgeReport(
+                vacancy_id=vacancy.vacancy_id, resume_id=slot.resume_id, evaluations=evaluations,
+                deterministic_score=None, mandatory_pass_ratio=None, cutoff_failed=False, bucket=FitBucket.REVIEW,
+                rubric_warnings=rubric_warnings, summary_50_words=summary, proactive_chat_gaps=proactive_chat_gaps,
+                not_checked=[reason],
+            )
 
         # ADR 0003 (KonkovDV/fsp-talent): подтверждённые навыки (ЭТК/Госуслуги/hh_test) только поднимают (<= +0.03), не штрафуют
         yes_facts = [
@@ -273,7 +271,8 @@ class MirrorHHJudge:
         no_count = sum(1 for e in evaluations if e.verdict == Verdict.NO)
         raw_summary = (
             f"Резюме {slot.title}: итоговый балл {score:.2f} ({bucket.value}). "
-            f"Критерии: да={yes_count}, частично={part_count}, нет={no_count}. "
+            f"Критерии: да={yes_count}, частично={part_count}, нет={no_count}, "
+            f"нет сведений={len(evaluations) - yes_count - part_count - no_count}. "
             f"{'Сработало жёсткое cutoff-вето. ' if cutoff_failed else ''}"
             f"Обязательных закрыто на {mandatory_ratio * 100:.0f}%. "
             f"Предупреждений рубрик: {len(rubric_warnings)}."

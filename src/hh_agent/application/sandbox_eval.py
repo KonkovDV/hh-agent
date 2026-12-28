@@ -174,7 +174,7 @@ class SandboxEvaluator:
                 llm_calls += 1
                 slot = selector.select(item.vacancy, profile, now=ref_now).selected_slot
                 report = judge.evaluate(item.vacancy, slot, profile)
-                if report.cutoff_failed or (config.apply_queue_threshold and report.bucket == FitBucket.SKIP):
+                if report.deterministic_score is None or report.cutoff_failed or (config.apply_queue_threshold and report.bucket == FitBucket.SKIP):
                     continue
                 pred_score = report.deterministic_score if config.reorder_by_requirements else t1.score
             else:

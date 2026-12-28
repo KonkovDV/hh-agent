@@ -25,3 +25,42 @@ id,publisher,title,url,accessed
 24,GitHub,Verify release integrity,https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity,2026-12-28
 25,Amazon EC2,Retrieve the instance identity document,https://docs.aws.amazon.com/us_en/AWSEC2/latest/UserGuide/retrieve-iid.html,2026-12-28
 26,Alibaba Cloud,Instance metadata,https://www.alibabacloud.com/help/en/ens/instance-metadata,2026-12-28
+27,К Собесу!,Проверка и адаптация резюме,https://roadtosobes.ru/,2026-12-28
+28,Product Radar,К Собесу! — сценарий автора и обсуждение,https://productradar.ru/product/servis-k-sobesu/,2026-12-28
+29,hhprofiler,Подбор вакансий и рекомендации к резюме,https://hhprofiler.pro/,2026-12-28
+30,Позовут,Адаптация резюме под вакансию,https://pozovut.ru/,2026-12-28
+31,Tuned,Базовое резюме и версии под вакансии,https://tunedhq.io/ru/,2026-12-28
+32,Собес,Пробное собеседование,https://sobes.help/,2026-12-28
+33,Product Radar,Солвит — тренажёр для подготовки к IT-собеседованиям,https://productradar.ru/product/solvit/,2026-12-28
+34,sobes.tech,Mock interview with AI,https://sobes.tech/en/mock,2026-12-28
+35,Aced,Mock Interviews,https://www.aced.io/practice,2026-12-28
+36,AienTech,Dossier — fact-guard.ts,https://github.com/AienTech/dossier/blob/main/src/lib/ai/fact-guard.ts,2026-12-28
+37,Reactive Resume,Reactive Resume README,https://github.com/reactive-resume/reactive-resume,2026-12-28
+38,Jobscan,Free Resume Scanner,https://www.jobscan.co/resume-scanner,2026-12-28
+39,Teal,Job Application Tracker,https://www.tealhq.com/tools/job-tracker,2026-12-28
+40,Rezi,AI Resume Builder,https://www.rezi.ai/,2026-12-28
+41,LoopCV,AI Job Search Automation,https://www.loopcv.pro/,2026-12-28
+42,JobCopilot,Automate Job Applications with AI,https://jobcopilot.com/,2026-12-28
+43,LazyApply,AI for Job Search,https://lazyapply.com/,2026-12-28
+44,Карьерник,Подготовка к интервью аналитиков и продактов,https://kariernik.ru/,2026-12-28
+45,AFK Offer,Автоотклики,https://afkoffer.com/,2026-12-28
+46,Quick Offer,Автоматизация поиска работы,https://quick-offer.ru/,2026-12-28
+47,JobTurbo,Автоотклики на вакансии,https://jobturbo.ru/,2026-12-28
+48,Софи и партнёры,Отклики и тренажёр под вакансию,https://t.me/s/sofiandpartners/943,2026-12-28
+49,ENIGMA AI,Помощник для собеседования,https://enigmai.ru/,2026-12-28
+50,ShadowHint,Помощник на интервью,https://www.shadowhint.com/,2026-12-28
+51,JobPath,Поиск работы и собеседования,https://jobpath.world/,2026-12-28
+52,Ghost GPT,Помощник для прохождения собеседований,https://ghostgpt.tech/,2026-12-28
+53,qompanion,Помощник на интервью,https://qompanion.io/,2026-12-28
+54,hh.ru,Подготовка к собеседованию,https://hh.ru/article/301547,2026-12-28
+55,U.S. Office of Personnel Management,Structured Interviews,https://piv.opm.gov/policy-data-oversight/assessment-and-selection/structured-interviews/,2026-12-28
+56,Yoodli,AI Interview Practice and Coaching,https://yoodli.ai/use-cases/interview-preparation,2026-12-28
+57,arXiv,PolyInterview (препринт),https://arxiv.org/abs/2607.10310,2026-12-28
+58,arXiv,InterviewPlayground (препринт),https://arxiv.org/abs/2610.12023,2026-12-28
+59,Anthropic,Demystifying evals for AI agents,https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents,2026-12-28
+60,FSP-Talent,Учёт подтверждений в сопоставлении навыков,https://github.com/KonkovDV/fsp-talent/blob/b8fa6e62ddf2bba519cb0174a3e0768bb88fd35c/backend/app/services/matching.py,2026-12-28
+61,FSP-Talent,Последовательное тестирование,https://github.com/KonkovDV/fsp-talent/blob/b8fa6e62ddf2bba519cb0174a3e0768bb88fd35c/backend/app/services/cat.py,2026-12-28
+62,FSP-Talent,Проверка устойчивости к повторению навыков,https://github.com/KonkovDV/fsp-talent/blob/b8fa6e62ddf2bba519cb0174a3e0768bb88fd35c/backend/tests/unit/test_skill_stuffing.py,2026-12-28
+63,КонсультантПлюс,152-ФЗ. Статья 5. Принципы обработки персональных данных,https://www.consultant.ru/document/Cons_doc_LAW_61801/96fbc469f91f57235cc842a85e0516a99f23dc85/,2026-12-28
+64,КонсультантПлюс,152-ФЗ. Статья 16. Решения на основании исключительно автоматизированной обработки,https://www.consultant.ru/document/cons_doc_LAW_61801/22e884a41450dcb5cb62d956583ad32abe2bbbe9/,2026-12-28
+65,КонсультантПлюс,ТК РФ. Статья 64. Гарантии при заключении трудового договора,https://www.consultant.ru/document/cons_doc_LAW_34683/f9ccec223c774c4895b03311bcd7eb355ef9d78f/,2026-12-28

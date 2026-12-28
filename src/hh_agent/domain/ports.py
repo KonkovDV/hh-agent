@@ -73,6 +73,9 @@ class StateRepositoryPort(Protocol):
     def upsert_vacancy(self, vacancy: Vacancy) -> None:
         ...
 
+    def get_vacancy(self, vacancy_id: str) -> Vacancy | None:
+        ...
+
     def get_application(self, vacancy_id: str) -> ApplicationRecord | None:
         ...
 

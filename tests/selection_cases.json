@@ -1,0 +1,89 @@
+{
+  "profiles": {
+    "base": "Python-разработчик\nОпыт работы 6 лет\n- Разработал на Python систему обработки заказов и добавил повторные попытки для временных ошибок.\n- Для PostgreSQL реализовал индекс для частого запроса истории заказов.",
+    "sales": "Менеджер по продажам\nОпыт работы 6 лет\n- Вёл переговоры и заключал договоры с корпоративными клиентами. Сопровождал сделки от первого звонка до оплаты.",
+    "projects": "Руководитель проектов\nОпыт работы 6 лет\n- Управлял сроками проектов, согласовывал бюджет и распределял задачи в команде разработки.",
+    "accounting": "Бухгалтер\nОпыт работы 6 лет\n- Вёл бухгалтерский учет и готовил налоговую отчетность. Сверял расчеты с поставщиками.",
+    "java": "Разработчик Java\nОпыт работы 6 лет\n- Реализовал на Java и Spring сервис оплаты заказов и интеграцию с PostgreSQL.",
+    "contributor": "Python-разработчик\nОпыт работы 6 лет\n- Участвовал во внедрении сервиса на Python и PostgreSQL. Отвечал за загрузку данных, работал в команде.",
+    "lead": "Python-разработчик\nОпыт работы 6 лет\n- Четыре года руководил командой разработки сервиса на Python и PostgreSQL. Распределял задачи и управлял командой."
+  },
+  "cases": [
+    {
+      "id": "base",
+      "profile": "base",
+      "description": "Нужны Python и PostgreSQL.",
+      "expected": "STRONG_FIT"
+    },
+    {
+      "id": "no_degree_needed",
+      "profile": "base",
+      "description": "Нужны Python и PostgreSQL. Высшее образование не требуется.",
+      "expected": "STRONG_FIT"
+    },
+    {
+      "id": "degree_desirable",
+      "profile": "base",
+      "description": "Нужны Python и PostgreSQL. Высшее образование будет плюсом.",
+      "expected": "STRONG_FIT"
+    },
+    {
+      "id": "degree_required",
+      "profile": "base",
+      "description": "Нужны Python и PostgreSQL. Высшее образование обязательно.",
+      "expected": "QUALIFICATION_UNKNOWN"
+    },
+    {
+      "id": "skill_desirable",
+      "profile": "base",
+      "description": "Нужны Python и PostgreSQL. Желательно: Kubernetes.",
+      "expected": "STRONG_FIT"
+    },
+    {
+      "id": "skill_plus",
+      "profile": "base",
+      "description": "Нужны Python и PostgreSQL. Kubernetes будет плюсом.",
+      "expected": "STRONG_FIT"
+    },
+    {
+      "id": "sales",
+      "profile": "sales",
+      "description": "Ведение переговоров, заключение договоров с корпоративными клиентами, сопровождение сделок.",
+      "expected": "NO_CRITERIA"
+    },
+    {
+      "id": "projects",
+      "profile": "projects",
+      "description": "Управление сроками проектов, бюджетом и командой разработки.",
+      "expected": "NO_CRITERIA"
+    },
+    {
+      "id": "accounting",
+      "profile": "accounting",
+      "description": "Бухгалтерский учет, налоговая отчетность и сверка расчетов с поставщиками.",
+      "expected": "NO_CRITERIA"
+    },
+    {
+      "id": "java",
+      "profile": "java",
+      "description": "Нужны Java, Spring и PostgreSQL.",
+      "expected": "STRONG_FIT"
+    },
+    {
+      "id": "contributor",
+      "profile": "contributor",
+      "description": "Обязательно: Python, PostgreSQL и опыт руководства командой разработки от 3 лет.",
+      "expected": "QUALIFICATION_UNKNOWN"
+    },
+    {
+      "id": "lead",
+      "profile": "lead",
+      "description": "Обязательно: Python, PostgreSQL и опыт руководства командой разработки от 3 лет.",
+      "expected": "STRONG_FIT"
+    }
+  ],
+  "answers": [
+    "В PostgreSQL на таблице заказов я выбрал составной индекс по клиенту и дате. Чтение истории заказов ускорилось, но запись стала дороже. Сравнил планы через EXPLAIN ANALYZE.",
+    "Я реализовал проект на PostgreSQL. Результат улучшился на 99%. Мы вместе с командой очень много работали и сделали продукт лучше для всех наших пользователей."
+  ]
+}
