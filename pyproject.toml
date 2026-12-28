@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hh-agent"
 version = "1.6.0"
-description = "Локальный помощник для поиска работы, подготовки резюме и учёта откликов на hh.ru"
+description = "Локальный помощник для поиска работы на hh.ru, проверки резюме и подготовки к собеседованиям"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "KonkovDV" }]
-keywords = ["hh", "headhunter", "ats", "job-search", "mcp", "hitl", "precision-first"]
+keywords = ["hh", "headhunter", "ats", "job-search", "mcp", "hitl", "resume", "interview-preparation"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
