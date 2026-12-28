@@ -16,7 +16,7 @@ from unittest.mock import Mock
 import pytest
 
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.draft_review import review_draft
+from hh_agent.application.draft_review import approval_revision, review_draft
 from hh_agent.application.local_heuristics import LocalHeuristicLLMProvider
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.domain.errors import DraftChangedError, IllegalStateTransitionError, MandateError, UnsafeUrlError
@@ -134,6 +134,90 @@ def test_unavailable_or_changed_sources_require_new_review(pending):
         pipe.approve_draft(row.vacancy_id, profile=other, now=NOW)
 
 
+def test_period_change_blocks_approval_without_changing_a_quote(pending):
+    pipe, repo, vacancy, profile = pending
+    vid = vacancy.vacancy_id
+    record = repo.get_application(vid)
+    used = profile.get_slot(record.resume_id).experience_variant_ids
+    original = review_draft(record, profile)
+    different = replace(profile, experience_variants=tuple(
+        replace(v, start_date="2010-01") if v.variant_id in used else v for v in profile.experience_variants
+    ))
+    assert review_draft(record, different) == {"status": "profile_changed"}
+    with pytest.raises(DraftChangedError):
+        pipe.approve_draft(vid, now=NOW, profile=different, expected_revision=original["revision"])
+    assert repo.get_application(vid) == record
+    same = replace(profile, resume_slots=tuple(replace(slot, updated_at=NOW) for slot in profile.resume_slots))
+    assert review_draft(record, same) == original
+
+
+def test_revoke_invalidates_old_mandate_and_receipt_even_for_identical_letter(pending):
+    pipe, repo, vacancy, profile = pending
+    vid = vacancy.vacancy_id
+    row = repo.get_application(vid)
+    first = review_draft(row, profile)["revision"]
+    auth = pipe.mandate_authority
+    signed = auth.issue(vid, row.resume_id, row.cover_letter, draft_revision=first, now=NOW)
+    unbound = auth.issue(vid, row.resume_id, row.cover_letter, now=NOW)
+    with pytest.raises(MandateError, match="DRAFT_REVISION_MISMATCH"):
+        pipe.approve_draft(vid, mandate=unbound, now=NOW)
+    approved = pipe.approve_draft(vid, profile=profile, expected_revision=first, now=NOW)
+    receipt = approval_revision(approved)
+    with pytest.raises(DraftChangedError):
+        pipe.revoke_approval(vid, expected_revision="stale", now=NOW)
+    reopened = pipe.revoke_approval(vid, expected_revision=receipt, now=NOW)
+    assert reopened.state is WAITING and not reopened.counts_toward_limit
+    assert reopened.cover_letter == row.cover_letter and repo.outbox_list() == []
+    second = review_draft(reopened, profile)["revision"]
+    assert first != second
+    with pytest.raises(DraftChangedError):
+        pipe.approve_draft(vid, profile=profile, expected_revision=first, now=NOW)
+    with pytest.raises(MandateError, match="DRAFT_REVISION_MISMATCH"):
+        pipe.approve_and_submit(vid, mandate=signed, now=NOW)
+    with pytest.raises(MandateError, match="INVALID_SIGNATURE"):
+        pipe.approve_draft(vid, mandate=replace(signed, draft_revision=second), now=NOW)
+    assert repo.consume_nonce(signed.nonce)
+    approved = pipe.approve_draft(vid, expected_revision=second, profile=profile, now=NOW)
+    with pytest.raises(DraftChangedError):
+        pipe.confirm_submitted(vid, expected_revision=receipt, now=NOW)
+    assert repo.outbox_list() == []
+    current = approval_revision(approved)
+    assert pipe.confirm_submitted(vid, expected_revision=current, now=NOW).counts_toward_limit
+    with pytest.raises(IllegalStateTransitionError):
+        pipe.revoke_approval(vid, expected_revision=current, now=NOW)
+    assert len(repo.outbox_list()) == 1
+    assert repo.verify_audit_chain()[0] and repo.verify_state_event_consistency() == (True, [])
+
+
+def test_same_letter_after_regeneration_still_needs_a_new_mandate(pending):
+    pipe, repo, vacancy, profile = pending
+    old = repo.get_application(vacancy.vacancy_id)
+    revision = review_draft(old, profile)["revision"]
+    signed = pipe.mandate_authority.issue(
+        old.vacancy_id, old.resume_id, old.cover_letter, draft_revision=revision, now=NOW,
+    )
+    new = pipe.redraft_awaiting(vacancy, profile, letter_style=old.letter_style, now=NOW)
+    assert new.cover_letter == old.cover_letter
+    assert review_draft(new, profile)["revision"] != revision
+    with pytest.raises(MandateError, match="DRAFT_REVISION_MISMATCH"):
+        pipe.approve_draft(old.vacancy_id, now=NOW, profile=profile, mandate=signed)
+    assert repo.get_application(old.vacancy_id).state is WAITING
+
+
+def test_revoke_rollback_preserves_approved_revision(pending, monkeypatch):
+    pipe, repo, vacancy, profile = pending
+    vid = vacancy.vacancy_id
+    approved = pipe.approve_draft(vid, profile=profile, now=NOW)
+    with pytest.raises(IllegalStateTransitionError):
+        ApplicationStateMachine.transition(replace(approved), WAITING, "other", now=NOW)
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, "append_event", Mock(side_effect=RuntimeError("rollback")))
+        with pytest.raises(RuntimeError, match="rollback"):
+            pipe.revoke_approval(vid, expected_revision=approval_revision(approved), now=NOW)
+    assert repo.get_application(vid) == approved
+    assert repo.outbox_list() == [] and repo.verify_state_event_consistency() == (True, [])
+
+
 def test_mandate_target_and_atomic_consumption(pending, monkeypatch):
     pipe, repo, vacancy, _ = pending
     row = repo.get_application(vacancy.vacancy_id)
@@ -142,7 +226,9 @@ def test_mandate_target_and_atomic_consumption(pending, monkeypatch):
         with pytest.raises(MandateError, match="MANDATE_TARGET_MISMATCH"):
             pipe.approve_draft(row.vacancy_id, mandate=wrong, now=NOW)
         assert repo.consume_nonce(wrong.nonce)
-    mandate = pipe.mandate_authority.issue(row.vacancy_id, row.resume_id, row.cover_letter, now=NOW)
+    mandate = pipe.mandate_authority.issue(
+        row.vacancy_id, row.resume_id, row.cover_letter, draft_revision=review_draft(row)["revision"], now=NOW,
+    )
     with monkeypatch.context() as patch:
         patch.setattr(repo, "append_event", Mock(side_effect=RuntimeError("rollback")))
         with pytest.raises(RuntimeError, match="rollback"):
@@ -163,6 +249,14 @@ def test_cli_approval_never_counts_as_submission(pending, tmp_path, capsys):
     approved = repo.get_application(vacancy.vacancy_id)
     assert approved.state is ApplicationState.APPROVED and approved.submitted_at is None
     assert not approved.counts_toward_limit and not repo.outbox_list()
+    capsys.readouterr()
+    assert cli.main(["review-draft", *args]) == 0
+    receipt = json.loads(capsys.readouterr().out)["approval_revision"]
+    assert cli.main([
+        "revoke-approval", *args, "--approval-revision", receipt, "--review-dir", str(tmp_path / "cards"),
+    ]) == 0
+    assert repo.get_application(vacancy.vacancy_id).state is WAITING
+    assert not repo.outbox_list()
 
 
 def test_letters_use_full_claims_without_model_prose_and_notary_checks_quotes():

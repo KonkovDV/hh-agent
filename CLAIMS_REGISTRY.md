@@ -2,7 +2,7 @@
 
 [README](README.md) · [English](README.en.md) · [Границы](LIMITS.md) · [Безопасность](SECURITY.md) · [Карта документов](docs/README.md)
 
-Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-128`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
+Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-131`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
 
 | ID | Утверждение | Модуль | Подтверждающий тест / команда |
 |---|---|---|---|
@@ -134,3 +134,6 @@
 | **C-126** | Сравнение формулировок не зависит от номера факта. Для изменившихся дат доступны обе версии. | [profile_comparison.py](src/hh_agent/application/profile_comparison.py) | `tests/test_profile_comparison.py::test_comparison_uses_claim_text_and_groups_dates_by_role` |
 | **C-127** | Изменение исходного резюме или целевого профиля после сравнения отменяет подтверждение CLI. | [cli.py](src/hh_agent/interfaces/cli.py) | `tests/test_profile_comparison.py::test_resume_cli_requires_matching_preview_for_replacement` |
 | **C-128** | При отказе замены исходный файл остаётся на месте и временный файл удаляется. | [runtime_config.py](src/hh_agent/infrastructure/runtime_config.py) | `tests/test_profile_comparison.py::test_profile_write_failure_preserves_file_and_removes_temp` |
+| **C-129** | Изменение периода работы требует повторной проверки, даже если цитата прежняя. | [draft_review.py](src/hh_agent/application/draft_review.py) | `tests/test_review_and_transport.py::test_period_change_blocks_approval_without_changing_a_quote` |
+| **C-130** | Отзыв делает прежнее одобрение и старый мандат недействительными даже при совпадении текста. | [pipeline.py](src/hh_agent/application/pipeline.py) | `tests/test_review_and_transport.py::test_revoke_invalidates_old_mandate_and_receipt_even_for_identical_letter` |
+| **C-131** | При сбое журнала отмена одобрения откатывается вместе с версией карточки. | [pipeline.py](src/hh_agent/application/pipeline.py) | `tests/test_review_and_transport.py::test_revoke_rollback_preserves_approved_revision` |

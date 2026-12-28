@@ -48,7 +48,7 @@ from hh_agent.safety import (
 
 from .bandit import ThompsonSamplingRouter
 from .cover_letter import CoverLetterGenerator
-from .draft_review import assessment_summary, review_draft, serialize_report
+from .draft_review import approval_revision, assessment_summary, renew_review, review_draft, serialize_report
 from .employer_osint import EmployerGroupResolver, EmployerOSINTEngine
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
@@ -808,6 +808,7 @@ class ApplicationPipeline:
         record: ApplicationRecord,
         ref_now: datetime,
         mandate: ApprovalMandate | None,
+        draft_revision: str,
     ) -> ApprovalMandate:
         if self.mandate_authority is None:
             raise MandateError("MANDATE_AUTHORITY_MISSING", "MandateAuthority не настроен (fail-closed)")
@@ -819,6 +820,7 @@ class ApplicationPipeline:
                 record.vacancy_id,
                 record.resume_id or "default",
                 record.cover_letter or "",
+                draft_revision=draft_revision,
                 now=ref_now,
             )
             if mandate is None
@@ -830,6 +832,7 @@ class ApplicationPipeline:
             eff_mandate,
             record.cover_letter or "",
             consume_nonce=consume_fn,
+            draft_revision=draft_revision,
             now=ref_now,
         )
         return eff_mandate
@@ -880,7 +883,7 @@ class ApplicationPipeline:
             raise DraftChangedError("Обновите черновик и сверьте его с текущим резюме.")
         if expected_revision is not None and expected_revision != review["revision"]:
             raise DraftChangedError("Письмо изменилось. Обновите очередь и проверьте текст заново.")
-        verified = self._verify_and_consume_mandate(record, now, mandate)
+        verified = self._verify_and_consume_mandate(record, now, mandate, review["revision"])
         self._record_transition(
             record, ApplicationState.APPROVED, "HUMAN_APPROVED", now=now,
             metadata={"mandate_id": verified.mandate_id},
@@ -1010,11 +1013,31 @@ class ApplicationPipeline:
             ),
         )
 
-    def confirm_submitted(self, vacancy_id: str, now: datetime | None = None) -> ApplicationRecord:
+    def _approved_record(self, vacancy_id: str, expected_revision: str | None) -> ApplicationRecord:
+        record = self._load_application(vacancy_id, ApplicationState.APPROVED)
+        if expected_revision is not None and approval_revision(record) != expected_revision:
+            raise DraftChangedError("Одобрение изменилось. Обновите очередь.")
+        return record
+
+    def revoke_approval(
+        self, vacancy_id: str, *, expected_revision: str, now: datetime | None = None,
+    ) -> ApplicationRecord:
+        """Вернуть неотправленное письмо на проверку без расходования квоты."""
+        if not expected_revision:
+            raise DraftChangedError("Укажите версию одобрения.")
+        with self._transaction():
+            record = self._approved_record(vacancy_id, expected_revision)
+            renew_review(record)
+            self._record_transition(record, ApplicationState.AWAITING_APPROVAL, "APPROVAL_REVOKED", now=now)
+        return record
+
+    def confirm_submitted(
+        self, vacancy_id: str, now: datetime | None = None, *, expected_revision: str | None = None,
+    ) -> ApplicationRecord:
         """Шаг 2. Учесть ручную отправку на hh.ru после одобрения."""
         ref_now = now or utc_now()
         with self._transaction():
-            record = self._load_application(vacancy_id, ApplicationState.APPROVED)
+            record = self._approved_record(vacancy_id, expected_revision)
             self._check_budgets(ref_now)
             self._confirm(record, ref_now)
         self.daily_limiter.record(ref_now.timestamp())

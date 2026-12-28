@@ -334,7 +334,8 @@ def test_mandatory_mandate_fail_closed_and_two_step_approve_confirm_sent(tmp_pat
         data = json.dumps({"approve_only": True, "revision": item["review"]["revision"]}).encode()
         st_a1, _, b_a1 = _raw_http(port, "POST", f"/api/applications/{vid}/approve", body=data, headers=hdrs)
         assert st_a1 == 200 and json.loads(b_a1)["state"] == "APPROVED"
-        st_a2, _, b_a2 = _raw_http(port, "POST", f"/api/applications/{vid}/confirm-sent", body=b"{}", headers=hdrs)
+        receipt = json.dumps({"approval_revision": json.loads(b_a1)["approval_revision"]}).encode()
+        st_a2, _, b_a2 = _raw_http(port, "POST", f"/api/applications/{vid}/confirm-sent", body=receipt, headers=hdrs)
         assert st_a2 == 200 and json.loads(b_a2)["state"] == "SUBMITTED"
     finally:
         web_srv.shutdown()

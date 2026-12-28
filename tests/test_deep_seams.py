@@ -10,6 +10,7 @@ from pathlib import Path
 from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.calibration import SplitConformalClassifier, wilson_interval
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
+from hh_agent.application.draft_review import review_draft
 from hh_agent.application.employer_osint import (
     EmployerGroupResolver,
     EmployerOSINTEngine,
@@ -371,7 +372,10 @@ def test_selective_abstention_notary_gate_mandate_outbox_and_mcp_v070(tmp_path: 
 
         rec = repo.get_application("vac_seam_1")
         assert rec is not None and rec.cover_letter
-        mandate = auth.issue("vac_seam_1", rec.resume_id or "res_python_backend", rec.cover_letter, now=ref_now)
+        mandate = auth.issue(
+            "vac_seam_1", rec.resume_id or "res_python_backend", rec.cover_letter,
+            draft_revision=review_draft(rec)["revision"], now=ref_now,
+        )
         submitted = pipe.approve_and_submit("vac_seam_1", now=ref_now, mandate=mandate)
         assert submitted.state is ApplicationState.SUBMITTED
         assert len(repo.outbox_list()) == 1

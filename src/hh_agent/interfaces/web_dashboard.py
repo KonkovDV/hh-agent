@@ -32,7 +32,7 @@ from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.draft_review import review_draft
+from hh_agent.application.draft_review import approval_revision, batch_reviewer
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
@@ -479,10 +479,24 @@ _DASHBOARD_JS: Final = """(() => {
         row.appendChild(bRedraft);
       }
       if (it.state === "APPROVED") {
+        if (it.review.status !== "ready") {
+          card.appendChild(el("p", "warn", "Письмо было одобрено раньше. Если ещё не отправили его, отзовите одобрение и обновите черновик. Если уже отправили, отметьте отправку."));
+        }
+        const approval = { approval_revision: it.approval_revision };
+        const bRevoke = el("button", "sm", "Отозвать одобрение");
+        bRevoke.addEventListener("click", async () => {
+          bRevoke.disabled = true;
+          try {
+            await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/revoke", approval);
+            setStatus("Письмо снова на проверке. Отклик не отмечен как отправленный.", "ok");
+            await refresh();
+          } catch (e) { bRevoke.disabled = false; setStatus(e.message, "err"); }
+        });
+        row.appendChild(bRevoke);
         const bConf = el("button", "primary", "Я отправил отклик на hh.ru");
         bConf.addEventListener("click", async () => {
           try {
-            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/confirm-sent", {});
+            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/confirm-sent", approval);
             setStatus("Отправка зафиксирована: " + r.vacancy_id + " -> " + r.state, "ok");
             await refresh();
           } catch (e) { setStatus("Ошибка подтверждения: " + e.message, "err"); }
@@ -490,7 +504,7 @@ _DASHBOARD_JS: Final = """(() => {
         row.appendChild(bConf);
       }
       if (it.cover_letter) {
-        bCopy.disabled = it.state === "AWAITING_APPROVAL" && it.review.status !== "ready";
+        bCopy.disabled = it.review.status !== "ready";
         bCopy.addEventListener("click", async () => {
           try {
             await navigator.clipboard.writeText(it.cover_letter);
@@ -1355,6 +1369,7 @@ class _DashboardRuntime:
             clarifications = repo.list_clarifications()
             bandit_arms = repo.bandit_get_arms()
             review_items: list[dict[str, Any]] = []
+            inspect_draft = batch_reviewer(self.profile)
             vac_map = {v.vacancy_id: v for v in vacs}
             for rec in records:
                 if rec.state in {
@@ -1376,7 +1391,8 @@ class _DashboardRuntime:
                             "tier1_score": rec.tier1_score,
                             "judge_score": rec.judge_score,
                             "cover_letter": rec.cover_letter,
-                            "review": review_draft(rec, self.profile),
+                            "review": inspect_draft(rec),
+                            "approval_revision": approval_revision(rec) if rec.state is ApplicationState.APPROVED else None,
                             "pause_reason": rec.pause_reason,
                             "clarification": _clarification(rec.report_json, rec.pause_reason),
                             "requirement_text": vac.description if vac and rec.pause_reason == "NO_CRITERIA" else None,
@@ -1988,6 +2004,7 @@ def _make_handler(
                             r.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}
                             for r in records.values()
                         )
+                        inspect_draft = batch_reviewer(profile)
                         blocked: dict[str, str] = {}
                         scores: dict[str, float] = {}
                         for vacancy in vacs:
@@ -1997,7 +2014,7 @@ def _make_handler(
                                 blocked[vid] = "NOT_REVIEWED"
                             elif record.state not in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED}:
                                 blocked[vid] = record.pause_reason or record.state.value
-                            elif record.judge_score is None or review_draft(record, profile)["status"] != "ready":
+                            elif record.judge_score is None or inspect_draft(record)["status"] != "ready":
                                 blocked[vid] = "REVIEW_REQUIRED"
                             else:
                                 scores[vid] = record.judge_score
@@ -2098,7 +2115,10 @@ def _make_handler(
                         updated = runtime._build_pipeline(repo).approve_draft(
                             vid, profile=runtime.profile, expected_revision=revision,
                         )
-                    self._send_json(200, {"vacancy_id": updated.vacancy_id, "state": updated.state.value})
+                    self._send_json(200, {
+                        "vacancy_id": updated.vacancy_id, "state": updated.state.value,
+                        "approval_revision": approval_revision(updated),
+                    })
                     return
 
                 if path.startswith("/api/applications/") and path.endswith("/recheck"):
@@ -2110,11 +2130,20 @@ def _make_handler(
                     self._send_json(200, {"state": item.state.value, "reason": item.reason})
                     return
 
-                if path.startswith("/api/applications/") and path.endswith("/confirm-sent"):
-                    vid = unquote(path[len("/api/applications/") : -len("/confirm-sent")]).strip()
+                if path.startswith("/api/applications/") and path.endswith(("/confirm-sent", "/revoke")):
+                    encoded, action = path[len("/api/applications/"):].rsplit("/", 1)
+                    vid = unquote(encoded).strip()
+                    receipt = body.get("approval_revision")
+                    if not isinstance(receipt, str) or not receipt:
+                        self._send_json(428, {"error": "Нужна актуальная версия одобрения. Обновите очередь."})
+                        return
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                        submitted = runtime._build_pipeline(repo).confirm_submitted(vid)
-                    self._send_json(200, {"vacancy_id": submitted.vacancy_id, "state": submitted.state.value})
+                        pipeline = runtime._build_pipeline(repo)
+                        if action == "revoke":
+                            result_record = pipeline.revoke_approval(vid, expected_revision=receipt)
+                        else:
+                            result_record = pipeline.confirm_submitted(vid, expected_revision=receipt)
+                    self._send_json(200, {"vacancy_id": result_record.vacancy_id, "state": result_record.state.value})
                     return
 
                 if path.startswith("/api/applications/") and path.endswith("/redraft"):
