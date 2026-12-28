@@ -68,6 +68,7 @@ from hh_agent.application.search_lab import compare_search
 from hh_agent.application.search_review import calendar_entry, compare_stages, mark_overlaps, meeting_values
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import (
+    AlreadyRunningError,
     DraftChangedError,
     HHAgentError,
     HumanInterventionRequired,
@@ -766,10 +767,7 @@ _DASHBOARD_JS: Final = """(() => {
           ? "OAuth настроен — нажмите кнопку ниже для входа на hh.ru."
           : "OAuth 2.0 не задан в .env (HH_CLIENT_ID / HH_CLIENT_SECRET). Доступен ручной ввод и Telegram.");
     }
-    const apOutEl = document.getElementById("ap-out");
-    if (apOutEl && state.autopilot) {
-      apOutEl.textContent = JSON.stringify(state.autopilot, null, 2);
-    }
+    if (state.autopilot) renderAutopilot(state.autopilot);
   }
 
   async function refresh() {
@@ -788,6 +786,7 @@ _DASHBOARD_JS: Final = """(() => {
   function switchTab(id) {
     document.querySelectorAll("button.tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
     document.querySelectorAll("section.panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + id));
+    if (id === "wizard") updateAutopilot();
     if (id === "prep") loadClarifications();
     if (id === "meetings") loadMeetings();
   }
@@ -1170,29 +1169,59 @@ _DASHBOARD_JS: Final = """(() => {
   const btnApStart = document.getElementById("btn-ap-start");
   const btnApOnce = document.getElementById("btn-ap-once");
   const btnApStop = document.getElementById("btn-ap-stop");
-  if (btnApStart) btnApStart.addEventListener("click", async () => {
+  const apSummary = document.getElementById("ap-summary");
+  let apTimer, apRevision = 0;
+
+  function renderAutopilot(st) {
+    clearTimeout(apTimer);
+    if (!apSummary) return;
+    const busy = st.running || st.cycle_active;
+    btnApStart.disabled = btnApOnce.disabled = busy;
+    btnApStop.disabled = !busy || st.stopping;
+    for (const id of ["ap-queries", "ap-area", "ap-interval"]) {
+      document.getElementById(id).disabled = busy;
+    }
+    let message = st.cycles_completed ? "Автопилот остановлен." : "Автопилот выключен.";
+    if (st.stopping) message = "Пауза запрошена. Завершаем текущую операцию…";
+    else if (st.cycle_active) message = "Идёт поиск и разбор вакансий…";
+    else if (st.paused_reason) message = "На паузе. " + (st.paused_guidance || st.paused_reason);
+    else if (st.running) message = "Следующий запуск — " + new Date(st.next_run_at).toLocaleString("ru-RU") + ".";
+    if (!st.cycle_active && st.cycles_completed) message += " Обработано за последний цикл — " + st.last_processed + ".";
+    apSummary.textContent = message;
+    apOut.textContent = JSON.stringify(st, null, 2);
+    if (busy) apTimer = setTimeout(updateAutopilot, st.cycle_active ? 1500 : 10000);
+  }
+
+  async function updateAutopilot() {
+    if (!document.getElementById("panel-wizard").classList.contains("active")) return;
+    const rev = ++apRevision;
     try {
-      const st = await apiPost("/api/autopilot/start", apPayload());
-      if (apOut) apOut.textContent = JSON.stringify(st, null, 2);
-      setStatus("Автопилот запущен (интервал " + st.config.interval_minutes + " мин).", "ok");
-      await refresh();
-    } catch (e) { setStatus("Ошибка автопилота: " + e.message, "err"); }
-  });
-  if (btnApOnce) btnApOnce.addEventListener("click", async () => {
+      const st = await apiGet("/api/autopilot/status");
+      if (rev === apRevision) renderAutopilot(st);
+    } catch (e) {
+      if (rev === apRevision) setStatus("Не удалось проверить состояние автопилота. " + e.message, "warn");
+    }
+  }
+
+  async function controlAutopilot(action) {
+    clearTimeout(apTimer);
+    const rev = ++apRevision;
+    btnApStart.disabled = btnApOnce.disabled = true;
+    btnApStop.disabled = action === "stop";
+    apSummary.textContent = action === "stop" ? "Запрашиваем паузу…" : "Запускаем поиск…";
     try {
-      const st = await apiPost("/api/autopilot/run-once", apPayload());
-      if (apOut) apOut.textContent = JSON.stringify(st, null, 2);
-      setStatus(st.paused_reason ? "Цикл на паузе: " + (st.paused_guidance || st.paused_reason) : "Разовый цикл завершён: обработано " + st.last_processed, st.paused_reason ? "warn" : "ok");
-      await refresh();
-    } catch (e) { setStatus("Ошибка цикла: " + e.message, "err"); }
-  });
-  if (btnApStop) btnApStop.addEventListener("click", async () => {
-    try {
-      const st = await apiPost("/api/autopilot/stop", {});
-      if (apOut) apOut.textContent = JSON.stringify(st, null, 2);
-      setStatus("Автопилот остановлен.", "ok");
-    } catch (e) { setStatus("Ошибка остановки: " + e.message, "err"); }
-  });
+      const st = await apiPost("/api/autopilot/" + action, action === "stop" ? {} : apPayload());
+      if (rev === apRevision) renderAutopilot(st);
+      if (action === "run-once") await refresh();
+    } catch (e) {
+      if (rev !== apRevision) return;
+      setStatus("Ошибка автопилота. " + e.message, "err");
+      await updateAutopilot();
+    }
+  }
+  btnApStart.addEventListener("click", () => controlAutopilot("start"));
+  btnApOnce.addEventListener("click", () => controlAutopilot("run-once"));
+  btnApStop.addEventListener("click", () => controlAutopilot("stop"));
 
   const agentsOut = document.getElementById("agents-out");
   const btnConnectAgents = document.getElementById("btn-connect-agents");
@@ -1257,7 +1286,12 @@ def _resolve_fixture_path(filename: str) -> Path:
     raise FileNotFoundError(f"Fixture not found: {filename}")
 
 
-def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
+def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_submission: bool = False) -> str:
+    submission_notice = (
+        "В настройках разрешена автоматическая отправка. При доступе к API оба варианта запуска "
+        "могут отправить отклики без отдельного подтверждения."
+        if automatic_submission else "Автоматическая отправка откликов выключена."
+    )
     esc_csrf = html.escape(csrf_token, quote=True)
     mcp_note = "MCP: /mcp active" if mcp_enabled else "MCP: disabled"
     return (
@@ -1321,14 +1355,16 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div id="wizard-oauth-status" class="meta">Статус OAuth проверяется...</div>'
         '<div class="row"><button type="button" class="primary" id="btn-oauth-start">Войти через официальный hh.ru OAuth 2.0</button></div>'
         '<p class="note">Если API hh.ru ограничен для вашего аккаунта, автопилот поставит задачу на паузу и вы сможете добавлять вакансии через вкладку «Вакансии» или Telegram.</p></div>'
-        '<div class="card"><h3>3. Автономный цикл (Автопилот)</h3>'
+        '<div class="card"><h3>3. Поиск по расписанию</h3>'
+        f'<p><strong>{submission_notice}</strong></p>'
         '<label for="ap-queries">Поисковые запросы (через запятую)</label><input id="ap-queries" value="Python Backend">'
         '<label for="ap-area">Город (area ID: 1=Москва, 2=СПб)</label><input id="ap-area" value="1">'
         '<label for="ap-interval">Интервал запуска (мин)</label><input id="ap-interval" type="number" min="5" max="1440" value="60">'
         '<div class="row"><button type="button" class="primary" id="btn-ap-start">Запустить автопилот</button>'
         '<button type="button" id="btn-ap-once">Прогнать 1 цикл</button>'
         '<button type="button" id="btn-ap-stop">Пауза</button></div>'
-        '<pre id="ap-out"></pre></div>'
+        '<p id="ap-summary" role="status" aria-live="polite"></p>'
+        '<details><summary>Параметры и результаты цикла</summary><pre id="ap-out"></pre></details></div>'
         '<div class="card"><h3>4. Подключить Antigravity и Codex (MCP)</h3>'
         '<p class="note">Автоматически пропишет локальный MCP-мост в конфиги Antigravity и OpenAI Codex CLI (без сохранения секрета в JSON/TOML).</p>'
         '<div class="row"><button type="button" class="primary" id="btn-connect-agents">Подключить Antigravity и Codex</button>'
@@ -1934,7 +1970,10 @@ def _make_handler(
                 self._send_json(405, {"error": "Method Not Allowed"}, {"Allow": "POST, DELETE"})
                 return
             if path == "/":
-                page = _render_dashboard_html(runtime.csrf_token, mcp_enabled=runtime.enable_mcp)
+                page = _render_dashboard_html(
+                    runtime.csrf_token, mcp_enabled=runtime.enable_mcp,
+                    automatic_submission=AutopilotController.automatic_submission_configured(runtime.policy),
+                )
                 self._send_bytes(
                     200,
                     page.encode("utf-8"),
@@ -2732,13 +2771,16 @@ def _make_handler(
                 if path == "/api/autopilot/start":
                     raw_q = body.get("queries")
                     queries = [str(x).strip() for x in raw_q if str(x).strip()] if isinstance(raw_q, list) else None
+                    immediate = body.get("run_immediately", True)
+                    if not isinstance(immediate, bool):
+                        raise ValueError("run_immediately принимает только true или false")
                     st = runtime.autopilot.start(
                         queries=queries,
                         area=str(body.get("area")) if body.get("area") is not None else None,
                         per_page=int(body["per_page"]) if body.get("per_page") is not None else None,
                         hydrate=int(body["hydrate"]) if body.get("hydrate") is not None else None,
                         interval_minutes=int(body.get("interval_minutes", 60)),
-                        run_immediately=bool(body.get("run_immediately", True)),
+                        run_immediately=immediate,
                     )
                     self._send_json(200, st)
                     return
@@ -2786,7 +2828,7 @@ def _make_handler(
                                                "Для разбора текста доступен ручной ввод."})
             except (MandateError, SecurityViolationError) as exc:
                 self._send_json(403, {"error": str(exc)})
-            except (DraftChangedError, IllegalStateTransitionError) as exc:
+            except (AlreadyRunningError, DraftChangedError, IllegalStateTransitionError) as exc:
                 self._send_json(409, {"error": str(exc)})
             except (ValueError, HHAgentError) as exc:
                 self._send_json(400, {"error": str(exc)})
