@@ -90,6 +90,7 @@ class RuntimeSettings:
     llm_api_key: str = ""
     llm_timeout_sec: int = 30
     llm_max_retries: int = 2
+    llm_reasoning_effort: str | None = None
     llm_explicitly_configured: bool = False
     tg_enabled: bool = False
     tg_bot_token: str = ""
@@ -115,6 +116,8 @@ def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSetti
     env_base_url = os.environ.get("LLM_BASE_URL", "").strip()
     llm_base_url = env_base_url or str(llm_cfg.get("base_url", "http://localhost:11434/v1"))
     llm_model = os.environ.get("LLM_MODEL", "").strip() or str(llm_cfg.get("model", "llama3"))
+    llm_effort_raw = os.environ.get("LLM_REASONING_EFFORT", "").strip() or str(llm_cfg.get("reasoning_effort", "")).strip()
+    llm_reasoning_effort = llm_effort_raw or None
 
     tg_token_env = str(tg_cfg.get("bot_token_env", "TG_BOT_TOKEN"))
     tg_chat_env = str(tg_cfg.get("admin_chat_id_env", "TG_ADMIN_CHAT_ID"))
@@ -137,6 +140,7 @@ def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSetti
         llm_api_key=llm_api_key,
         llm_timeout_sec=int(llm_cfg.get("timeout_sec", 30)),
         llm_max_retries=int(llm_cfg.get("max_retries", 2)),
+        llm_reasoning_effort=llm_reasoning_effort,
         llm_explicitly_configured=bool(llm_api_key or env_base_url),
         tg_enabled=tg_enabled,
         tg_bot_token=tg_token,
@@ -166,6 +170,7 @@ def build_llm_provider(
             allow_private_url=policy.allow_private_llm_url,
             ru_cloud_only=policy.ru_cloud_only,
             cache_repo=cache_repo,
+            reasoning_effort=settings.llm_reasoning_effort,
         )
     return LocalHeuristicLLMProvider()
 

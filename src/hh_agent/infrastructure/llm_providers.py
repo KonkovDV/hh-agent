@@ -42,6 +42,9 @@ def extract_json_object(raw: str, required_keys: tuple[str, ...] = ()) -> dict[s
     raise LLMParseError("В ответе LLM отсутствует валидный JSON-объект с нужными ключами")
 
 
+_VALID_REASONING_EFFORTS: frozenset[str] = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+
+
 class OpenAICompatibleLLMProvider:
     """Адаптер для OpenAI / OpenRouter / Ollama / vLLM с обязательным PIIRedactor (152-ФЗ)."""
 
@@ -56,6 +59,7 @@ class OpenAICompatibleLLMProvider:
         allow_private_url: bool = True,
         ru_cloud_only: bool = True,
         cache_repo: Any | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.base_url = ensure_safe_url(
             base_url,
@@ -72,6 +76,13 @@ class OpenAICompatibleLLMProvider:
         self.allow_private_url = allow_private_url
         self.ru_cloud_only = ru_cloud_only
         self.cache_repo = cache_repo
+        clean_effort = reasoning_effort.strip().lower() if reasoning_effort and reasoning_effort.strip() else None
+        if clean_effort is not None and clean_effort not in _VALID_REASONING_EFFORTS:
+            raise ValueError(
+                f"Недопустимое значение reasoning_effort={reasoning_effort!r}; "
+                f"ожидается одно из {sorted(_VALID_REASONING_EFFORTS)}"
+            )
+        self.reasoning_effort = clean_effort
         self._fallback = LocalHeuristicLLMProvider()
 
     def _chat(self, system_prompt: str, user_prompt: str, known_names: Sequence[str] = ()) -> str:
@@ -86,14 +97,15 @@ class OpenAICompatibleLLMProvider:
         safe = self.redactor.redact(user_prompt, known_names=list(known_names))
 
         # Правило hh.ru: «лучший запрос к LLM — не отправленный» (content-hash cache)
+        cache_model = f"{self.model}:{self.reasoning_effort}" if self.reasoning_effort else self.model
         cache_key = hashlib.sha256(
-            f"{self.model}|{system_prompt}|{safe.text}".encode()
+            f"{cache_model}|{system_prompt}|{safe.text}".encode()
         ).hexdigest()
         if self.cache_repo is not None:
             cached = self.cache_repo.llm_cache_get(cache_key)
             if cached is not None:
                 return self.redactor.restore(cached, safe.mapping)
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model,
             "temperature": 0.0,
             "messages": [
@@ -101,6 +113,8 @@ class OpenAICompatibleLLMProvider:
                 {"role": "user", "content": safe.text},
             ],
         }
+        if self.reasoning_effort is not None:
+            payload["reasoning_effort"] = self.reasoning_effort
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"

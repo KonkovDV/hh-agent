@@ -122,7 +122,7 @@ def test_ssrf_and_ru_cloud_only_guard() -> None:
         allow_private=False,
         ru_cloud_only=True,
         resolve_dns=False,
-    ).startswith("https://gigachat.devices.sberbank.ru")
+    ) == "https://gigachat.devices.sberbank.ru/api/v2"
 
     assert ensure_safe_url(
         "http://localhost:11434/v1",
@@ -317,6 +317,6 @@ def test_sandbox_prereg_stats_and_mcp_stdio() -> None:
     registry.serve_stdio(stdin=io.StringIO(reqs), stdout=out)
     responses = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
     assert len(responses) == 3
-    assert responses[0]["result"]["serverInfo"]["version"] == "1.6.0"
+    assert responses[0]["result"]["serverInfo"]["version"] == "1.7.0"
     assert len(responses[1]["result"]["tools"]) == 24
     assert responses[2]["result"]["isError"] is False

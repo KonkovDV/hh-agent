@@ -35,11 +35,11 @@ _COMPANY_LINE_RE = re.compile(r"(?:компан\w*|работодатель)\s*[
 _IN_COMPANY_RE = re.compile(r"\bв\s+([A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9\- ]{1,35}?)(?=[.,;\n]|$)")
 
 _SALARY_RANGE_RUB_RE = re.compile(
-    r"(?:от\s+)?(\d{2,3}(?:[\s_]\d{3})?)\s*([кk])?\s*(?:[-–—]|до)\s*(\d{2,3}(?:[\s_]\d{3})?)\s*([кk])?\s*(?:₽|руб|rub|rur)?",
+    r"(?:от[ \t]+)?(\d{2,3}(?:[ \t_]\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:[-–—]|до)[ \t]*(\d{2,3}(?:[ \t_]\d{3})?)(?:[ \t]*([кk]))?",
     re.IGNORECASE,
 )
 _SALARY_FROM_RUB_RE = re.compile(
-    r"от\s+(\d{2,3}(?:[\s_]\d{3})?)\s*([кk])?\s*(?:₽|руб|rub|rur)?",
+    r"от[ \t]+(\d{2,3}(?:[ \t_]\d{3})?)(?:[ \t]*([кk]))?",
     re.IGNORECASE,
 )
 _SALARY_USD_EUR_RE = re.compile(

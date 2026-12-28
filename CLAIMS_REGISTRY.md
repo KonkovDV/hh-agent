@@ -2,7 +2,7 @@
 
 [README](README.md) · [English](README.en.md) · [Границы](LIMITS.md) · [Безопасность](SECURITY.md) · [Карта документов](docs/README.md)
 
-Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-131`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
+Каждое ключевое свойство системы привязано к конкретному модулю и автоматическому тесту. Проверяется локально и в CI через `pytest -v` и `python scripts/lint_claims.py` (с учётом [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt)). Строки таблицы имеют стабильные идентификаторы `C-01`–`C-134`, которые автоматически считает сборщик GitHub Pages (`scripts/build_site.py`).
 
 | ID | Утверждение | Модуль | Подтверждающий тест / команда |
 |---|---|---|---|
@@ -137,3 +137,6 @@
 | **C-129** | Изменение периода работы требует повторной проверки, даже если цитата прежняя. | [draft_review.py](src/hh_agent/application/draft_review.py) | `tests/test_review_and_transport.py::test_period_change_blocks_approval_without_changing_a_quote` |
 | **C-130** | Отзыв делает прежнее одобрение и старый мандат недействительными даже при совпадении текста. | [pipeline.py](src/hh_agent/application/pipeline.py) | `tests/test_review_and_transport.py::test_revoke_invalidates_old_mandate_and_receipt_even_for_identical_letter` |
 | **C-131** | При сбое журнала отмена одобрения откатывается вместе с версией карточки. | [pipeline.py](src/hh_agent/application/pipeline.py) | `tests/test_review_and_transport.py::test_revoke_rollback_preserves_approved_revision` |
+| **C-132** | Регулярные выражения рублёвой зарплаты в `TelegramVacancyParser` исключают полиномиальный ReDoS и выполняются за линейное время на длинных пробельных строках. | [radar_tools.py](src/hh_agent/application/radar_tools.py) | `tests/test_security_hardening_v170.py::test_telegram_salary_regex_avoids_polynomial_backtracking` |
+| **C-133** | `sanitize_http_header()` отклоняет `\r`, `\n` и `\x00` в заголовках обоих HTTP-серверов, а `MCP-Protocol-Version` ограничен списком поддерживаемых версий спецификации. | [mcp_http.py](src/hh_agent/interfaces/mcp_http.py), [web_dashboard.py](src/hh_agent/interfaces/web_dashboard.py) | `tests/test_security_hardening_v170.py::test_http_header_sanitization_blocks_crlf_response_splitting` |
+| **C-134** | `OpenAICompatibleLLMProvider` и `load_runtime_settings()` поддерживают валидируемый параметр `reasoning_effort` (`LLM_REASONING_EFFORT` / `[llm].reasoning_effort`) с раздельными ключами `llm_cache`. | [llm_providers.py](src/hh_agent/infrastructure/llm_providers.py), [runtime_config.py](src/hh_agent/infrastructure/runtime_config.py) | `tests/test_security_hardening_v170.py::test_openai_compatible_llm_reasoning_effort_and_runtime_config` |

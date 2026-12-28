@@ -2,8 +2,8 @@
 title: "12. Интеграция внешних ИИ-агентов через MCP"
 doc_id: "12"
 status: active
-version: "1.6.0"
-last_updated: "2026-12-28"
+version: "1.7.0"
+last_updated: "2026-12-29"
 ---
 
 [← Карта документов](README.md) · [README](../README.md) · [← 11](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) · [13 →](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)
@@ -18,7 +18,7 @@ last_updated: "2026-12-28"
 sequenceDiagram
     participant A as "External AI Agent (Claude/Cursor/Codex/etc.)"
     participant T as "Transport (stdio NDJSON/Content-Length or Streamable HTTP)"
-    participant S as "MCPToolRegistry (v0.10.0)"
+    participant S as "MCPToolRegistry (v1.7.0)"
     participant Core as "hh-agent Kernel (Read-Only + Zero-PII)"
 
     A->>T: "initialize (protocolVersion=2025-11-25)"
@@ -46,7 +46,7 @@ sequenceDiagram
    - `GET /.well-known/agent.json` — Zero-PII A2A Agent Card (`mcp/2025-11-25`, `mcpEndpoint: "/mcp"`);
    - обязательный заголовок `Mcp-Session-Id` на всех вызовах кроме `initialize` (`HTTP 404`, код `-32001` при отсутствии, неизвестной или удалённой сессии);
    - JSON-RPC batch-массивы отклоняются (`HTTP 400`, код `-32600`) согласно спеке `2025-11-25`;
-   - уведомления получают `HTTP 202 Accepted`; проверка `Host` (`421` против DNS-rebinding), `Origin` (`403`), Unicode-safe `safe_equal_str()` для Bearer-токена и таймаут чтения `15.0s`.
+   - уведомления получают `HTTP 202 Accepted`; проверка `Host` (`421` против DNS-rebinding), `Origin` (`403`), `sanitize_http_header()` против HTTP Response Splitting, Unicode-safe `safe_equal_str()` для Bearer-токена и таймаут чтения `15.0s`.
 3. **Stdio ↔ Streamable HTTP мост (`hh-agent mcp-bridge`)** — [`src/hh_agent/interfaces/mcp_bridge.py`](../src/hh_agent/interfaces/mcp_bridge.py):
    - позволяет подключать Antigravity, Claude Desktop, Cursor и VS Code к живому Docker `/mcp` **без хранения Bearer-токена в JSON-конфиге**;
    - сначала читает `HH_AGENT_MCP_TOKEN` из указанного `.env` (UTF-8 с возможным BOM), затем ищет в окружении. После `HTTP 404` восстанавливает сессию, при завершении ввода закрывает её через `DELETE /mcp`.

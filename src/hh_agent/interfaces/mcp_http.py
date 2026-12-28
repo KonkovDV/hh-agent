@@ -22,7 +22,13 @@ from urllib.parse import urlsplit
 from hh_agent.safety.mandate_outbox import safe_equal_str as safe_equal_str
 
 from .mcp_framing import MAX_MESSAGE_BYTES
-from .mcp_server import DEFAULT_MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION, MCPToolRegistry
+from .mcp_server import (
+    DEFAULT_MCP_PROTOCOL_VERSION,
+    SERVER_NAME,
+    SERVER_VERSION,
+    SUPPORTED_MCP_PROTOCOL_VERSIONS,
+    MCPToolRegistry,
+)
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = MAX_MESSAGE_BYTES
@@ -112,8 +118,20 @@ def handle_mcp_http_post(
         sid = secrets.token_hex(16)
         sessions.add(sid)
         extra_headers["Mcp-Session-Id"] = sid
-        extra_headers["MCP-Protocol-Version"] = str(resp["result"].get("protocolVersion", DEFAULT_MCP_PROTOCOL_VERSION))
+        proto = str(resp["result"].get("protocolVersion", DEFAULT_MCP_PROTOCOL_VERSION))
+        extra_headers["MCP-Protocol-Version"] = (
+            proto if proto in SUPPORTED_MCP_PROTOCOL_VERSIONS else DEFAULT_MCP_PROTOCOL_VERSION
+        )
     return 200, resp, extra_headers
+
+
+def sanitize_http_header(name: str, value: str) -> tuple[str, str]:
+    """Проверяет имя и значение HTTP-заголовка на CR/LF/NUL (защита от HTTP Response Splitting)."""
+    if not name.strip() or any(ch in name for ch in ("\r", "\n", "\x00", ":")):
+        raise ValueError("Invalid HTTP header name")
+    if any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError("Invalid HTTP header value")
+    return name.replace("\r", "").replace("\n", ""), value.replace("\r", "").replace("\n", "")
 
 
 def is_host_allowed(host_header: str | None, allowed_hosts: Sequence[str] = ()) -> bool:
@@ -166,7 +184,11 @@ def _make_handler(
             self.send_header("X-Content-Type-Options", "nosniff")
             if extra_headers:
                 for key, val in extra_headers.items():
-                    self.send_header(key, val)
+                    safe_key, safe_val = sanitize_http_header(key, val)
+                    self.send_header(
+                        safe_key.replace("\r", "").replace("\n", ""),
+                        safe_val.replace("\r", "").replace("\n", ""),
+                    )
             self.end_headers()
             self.wfile.write(body)
 
@@ -176,7 +198,11 @@ def _make_handler(
             self.send_header("X-Content-Type-Options", "nosniff")
             if extra_headers:
                 for key, val in extra_headers.items():
-                    self.send_header(key, val)
+                    safe_key, safe_val = sanitize_http_header(key, val)
+                    self.send_header(
+                        safe_key.replace("\r", "").replace("\n", ""),
+                        safe_val.replace("\r", "").replace("\n", ""),
+                    )
             self.end_headers()
 
         def _check_host(self) -> bool:

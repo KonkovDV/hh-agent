@@ -1,6 +1,10 @@
 # История изменений
 
-## До следующего релиза
+## [1.7.0] — 2026-12-29
+
+- Устранены замечания статического анализа безопасности (CodeQL и OpenSSF Scorecard): исключён полиномиальный ReDoS в разборе рублёвой зарплаты (`TelegramVacancyParser`), добавлена защита от HTTP Response Splitting (`sanitize_http_header()` + allowlist `MCP-Protocol-Version`) в обоих HTTP-серверах, сужены права верхнего уровня в `.github/workflows/codeql.yml` до `contents: read`, а `tests/conftest.py` изолирует оффлайн-тесты от локального `.env` разработчика.
+- В `OpenAICompatibleLLMProvider` и `load_runtime_settings()` добавлена опциональная настройка `reasoning_effort` (`LLM_REASONING_EFFORT` / `[llm].reasoning_effort`) для OpenAI-совместимых и Gemini thinking-моделей с раздельными ключами `llm_cache`.
+- Версия синхронизирована в 4 точках (`pyproject.toml`, `src/hh_agent/__init__.py`, `mcp_server.py`, `CITATION.cff`) на `1.7.0`; реестр утверждений расширен до `C-134`.
 
 - До ручной отправки [одобрение можно отозвать](docs/operations.md). Мандат привязан к версии карточки. Для веб-методов `confirm-sent` и `revoke` передайте `approval_revision` из одобренной карточки. Старые черновики без версии профиля нужно обновить перед одобрением.
 

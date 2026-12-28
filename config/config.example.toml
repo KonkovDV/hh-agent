@@ -65,6 +65,7 @@ model = "llama3"
 api_key_env = "LLM_API_KEY"
 timeout_sec = 60
 max_retries = 2
+# reasoning_effort = "low"      # none | minimal | low | medium | high | xhigh (для thinking-моделей)
 
 [telegram]
 enabled = false

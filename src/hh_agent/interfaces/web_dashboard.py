@@ -115,6 +115,7 @@ from .mcp_http import (
     is_loopback_host,
     is_origin_allowed,
     safe_equal_str,
+    sanitize_http_header,
 )
 from .mcp_server import MCPToolRegistry
 from .meetings_ui import MEETINGS_CSS, MEETINGS_HTML, MEETINGS_JS
@@ -1574,7 +1575,11 @@ def _make_handler(
             self.send_header("X-Content-Type-Options", "nosniff")
             if extra_headers:
                 for k, v in extra_headers.items():
-                    self.send_header(k, v)
+                    safe_k, safe_v = sanitize_http_header(k, v)
+                    self.send_header(
+                        safe_k.replace("\r", "").replace("\n", ""),
+                        safe_v.replace("\r", "").replace("\n", ""),
+                    )
             self.end_headers()
             self.wfile.write(body)
 
