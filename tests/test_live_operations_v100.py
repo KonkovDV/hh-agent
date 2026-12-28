@@ -488,14 +488,29 @@ def test_web_dashboard_api_csrf_origin_hitl_and_cohosted_mcp(tmp_path: Path) -> 
         vid = ing_data["vacancy_id"]
         assert ing_data["state"] == ApplicationState.AWAITING_APPROVAL.value
 
-        st_app, _, body_app = _http_call(
-            f"{base}/api/applications/{vid}/approve",
-            method="POST",
-            body={},
-            headers={"X-HH-Agent-CSRF": csrf},
+        endpoint = f"{base}/api/applications/{vid}"
+        headers = {"X-HH-Agent-CSRF": csrf}
+        assert _http_call(f"{endpoint}/approve", method="POST", body={}, headers=headers)[0] == 428
+        _, _, current = _http_call(f"{base}/api/state")
+        item = next(row for row in json.loads(current)["review_items"] if row["vacancy_id"] == vid)
+        assert item["state"] == "AWAITING_APPROVAL" and item["review"]["evidence"]
+        previous = item["review"]["revision"]
+        chosen = item["review"]["evidence"][0]["fact_id"]
+        response = _http_call(
+            f"{endpoint}/redraft", method="POST", body={"revision": previous, "fact_ids": [chosen]}, headers=headers
         )
-        assert st_app == 200
-        assert json.loads(body_app)["state"] == ApplicationState.SUBMITTED.value
+        assert response[0] == 200
+        _, _, current = _http_call(f"{base}/api/state")
+        item = next(row for row in json.loads(current)["review_items"] if row["vacancy_id"] == vid)
+        assert [entry["fact_id"] for entry in item["review"]["evidence"]] == [chosen]
+        assert item["review"]["revision"] != previous
+        assert _http_call(f"{endpoint}/approve", method="POST", body={"revision": previous}, headers=headers)[0] == 409
+        st_app, _, body_app = _http_call(
+            f"{endpoint}/approve", method="POST", body={"revision": item["review"]["revision"]}, headers=headers
+        )
+        assert st_app == 200 and json.loads(body_app)["state"] == "APPROVED"
+        st_sent, _, body_sent = _http_call(f"{endpoint}/confirm-sent", method="POST", body={}, headers=headers)
+        assert st_sent == 200 and json.loads(body_sent)["state"] == ApplicationState.SUBMITTED.value
 
         st_out, _, body_out = _http_call(
             f"{base}/api/applications/{vid}/outcome",

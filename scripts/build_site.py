@@ -1,4 +1,4 @@
-"""Сборщик доказательного статического сайта GitHub Pages для hh-agent.
+"""Сборка статического сайта hh-agent из учебных данных.
 
     python scripts/build_site.py --out _site
 
@@ -141,9 +141,25 @@ def _run_pipeline_kanban_and_sarif(profile: Any) -> tuple[str, int, dict[str, An
 
 
 def build_site(out_dir: Path) -> dict[str, Any]:
+    """Не перезаписывает посторонние файлы и не публикует их вместе с сайтом."""
+    if out_dir.is_symlink() or out_dir.is_junction():
+        raise ValueError(f"Каталог сайта не должен быть ссылкой: {out_dir}")
     out_dir = out_dir.resolve()
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
+    previous_build = all((out_dir / name).is_file() for name in (".nojekyll", "evidence-summary.json"))
+    if not previous_build and out_dir.exists() and any(out_dir.iterdir()):
+        raise ValueError(f"Выберите пустой каталог для сборки: {out_dir}")
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = Path(tmp)
+        summary = _render_site(staged)
+        for old in out_dir.rglob("*"):
+            fresh = staged / old.relative_to(out_dir)
+            if old.is_symlink() or old.is_junction() or not fresh.exists() or old.is_dir() != fresh.is_dir():
+                raise ValueError(f"В каталоге сборки есть посторонний файл: {old}")
+        shutil.copytree(staged, out_dir, dirs_exist_ok=True)
+        return summary
+
+
+def _render_site(out_dir: Path) -> dict[str, Any]:
     demo_dir = out_dir / "demo"
     assets_out = out_dir / "assets"
     demo_dir.mkdir(parents=True, exist_ok=True)

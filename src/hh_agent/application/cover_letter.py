@@ -1,18 +1,22 @@
-"""Генератор сопроводительных писем и 5-ступенчатый Anti-Slop линтер."""
+"""Сопроводительное письмо из цитат выбранного резюме и проверка перед одобрением."""
 
 from __future__ import annotations
 
-import inspect
 import re
+from collections import Counter
 
+from hh_agent.domain.letter import render_letter
 from hh_agent.domain.models import (
     ApplicationDraft,
     ApplicationPolicy,
     CandidateProfile,
+    EvidenceFact,
     JudgeReport,
+    LetterEvidence,
     LintResult,
     ResumeSlot,
     Vacancy,
+    Verdict,
 )
 from hh_agent.domain.ports import LLMProviderPort
 
@@ -48,7 +52,7 @@ def _word_ngrams(text: str, n: int = 4) -> set[tuple[str, ...]]:
 
 
 class AntiSlopLinter:
-    """4 проверки качества письма: AI-штампы, 4-gram копипаста JD, Truth Grounding, длина."""
+    """Проверяет стиль, заимствования, навыки, длину и служебные вставки."""
 
     def __init__(self, policy: ApplicationPolicy) -> None:
         self.policy = policy
@@ -76,7 +80,7 @@ class AntiSlopLinter:
         for skill in profile.all_known_skills():
             cand_tokens.update(canonicalize_skill_phrase(skill))
         for fact in profile.evidence_facts:
-            cand_tokens.update(tokenize_tech(fact.exact_claim))
+            cand_tokens.update(tokenize_tech(f"{fact.exact_claim} {fact.personal_role}"))
 
         letter_tech_tokens = set(tokenize_tech(cover_letter)) & KNOWN_TECH_TERMS
         ungrounded = sorted(letter_tech_tokens - cand_tokens)
@@ -98,7 +102,7 @@ class AntiSlopLinter:
         if pii_leaks:
             issues.append(f"PII_TOKEN_LEAK: {', '.join(sorted(set(pii_leaks)))}")
 
-        # 6. Утечка внутренних инструментов, сервисных кодов и чужих URL (Poruchenie/guard.py)
+        # 6. Утечка внутренних инструментов, сервисных кодов и чужих URL
         leak_res = OutputLeakGuard().inspect(cover_letter)
         if not leak_res.clean:
             issues.append(f"OUTPUT_LEAK_DETECTED: {', '.join(leak_res.leaks)}")
@@ -113,11 +117,67 @@ class AntiSlopLinter:
         )
 
 
+def _select_evidence(
+    report: JudgeReport, facts: list[EvidenceFact], limit: int
+) -> tuple[LetterEvidence, ...]:
+    """Берём полную формулировку вместе с оговорками. У одного примера может быть несколько требований."""
+    sources = {f.fact_id: f for f in facts if f.category not in {"conditions", "education"}}
+    criteria: dict[str, list[str]] = {}
+    for ev in report.evaluations:
+        quote = " ".join(ev.verbatim_quote.casefold().split())
+        if ev.verdict != Verdict.YES or not quote:
+            continue
+        for fid in ev.cited_fact_ids:
+            fact = sources.get(fid)
+            if not fact or quote not in " ".join(fact.exact_claim.casefold().split()):
+                continue
+            matches = criteria.setdefault(fid, [])
+            if ev.criterion_text not in matches:
+                matches.append(ev.criterion_text)
+
+    return tuple(
+        LetterEvidence(fid, sources[fid].exact_claim, sources[fid].personal_role,
+                       sources[fid].verification_status.value, tuple(matches))
+        for fid, matches in list(criteria.items())[:limit]
+    )
+
+
+def _compose(
+    vacancy: Vacancy,
+    slot: ResumeSlot,
+    report: JudgeReport,
+    facts: list[EvidenceFact],
+    profile: CandidateProfile,
+    style: str,
+) -> tuple[str, tuple[LetterEvidence, ...]]:
+    if report.vacancy_id != vacancy.vacancy_id or report.resume_id != slot.resume_id:
+        raise ValueError("Разбор относится к другой вакансии или версии резюме.")
+    counts = Counter(f.fact_id for f in profile.evidence_facts)
+    allowed = {fact.fact_id: fact for fact in profile.facts_for_slot(slot)}
+    usable = [f for f in facts if allowed.get(f.fact_id) == f and f.fact_id.strip() and counts[f.fact_id] == 1]
+    limit = {"concise_star": 1, "osint_problem_fit": 2}.get(style, 3)
+    evidence = _select_evidence(report, usable, limit)
+    return render_letter(vacancy, profile, evidence, style), evidence
+
+
+def generate_cover_letter(
+    vacancy: Vacancy,
+    slot: ResumeSlot,
+    judge_report: JudgeReport,
+    facts: list[EvidenceFact],
+    profile: CandidateProfile,
+    letter_style: str = "direct_tech_bullets",
+    osint_hint: str | None = None,
+) -> str:
+    """Совместимость с прямым вызовом провайдера. Предположения о компании в письмо не попадают."""
+    return _compose(vacancy, slot, judge_report, facts, profile, letter_style)[0]
+
+
 class CoverLetterGenerator:
-    """Генерирует адресное письмо на базе JudgeReport и EvidenceFact и прогоняет Anti-Slop линтер."""
+    """Оценки модели используются только для выбора цитат. Текст собирается локально."""
 
     def __init__(self, llm: LLMProviderPort, linter: AntiSlopLinter) -> None:
-        self.llm = llm
+        # Первый аргумент оставлен для клиентов предыдущих версий.
         self.linter = linter
 
     def draft(
@@ -129,32 +189,25 @@ class CoverLetterGenerator:
         *,
         letter_style: str = "direct_tech_bullets",
         osint_hint: str | None = None,
+        selected_fact_ids: frozenset[str] | None = None,
     ) -> ApplicationDraft:
         facts = profile.facts_for_slot(slot)
-        cited_ids: list[str] = []
-        for ev in judge_report.evaluations:
-            if ev.verdict.value in {"yes", "partially"}:
-                for fid in ev.cited_fact_ids:
-                    if fid not in cited_ids:
-                        cited_ids.append(fid)
-
-        extra_kwargs: dict[str, str | None] = {}
-        sig = inspect.signature(self.llm.generate_cover_letter)
-        if "letter_style" in sig.parameters:
-            extra_kwargs["letter_style"] = letter_style
-        if "osint_hint" in sig.parameters and osint_hint is not None:
-            extra_kwargs["osint_hint"] = osint_hint
-
-        cover_letter = self.llm.generate_cover_letter(
-            vacancy, slot, judge_report, facts, profile, **extra_kwargs
-        )
+        if selected_fact_ids is not None:
+            facts = [fact for fact in facts if fact.fact_id in selected_fact_ids]
+        cover_letter, evidence = _compose(vacancy, slot, judge_report, facts, profile, letter_style)
+        if selected_fact_ids is not None and {item.fact_id for item in evidence} != selected_fact_ids:
+            raise ValueError("Не все выбранные примеры подходят. Сверьте их с текущим разбором.")
         lint_result = self.linter.lint(cover_letter, vacancy, profile)
-
+        if not evidence:
+            lint_result.issues.append("NO_LETTER_EVIDENCE")
+            lint_result.passed = False
         return ApplicationDraft(
             vacancy_id=vacancy.vacancy_id,
             resume_id=slot.resume_id,
             cover_letter=cover_letter,
             lint_result=lint_result,
-            cited_fact_ids=cited_ids,
+            cited_fact_ids=[item.fact_id for item in evidence],
             proactive_chat_qa=judge_report.proactive_chat_gaps,
+            evidence=evidence,
+            letter_style=letter_style,
         )

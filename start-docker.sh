@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# One-click hardened Docker launcher for hh-agent v1.1.0 (Career OS Web UI + co-hosted MCP).
 set -euo pipefail
 cd "$(dirname "$0")"
+umask 077
 
 if [ ! -f .env ]; then
   cp .env.example .env
@@ -13,7 +13,7 @@ if ! grep -Eq '^HH_AGENT_MCP_TOKEN=.+' .env; then
   # Drop any empty assignment first
   grep -Ev '^[[:space:]]*HH_AGENT_MCP_TOKEN[[:space:]]*=[[:space:]]*$' .env > .env.tmp || true
   mv .env.tmp .env
-  printf 'HH_AGENT_MCP_TOKEN=%s\n' "$TOKEN" >> .env
+  printf '\nHH_AGENT_MCP_TOKEN=%s\n' "$TOKEN" >> .env
   echo "Generated random HH_AGENT_MCP_TOKEN and saved it in .env (value not printed)."
 fi
 

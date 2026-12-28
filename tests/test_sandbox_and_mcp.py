@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
+
+import pytest
 
 from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem
 from hh_agent.domain.models import ApplicationPolicy
@@ -99,3 +102,36 @@ def test_mcp_tool_registry_executes_all_tools() -> None:
 
     audit = registry.call_tool("audit_unified_profile", {})
     assert "findings" in audit
+
+def test_average_ndcg_accounts_for_ties_across_top_k_and_input_order() -> None:
+    profile = load_candidate_profile("data/fixtures/candidate_profile.example.json")
+    vacancy = vacancy_from_dict(load_json("data/fixtures/sandbox_dataset.json")[0]["vacancy"])
+    items = [
+        SandboxItem(replace(vacancy, vacancy_id=str(i)), outcome)
+        for i, outcome in enumerate(("invited", "considered", "irrelevant"))
+    ]
+    config = SandboxConfig("baseline", ApplicationPolicy(min_salary_rub=0), False, False)
+    evaluator = SandboxEvaluator(LocalHeuristicLLMProvider)
+    now = datetime(2026, 12, 26, 15, 0, tzinfo=UTC)
+    first = evaluator.evaluate_config(config, items, profile, k=1, now=now)
+    last = evaluator.evaluate_config(config, items[::-1], profile, k=1, now=now)
+    assert first.ndcg_at_k == 1 and last.ndcg_at_k == 0
+    assert first.tie_averaged_ndcg == last.tie_averaged_ndcg == round((3 + 1 + 0) / 3 / 3, 4)
+    assert first.ranked_count == 3
+    with pytest.raises(ValueError, match="positive"):
+        evaluator.evaluate_config(config, items, profile, k=0)
+    with pytest.raises(ValueError, match="Duplicate"):
+        evaluator.evaluate_config(config, items + items, profile)
+    with pytest.raises(ValueError, match="ground_truth"):
+        evaluator.evaluate_config(config, [SandboxItem(vacancy, "pending")], profile)
+
+
+def test_explain_compares_stages_on_the_same_multidomain_dataset(capsys):
+    from hh_agent.interfaces.cli import main
+
+    assert main(["eval-sandbox", "--dataset", "data/fixtures/sandbox_multidomain.json", "--explain"]) == 0
+    rows = [line.split("|") for line in capsys.readouterr().out.splitlines() if line.startswith("+ ")]
+    assert len(rows) == 5
+    before, scored, queue = rows[-3:]
+    assert int(before[1]) == int(scored[1]) > int(queue[1])
+    assert float(before[3]) > float(scored[3]) > float(scored[2])

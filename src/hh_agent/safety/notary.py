@@ -1,4 +1,4 @@
-"""Независимый fail-closed нотариус пакета откликов (KonkovDV/SynAPS-RepairFlow + KonkovDV/AeroBIM).
+"""Независимая проверка пакета откликов.
 
 ИНВАРИАНТ ИЗОЛЯЦИИ: модуль не импортирует код слоя `hh_agent.application.*`.
 Консультативные (`advisory=True`) находки никогда не влияют на `outcome` и `passed` (`OFF == ON`).
@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
 from hh_agent.domain.errors import SecurityViolationError
+from hh_agent.domain.letter import render_letter
 from hh_agent.domain.models import (
     ApplicationDraft,
     ApplicationPolicy,
@@ -22,6 +24,32 @@ from hh_agent.domain.models import (
 )
 
 from .prompt_guard import detect_prompt_injection, safe_slug
+
+
+def _citations_match(draft: ApplicationDraft, profile: CandidateProfile, vacancy: Vacancy) -> bool:
+    try:
+        slot = profile.get_slot(draft.resume_id)
+    except KeyError:
+        return False
+    counts = Counter(fact.fact_id for fact in profile.evidence_facts)
+    facts = {fact.fact_id: fact for fact in profile.facts_for_slot(slot)}
+    if len(draft.cited_fact_ids) != len(set(draft.cited_fact_ids)):
+        return False
+    if draft.cited_fact_ids != [item.fact_id for item in draft.evidence]:
+        return False
+    for item in draft.evidence:
+        source = facts.get(item.fact_id)
+        if not source or counts[item.fact_id] != 1:
+            return False
+        if (
+            not source.exact_claim.strip()
+            or source.exact_claim != item.exact_claim
+            or source.personal_role != item.personal_role
+            or source.verification_status.value != item.verification_status
+            or source.category in {"conditions", "education"}
+        ):
+            return False
+    return draft.cover_letter == render_letter(vacancy, profile, draft.evidence, draft.letter_style)
 
 
 class NotaryOutcome(str, Enum):
@@ -58,7 +86,7 @@ def compute_package_outcome(
     intake_blocked: bool,
     hitl_requires_review: bool,
 ) -> NotaryOutcome:
-    """Строгий приоритет AeroBIM ADR-001: нарушение > блок > ревью > предупреждения > PASS."""
+    """Приоритет по ADR-001: нарушение > блок > ревью > предупреждения > PASS."""
     if error_count > 0:
         return NotaryOutcome.FAILED
     if intake_blocked:
@@ -141,7 +169,7 @@ def verify_application_package(
                 )
             )
 
-        if (v.has_test and policy.pause_on_test) or (v.response_url and policy.pause_on_external_url):
+        if v.has_test or v.response_url:
             hitl_required = True
             violations.append(
                 NotaryViolation(
@@ -242,7 +270,18 @@ def verify_application_package(
                         )
                     )
 
-    # 5. Считаем вердикт ДО добавления advisory-заметок (гарантия OFF == ON из AeroBIM ADR-001)
+            if profile is not None and vac is not None and not _citations_match(draft, profile, vac):
+                violations.append(
+                    NotaryViolation(
+                        code="LETTER_EVIDENCE_MISMATCH",
+                        severity="error",
+                        target_id=draft.vacancy_id,
+                        message="Цитаты и личная роль расходятся с выбранным резюме или текстом письма.",
+                        suggested_relaxation="Проверьте исходные записи и заново подготовьте письмо.",
+                    )
+                )
+
+    # Консультативные замечания не меняют вердикт (ADR-001).
     error_count = sum(1 for v in violations if v.severity == "error" and not v.advisory)
     warning_count = sum(1 for v in violations if v.severity == "warning" and not v.advisory)
     outcome = compute_package_outcome(

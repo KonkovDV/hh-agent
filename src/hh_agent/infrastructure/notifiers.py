@@ -235,7 +235,7 @@ class TelegramInteractiveBot:
     """Интерактивный long-polling бот для администратора (`admin_chat_id`).
 
     Поддерживает команды `/start`, `/help`, `/stats`, `/queue`, `/profile`,
-    `/approve <vacancy_id>`, `/reject <vacancy_id>` и пересылку постов вакансий / ссылок hh.ru.
+    `/approve <id>`, `/sent <id>`, `/reject <id>` и пересылку постов вакансий / ссылок hh.ru.
     """
 
     def __init__(self, notifier: TelegramNotifier, hh_client: Any | None = None) -> None:
@@ -265,14 +265,14 @@ class TelegramInteractiveBot:
         if text.startswith(("/start", "/help")):
             return (
                 "hh-agent HITL Bot активен.\n"
-                "Команды: /stats, /queue, /profile, /approve <id>, /reject <id>.\n"
+                "Команды: /stats, /queue, /profile, /approve <id>, /sent <id>, /reject <id>.\n"
                 "Или перешлите текст вакансии / ссылку https://hh.ru/vacancy/<id>."
             )
         if text.startswith("/stats"):
             stats = repo.get_funnel_stats()
             return f"Воронка hh-agent:\n{json.dumps(stats.get('by_state', {}), ensure_ascii=False, indent=2)}"
         if text.startswith("/queue"):
-            items = [r for r in repo.list_applications() if r.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}]
+            items = [r for r in repo.list_applications() if r.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED, ApplicationState.PAUSED_HUMAN_ACTION}]
             if not items:
                 return "Очередь ревью пуста."
             lines = [f"- [{r.vacancy_id}] {r.state.value} (J={r.judge_score or 0:.2f})" for r in items[:15]]
@@ -280,18 +280,21 @@ class TelegramInteractiveBot:
         if text.startswith("/profile"):
             slots = [f"- {s.resume_id}: {s.title} (visible={s.visible_to_all})" for s in profile.resume_slots]
             return f"Профиль {profile.city}, опыт {profile.total_years_experience:g} лет:\n" + "\n".join(slots)
-        if text.startswith("/approve "):
+        if text.startswith(("/approve ", "/sent ")):
             if not self.notifier._is_authorized_sender(chat, from_user, require_private=True):
-                return "Команды /approve и /reject разрешены только в личном чате с администратором."
+                return "Команды /approve, /sent и /reject разрешены только в личном чате с администратором."
             vid = text.split(None, 1)[1].strip()
             try:
-                approved_rec = pipeline.approve_and_submit(vid)
-                return f"Отклик {vid} переведён в {approved_rec.state.value}."
+                if text.startswith("/sent "):
+                    submitted = pipeline.confirm_submitted(vid)
+                    return f"Отправка {vid} зафиксирована ({submitted.state.value})."
+                pipeline.approve_draft(vid, profile=profile)
+                return f"Черновик {vid} одобрен. После ручной отправки на hh.ru введите /sent {vid}."
             except Exception as exc:
-                return f"Не удалось одобрить {vid}: {exc}"
+                return f"Не удалось обновить {vid}: {exc}"
         if text.startswith("/reject "):
             if not self.notifier._is_authorized_sender(chat, from_user, require_private=True):
-                return "Команды /approve и /reject разрешены только в личном чате с администратором."
+                return "Команды /approve, /sent и /reject разрешены только в личном чате с администратором."
             from hh_agent.domain.state_machine import ApplicationStateMachine
 
             vid = text.split(None, 1)[1].strip()

@@ -2,13 +2,13 @@
 title: "12. Интеграция внешних ИИ-агентов через MCP"
 doc_id: "12"
 status: active
-version: "1.4.1"
-last_updated: "2026-12-27"
+version: "1.6.0"
+last_updated: "2026-12-28"
 ---
 
 [← Карта документов](README.md) · [README](../README.md) · [← 11](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) · [13 →](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)
 
-# 12. Интеграция внешних ИИ-агентов через MCP (`v0.10.0`, актуально `v1.4.1`)
+# 12. Интеграция внешних ИИ-агентов через MCP
 
 Документ описывает подключение любых внешних MCP-совместимых хостов и агентов (`Claude Desktop`, `Cursor`, `VS Code Copilot`, `Antigravity`, `Codex`, `Gemini CLI`, `LangGraph`/`CrewAI`, собственные Python/TS-клиенты) к `hh-agent` через протокол **Model Context Protocol** (`2025-11-25`, обратная совместимость с `2025-06-18`, `2025-03-26`, `2024-11-05`) на чистом Python 3.12+ stdlib.
 
@@ -49,7 +49,9 @@ sequenceDiagram
    - уведомления получают `HTTP 202 Accepted`; проверка `Host` (`421` против DNS-rebinding), `Origin` (`403`), Unicode-safe `safe_equal_str()` для Bearer-токена и таймаут чтения `15.0s`.
 3. **Stdio ↔ Streamable HTTP мост (`hh-agent mcp-bridge`)** — [`src/hh_agent/interfaces/mcp_bridge.py`](../src/hh_agent/interfaces/mcp_bridge.py):
    - позволяет подключать Antigravity, Claude Desktop, Cursor и VS Code к живому Docker `/mcp` **без хранения Bearer-токена в JSON-конфиге**;
-   - читает `HH_AGENT_MCP_TOKEN` из окружения или `.env` (`encoding="utf-8-sig"`, поддержка UTF-8 BOM), автоматически переинициализирует сессию при `HTTP 404` и закрывает её через `DELETE /mcp` на `EOF`.
+   - сначала читает `HH_AGENT_MCP_TOKEN` из указанного `.env` (UTF-8 с возможным BOM), затем ищет в окружении. После `HTTP 404` восстанавливает сессию, при завершении ввода закрывает её через `DELETE /mcp`.
+
+Вне loopback указывайте конечный HTTPS-адрес. Мост отклоняет перенаправления. Общий [обработчик stdio](../src/hh_agent/interfaces/mcp_framing.py) поддерживает JSON по строкам и кадры с `Content-Length`. Максимальный размер сообщения составляет 16 МиБ. Размер указывается в байтах UTF-8. Если поток оборвался посередине кадра или заголовки размера противоречат друг другу, подключение нужно открыть заново.
 
 ## 2. Граница безопасности
 
@@ -65,7 +67,7 @@ sequenceDiagram
 |---|---|---|
 | `hh-agent://profile/summary` | `application/json` | Хэш `candidate_id`, город, стаж, верификация Госуслуг, метаданные слотов, число фактов |
 | `hh-agent://policy/current` | `application/json` | Активные guard-флаги, лимиты, пороги, `ru_cloud_only`, TTL |
-| `hh-agent://a2a/agent-card` | `application/json` | A2A Agent Card + W3C VC 2.0 Claim Bundle |
+| `hh-agent://a2a/agent-card` | `application/json` | Карточка агента и число фактов по типам источников. Тексты и идентификаторы фактов не передаются. Подписи издателя нет. |
 | `hh-agent://funnel/stats` | `application/json` | Статистика воронки из SQLite (`configured: false`, если БД не задана) |
 | `hh-agent://kanban/board` | `application/json` | Снимок 5 колонок канбан-доски и SLA-напоминаний |
 | `hh-agent://governance/limits` | `text/markdown` | Границы комплаенса и список `not_checked` (`LIMITS.md`) |

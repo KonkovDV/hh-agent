@@ -13,6 +13,7 @@ from hh_agent.domain.models import (
     JudgeReport,
     ResumeSlot,
     Vacancy,
+    VacancyRequirement,
     Verdict,
     VerificationLevel,
 )
@@ -86,6 +87,24 @@ def _trim_to_words(text: str, max_words: int = 50) -> str:
     return " ".join(words[: max_words - 1]) + "…"
 
 
+def evaluate_tenure(req: VacancyRequirement, profile: CandidateProfile) -> CriterionEvaluation:
+    """Порог общего стажа сравнивается с полем профиля. Цитата из проекта его не подтверждает."""
+    if req.min_years is None:
+        raise ValueError("Не указан порог стажа")
+    years = profile.total_years_experience
+    return CriterionEvaluation(
+        criterion_id=req.criterion_id,
+        criterion_text=req.text,
+        is_mandatory=req.is_mandatory,
+        is_cutoff=req.is_cutoff,
+        verdict=Verdict.YES if years >= req.min_years else Verdict.NO,
+        source="profile.total_years_experience",
+        cited_fact_ids=(),
+        verbatim_quote="",
+        reasoning=f"Общий стаж в годах по профилю — {years:g}. Требуется от {req.min_years:g}.",
+    )
+
+
 class MirrorHHJudge:
     """Моделирует нейроразбор откликов hh.ru и проводит самоаудит по рубрикам LLM-судьи."""
 
@@ -119,11 +138,12 @@ class MirrorHHJudge:
         proactive_chat_gaps: list[dict[str, str]] = []
 
         for req in requirements:
-            ev = self.llm.evaluate_criterion(req, facts, slot, profile)
+            ev = (evaluate_tenure(req, profile) if req.min_years is not None
+                  else self.llm.evaluate_criterion(req, facts, slot, profile))
             flags = list(ev.rubric_flags)
 
-            # 1. Рубрика PRECISION: yes/partially обязаны ссылаться на реальный факт и дословную цитату
-            if ev.verdict in {Verdict.YES, Verdict.PARTIALLY}:
+            # Для качественных требований нужны идентификатор и цитата из одной записи.
+            if req.min_years is None and ev.verdict in {Verdict.YES, Verdict.PARTIALLY}:
                 if not ev.cited_fact_ids or not ev.verbatim_quote.strip():
                     flags.append("PRECISION_UNGROUNDED_QUOTE")
                     ev.verdict = Verdict.NO
@@ -131,28 +151,35 @@ class MirrorHHJudge:
                     ev.reasoning = f"{ev.reasoning} [аудит precision: снято без цитаты]".strip()
                 else:
                     quote_norm = " ".join(ev.verbatim_quote.lower().split())
-                    valid_quote = False
-                    for fid in ev.cited_fact_ids:
-                        fact = fact_map.get(fid) or all_fact_map.get(fid)
-                        if fact and quote_norm in " ".join(fact.exact_claim.lower().split()):
-                            valid_quote = True
-                            break
-                    if not valid_quote:
+                    matching = [
+                        all_fact_map[fid] for fid in ev.cited_fact_ids
+                        if fid in all_fact_map and quote_norm in " ".join(all_fact_map[fid].exact_claim.lower().split())
+                    ]
+                    ev.cited_fact_ids = tuple(f.fact_id for f in matching)
+                    if not matching:
                         flags.append("PRECISION_UNGROUNDED_QUOTE")
                         ev.verdict = Verdict.NO
                         ev.verbatim_quote = ""
                         ev.reasoning = f"{ev.reasoning} [аудит precision: цитата не найдена дословно]".strip()
-                    elif req.required_skills and not quote_names_criterion(
-                        req.required_skills,
-                        ev.verbatim_quote,
-                        KNOWN_TECH_TERMS,
-                        SYNONYM_MAP,
+                    elif req.required_skills and (
+                        not quote_names_criterion(req.required_skills, ev.verbatim_quote, KNOWN_TECH_TERMS, SYNONYM_MAP)
+                        or any(
+                            fact.exact_claim != ev.verbatim_quote and not quote_names_criterion(
+                                req.required_skills, fact.exact_claim, KNOWN_TECH_TERMS, SYNONYM_MAP,
+                                max_quote_chars=len(fact.exact_claim),
+                            )
+                            for fact in matching
+                        )
                     ):
-                        # OWASP LLM01/LLM05 (KonkovDV/fsp-talent skills.py): цитата обязана сама называть тех-навык
+                        # Короткая цитата могла потерять отрицание, например «не работал с ...».
                         flags.append("LLM01_QUOTE_DOES_NOT_NAME_SKILL")
                         ev.verdict = Verdict.NO
                         ev.verbatim_quote = ""
                         ev.reasoning = f"{ev.reasoning} [аудит LLM01: цитата не называет требуемый навык]".strip()
+
+            if ev.verdict == Verdict.NO:
+                ev.cited_fact_ids = ()
+                ev.verbatim_quote = ""
 
             # 2. Рубрика CLASSIFICATION: слабые глаголы без сильного глагола действия
             if ev.verdict == Verdict.YES and ev.verbatim_quote:

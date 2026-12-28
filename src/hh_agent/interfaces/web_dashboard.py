@@ -1,22 +1,11 @@
-"""Локальный Web Control Center для hh-agent v1.6.0 (Career OS, чистый Python 3.12+ stdlib).
-
-Объединяет в одном процессе и одной SQLite WAL БД:
-- защищённый UI (6 вкладок: Mission & Queue, Kanban & Funnel, Multi-Source Ingest,
-  Twin/ATS/Recourse, Interview Prep & Chat, Profile/Import/System);
-- строгий CSP без inline `<script>`, безопасные DOM API (без `innerHTML`), проверку `Host`
-  (защита от DNS-rebinding), `Origin`, CSRF-токен `X-HH-Agent-CSRF` (Unicode-safe `compare_digest`),
-  fail-closed Bearer для не-loopback привязки и браузерную разблокировку токеном через `sessionStorage`;
-- двухфазный HITL (`AWAITING_APPROVAL -> APPROVED -> SUBMITTED`) и совмещённый MCP-сервер (`POST/DELETE /mcp`).
-"""
+"""Локальная панель управления, API для работы с откликами и сервер MCP."""
 
 from __future__ import annotations
 
-import argparse
 import dataclasses
 import hashlib
 import html
 import json
-import os
 import re
 import secrets
 import sys
@@ -42,7 +31,7 @@ from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.employer_osint import EmployerOSINTEngine
+from hh_agent.application.draft_review import review_draft
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
@@ -71,6 +60,7 @@ from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import (
+    DraftChangedError,
     HHAgentError,
     IllegalStateTransitionError,
     MandateError,
@@ -88,11 +78,10 @@ from hh_agent.domain.models import (
 )
 from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateMachine
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
-from hh_agent.infrastructure.loaders import load_candidate_profile, load_policy, load_vacancies
+from hh_agent.infrastructure.loaders import load_vacancies
 from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
     import_resume_text_to_profile,
-    load_dotenv_file,
     load_runtime_settings,
     save_profile_json,
 )
@@ -179,6 +168,18 @@ h3{margin:0 0 6px;font-size:15px}
 .col{background:var(--alt);border:1px solid var(--border);border-radius:9px;padding:10px}
 .col-item{background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:8px;margin-top:6px;font-size:12px}
 .reminders{margin-bottom:12px}
+.letter{font-family:var(--sans);font-size:14px;line-height:1.55;max-height:none;overflow-wrap:anywhere}
+.review{border-block:1px solid var(--border);margin:12px 0;padding:10px 0;overflow-wrap:anywhere}
+.review summary{cursor:pointer;font-weight:650;color:var(--accent)}
+.review li{margin-top:10px}
+.review label{display:flex;align-items:baseline;gap:9px;font-size:14px;color:var(--ink);cursor:pointer}
+.review input{width:auto;accent-color:var(--accent)}
+.review ol{list-style:none;padding-left:0}
+.review p{margin:4px 0}
+.review ul{padding-left:22px}
+.note{color:var(--muted);font-size:13px}
+button:disabled{opacity:.55;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .mb{margin-bottom:12px}
 """
 
@@ -296,6 +297,67 @@ _DASHBOARD_JS: Final = """(() => {
     });
   }
 
+  const sourceLabels = {
+    self_declared: "Со слов кандидата", github_public: "Публичный проект на GitHub",
+    hh_test: "Тест hh.ru", etk_verified: "Электронная трудовая книжка",
+    gosuslugi_skill: "Навык на Госуслугах"
+  };
+
+  function renderReview(card, review, onChange) {
+    if (review.status !== "ready") {
+      const reason = review.status === "profile_changed" ? "В профиле изменились источники." :
+        review.status === "changed" ? "Текст и сохранённый разбор расходятся." : "Для этого письма нет разбора.";
+      card.appendChild(el("p", "warn", reason + " Обновите черновик перед одобрением."));
+      return;
+    }
+    if (review.below_threshold) {
+      card.appendChild(el("p", "warn", "Оценка ниже текущего порога отбора. Пересмотрите требования вакансии."));
+    }
+    const detail = el("details", "review");
+    detail.appendChild(el("summary", "", "Факты в письме · " + review.evidence.length +
+      "   /   Вопросы для проверки · " + review.gaps.length));
+    detail.appendChild(el("p", "note", "Источники указаны в профиле. Сервис не проверял их у работодателя или на площадке."));
+    const facts = el("ol");
+    if (review.evidence.length > 1) {
+      detail.appendChild(el("p", "", "Снимите отметку, чтобы убрать пример из письма. Затем сохраните выбор."));
+    }
+    review.evidence.forEach((fact) => {
+      const entry = el("li");
+      const label = el("label");
+      if (review.evidence.length > 1) {
+        const check = el("input");
+        check.type = "checkbox";
+        check.checked = true;
+        check.value = fact.fact_id;
+        check.addEventListener("change", () => {
+          const kept = Array.from(facts.querySelectorAll("input:checked"), (node) => node.value);
+          onChange(kept.length === review.evidence.length ? null : kept);
+        });
+        label.appendChild(check);
+      }
+      label.appendChild(el("strong", "", fact.criteria.join(" · ")));
+      entry.appendChild(label);
+      entry.appendChild(el("p", "", fact.exact_claim));
+      entry.appendChild(el("p", "note", fact.personal_role || "Личная роль не указана. Уточните свой вклад."));
+      entry.appendChild(el("span", "meta", (sourceLabels[fact.verification_status] || "Метка профиля") + " · " + fact.fact_id));
+      facts.appendChild(entry);
+    });
+    detail.appendChild(facts);
+    if (review.gaps.length) {
+      detail.appendChild(el("h3", "", "Что уточнить до отклика"));
+      const gaps = el("ul");
+      review.gaps.forEach((gap) => {
+        const entry = el("li");
+        const status = gap.verdict === "partially" ? "Есть смежный опыт" : "Пример не найден";
+        entry.appendChild(el("span", "chip warn", status));
+        entry.appendChild(el("span", "", " " + gap.criterion_text + (gap.is_mandatory ? " (обязательно)" : "")));
+        gaps.appendChild(entry);
+      });
+      detail.appendChild(gaps);
+    }
+    card.appendChild(detail);
+  }
+
   function renderQueue(state) {
     const remBox = document.getElementById("reminders-box");
     remBox.textContent = "";
@@ -316,50 +378,68 @@ _DASHBOARD_JS: Final = """(() => {
     box.textContent = "";
     const items = state.review_items || [];
     if (!items.length) {
-      box.appendChild(el("div", "card", "Очередь ревью пуста. Нажмите «Загрузить демо-кейсы» выше или добавьте вакансию во вкладке Multi-Source Ingest."));
+      box.appendChild(el("div", "card", "Пока нет черновиков. Откройте «Вакансии» и вставьте описание позиции."));
       return;
     }
     items.forEach((it) => {
       const card = el("div", "card");
       const employer = it.employer_name ? " · " + it.employer_name : "";
-      card.appendChild(el("h3", "", it.vacancy_id + " — " + (it.title || it.employer_id) + employer));
-      const styleInfo = it.letter_style ? " · style=" + it.letter_style : "";
-      const charsInfo = it.cover_letter ? " · " + it.cover_letter.length + " симв." : "";
-      card.appendChild(el("div", "meta", it.state + " · slot=" + (it.resume_id || "-") + styleInfo + " · T1=" + (it.tier1_score ?? "-") + " · Judge=" + (it.judge_score ?? "-") + charsInfo));
+      card.appendChild(el("h3", "", (it.title || it.vacancy_id) + employer));
+      const stage = { AWAITING_APPROVAL: "На проверке", APPROVED: "Одобрено", PAUSED_HUMAN_ACTION: "Нужно ваше решение" };
+      const score = it.judge_score == null ? "" : " · Локальная оценка " + Math.round(it.judge_score * 100) + " из 100";
+      const format = { concise_star: "Короткое письмо", osint_problem_fit: "С вопросом о задаче", direct_tech_bullets: "Примеры из резюме" };
+      const style = it.cover_letter ? " · " + (format[it.letter_style] || "Письмо") : "";
+      card.appendChild(el("div", "note", stage[it.state] + style + score + " · " + it.vacancy_id));
       if (it.pause_reason) card.appendChild(el("div", "chip warn", it.pause_reason));
-      if (it.cover_letter) card.appendChild(el("pre", "", it.cover_letter));
+      if (it.cover_letter) {
+        card.appendChild(el("pre", "letter", it.cover_letter));
+        if (it.cover_letter.includes("[Ваше имя]")) {
+          card.appendChild(el("p", "warn", "Перед отправкой замените подпись «[Ваше имя]»."));
+        }
+      }
       const row = el("div", "row");
+      const bCopy = el("button", "sm", "Копировать письмо");
       if (it.state === "AWAITING_APPROVAL") {
         const bDraft = el("button", "primary", "Одобрить черновик");
+        bDraft.disabled = it.review.status !== "ready";
         bDraft.addEventListener("click", async () => {
+          bDraft.disabled = true;
           try {
-            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", { approve_only: true });
-            setStatus("Черновик одобрен (квота не списана): " + r.vacancy_id + " -> " + r.state, "ok");
+            await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", { revision: it.review.revision });
+            setStatus("Черновик одобрен. Подтвердите отправку после отклика на hh.ru.", "ok");
             await refresh();
-          } catch (e) { setStatus("Ошибка одобрения: " + e.message, "err"); }
+          } catch (e) { setStatus(e.message, "err"); bDraft.disabled = false; }
         });
         row.appendChild(bDraft);
-        const bRedraft = el("button", "sm", "Перегенерировать");
+        const bRedraft = el("button", "sm", "Обновить черновик");
+        let selected = null;
+        renderReview(card, it.review, (kept) => {
+          selected = kept;
+          bDraft.disabled = kept !== null;
+          bCopy.disabled = kept !== null;
+          bRedraft.disabled = kept !== null && kept.length === 0;
+          bRedraft.textContent = kept === null ? "Обновить черновик" :
+            kept.length ? "Сохранить выбор" : "Выберите хотя бы один пример";
+        });
         bRedraft.addEventListener("click", async () => {
           try {
-            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/redraft", {});
-            setStatus("Черновик перегенерирован: " + r.vacancy_id + " (" + (r.letter_style || "-") + ")", "ok");
+            bRedraft.disabled = true;
+            bDraft.disabled = true;
+            const request = selected === null ? { revision: it.review.revision, reselect_slot: it.review.status === "profile_changed" } :
+              { fact_ids: selected, revision: it.review.revision };
+            await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/redraft", request);
+            setStatus("Черновик обновлён. Сверьте факты перед одобрением.", "ok");
             await refresh();
-          } catch (e) { setStatus("Ошибка перегенерации: " + e.message, "err"); }
+          } catch (e) {
+            setStatus(e.message, "err");
+            bRedraft.disabled = false;
+            bDraft.disabled = it.review.status !== "ready" || selected !== null;
+          }
         });
         row.appendChild(bRedraft);
-        const bSent = el("button", "sm", "Подтвердить отправку на hh.ru");
-        bSent.addEventListener("click", async () => {
-          try {
-            const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/approve", {});
-            setStatus("Отправка подтверждена: " + r.vacancy_id + " -> " + r.state, "ok");
-            await refresh();
-          } catch (e) { setStatus("Ошибка подтверждения: " + e.message, "err"); }
-        });
-        row.appendChild(bSent);
       }
       if (it.state === "APPROVED") {
-        const bConf = el("button", "primary", "Подтверждаю: отправил на hh.ru");
+        const bConf = el("button", "primary", "Я отправил отклик на hh.ru");
         bConf.addEventListener("click", async () => {
           try {
             const r = await apiPost("/api/applications/" + encodeURIComponent(it.vacancy_id) + "/confirm-sent", {});
@@ -370,7 +450,7 @@ _DASHBOARD_JS: Final = """(() => {
         row.appendChild(bConf);
       }
       if (it.cover_letter) {
-        const bCopy = el("button", "sm", "Копировать письмо");
+        bCopy.disabled = it.state === "AWAITING_APPROVAL" && it.review.status !== "ready";
         bCopy.addEventListener("click", async () => {
           try {
             await navigator.clipboard.writeText(it.cover_letter);
@@ -381,21 +461,21 @@ _DASHBOARD_JS: Final = """(() => {
         });
         row.appendChild(bCopy);
       }
-      if (it.hh_url && it.hh_url.startsWith("https://hh.ru/")) {
+      if (it.hh_url && it.hh_url.startsWith("https://hh.ru/vacancy/") && /^[0-9]+$/.test(it.vacancy_id)) {
         const aHh = el("a", "btn", "hh.ru");
         aHh.href = it.hh_url;
         aHh.target = "_blank";
         aHh.rel = "noopener noreferrer";
         row.appendChild(aHh);
       }
-      const bTwin = el("button", "sm", "Twin + Recourse");
+      const bTwin = el("button", "sm", "Сверить с резюме");
       bTwin.addEventListener("click", () => runTwinAndRecourse(it.vacancy_id));
       row.appendChild(bTwin);
-      const bPrep = el("button", "sm", "Prep Pack");
+      const bPrep = el("button", "sm", "Подготовка к интервью");
       bPrep.addEventListener("click", () => runPrepPack(it.vacancy_id));
       row.appendChild(bPrep);
-      const bHtml = el("button", "sm", "ATS HTML");
-      bHtml.addEventListener("click", () => openProtectedBlob("/api/resume-html/" + encodeURIComponent(it.vacancy_id), "resume_" + it.vacancy_id + ".html", false));
+      const bHtml = el("button", "sm", "Открыть резюме");
+      bHtml.addEventListener("click", () => openProtectedBlob(resumeUrl("html", it.vacancy_id), "resume_" + it.vacancy_id + ".html", false));
       row.appendChild(bHtml);
       const bRej = el("button", "sm", "Отклонить");
       bRej.addEventListener("click", async () => {
@@ -474,10 +554,10 @@ _DASHBOARD_JS: Final = """(() => {
     const box = document.getElementById("profile-view");
     box.textContent = "";
     const info = el("div", "card");
-    info.appendChild(el("h3", "", "Сводка Career OS (v" + state.version + ")"));
+    info.appendChild(el("h3", "", "Состояние системы (v" + state.version + ")"));
     info.appendChild(el("pre", "", JSON.stringify({
       profile_meta: state.profile_meta,
-      db_path: state.db_path,
+      db_name: state.db_name,
       mcp_enabled: state.mcp_enabled,
       integrity: state.integrity,
       slots: state.slots,
@@ -504,7 +584,7 @@ _DASHBOARD_JS: Final = """(() => {
       box.textContent = "";
       const items = data.items || [];
       if (!items.length) {
-        box.appendChild(el("div", "meta", "Память разъяснений (Svod loop) пока пуста."));
+        box.appendChild(el("div", "meta", "Пока нет сохранённых ответов."));
         return;
       }
       items.forEach((c) => {
@@ -526,14 +606,45 @@ _DASHBOARD_JS: Final = """(() => {
     } catch (_) { /* handled in refresh */ }
   }
 
+  function resumeUrl(format, vid) {
+    const scope = document.getElementById("resume-contacts").value;
+    return "/api/resume-" + format + "/" + encodeURIComponent(vid) + "?channels=" + encodeURIComponent(scope);
+  }
+
+  function renderEvidence(report) {
+    const box = document.getElementById("resume-evidence");
+    box.replaceChildren();
+    box.appendChild(el("h3", "", "Факты в резюме для " + report.vacancy_id));
+    box.appendChild(el("p", "meta", "Источник указан в профиле. Программа не запрашивает подтверждение у работодателя или сервиса."));
+    const sources = {
+      self_declared: "Со слов кандидата", hh_test: "Тест hh.ru", github_public: "GitHub",
+      etk_verified: "Электронная трудовая книжка", gosuslugi_skill: "Госуслуги"
+    };
+    const facts = report.evidence || [];
+    if (!facts.length) box.appendChild(el("p", "warn", "В резюме нет фактов опыта. Дополните профиль."));
+    for (const fact of facts) {
+      const item = el("div", "col-item");
+      item.appendChild(el("div", "", fact.exact_claim));
+      const source = sources[fact.verification_status] || "Источник не указан";
+      item.appendChild(el("div", "meta", fact.fact_id + " · " + source));
+      if (fact.matched_skills) item.appendChild(el("div", "meta", "Совпадения — " + fact.matched_skills));
+      box.appendChild(item);
+    }
+    const missing = report.ats_score.missing_keywords || [];
+    if (missing.length) box.appendChild(el("p", "warn", "Нет совпадений в тексте — " + missing.join(", ")));
+  }
+
   async function runTwinAndRecourse(vid) {
     switchTab("twin");
     document.getElementById("twin-vac-id").value = vid;
     try {
+      document.getElementById("resume-evidence").replaceChildren();
+      document.getElementById("twin-out").textContent = "";
       const twin = await apiPost("/api/analyze/twin", { vacancy_id: vid });
+      renderEvidence(twin);
       const rec = await apiPost("/api/recourse", { vacancy_id: vid, target_score: 0.75 });
       document.getElementById("twin-out").textContent = JSON.stringify({ twin_and_ats: twin, recourse: rec }, null, 2);
-      setStatus("Twin + ATS + Recourse готовы для " + vid, "ok");
+      setStatus("Готов разбор вакансии " + vid, "ok");
     } catch (e) {
       setStatus("Ошибка анализа: " + e.message, "err");
     }
@@ -596,7 +707,8 @@ _DASHBOARD_JS: Final = """(() => {
   });
 
   async function seedDemo() {
-    setStatus("Загрузка демонстрационных фикстур...", "ok");
+    if (!window.confirm("Добавить учебные вакансии в текущую базу? Для отдельной демобазы запустите scripts/launch.py --demo.")) return;
+    setStatus("Загружаю учебные вакансии…", "ok");
     try {
       const res = await apiPost("/api/demo/seed", {});
       document.getElementById("plan-out").textContent = JSON.stringify(res, null, 2);
@@ -621,7 +733,7 @@ _DASHBOARD_JS: Final = """(() => {
     try {
       const res = await apiPost("/api/scorecard", {});
       document.getElementById("plan-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("A–F Scorecard готов (" + res.count + " вакансий)", "ok");
+      setStatus("Сравнение готово (" + res.count + " вакансий)", "ok");
     } catch (e) { setStatus("Ошибка scorecard: " + e.message, "err"); }
   });
 
@@ -716,15 +828,15 @@ _DASHBOARD_JS: Final = """(() => {
   });
   document.getElementById("btn-open-ats").addEventListener("click", () => {
     const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
-    if (vid) openProtectedBlob("/api/resume-html/" + encodeURIComponent(vid), "resume_" + vid + ".html", false);
+    if (vid) openProtectedBlob(resumeUrl("html", vid), "resume_" + vid + ".html", false);
   });
   document.getElementById("btn-dl-tex").addEventListener("click", () => {
     const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
-    if (vid) openProtectedBlob("/api/resume-tex/" + encodeURIComponent(vid), "resume_" + vid + ".tex", true);
+    if (vid) openProtectedBlob(resumeUrl("tex", vid), "resume_" + vid + ".tex", true);
   });
   document.getElementById("btn-dl-jr").addEventListener("click", () => {
     const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
-    if (vid) openProtectedBlob("/api/resume-json/" + encodeURIComponent(vid), "resume_" + vid + ".json", true);
+    if (vid) openProtectedBlob(resumeUrl("json", vid), "resume_" + vid + ".json", true);
   });
 
   document.getElementById("btn-run-prep").addEventListener("click", () => {
@@ -764,7 +876,7 @@ _DASHBOARD_JS: Final = """(() => {
       document.getElementById("clr-a").value = "";
       await loadClarifications();
       await refresh();
-      setStatus("Разъяснение сохранено (Svod loop)", "ok");
+      setStatus("Ответ сохранён", "ok");
     } catch (e) { setStatus("Ошибка сохранения: " + e.message, "err"); }
   });
 
@@ -776,7 +888,7 @@ _DASHBOARD_JS: Final = """(() => {
         persist: true,
       });
       document.getElementById("imp-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("Профиль обновлён без фабрикации (слотов=" + res.slots_count + ", фактов=" + res.facts_count + ")", "ok");
+      setStatus("Профиль сохранён (резюме=" + res.slots_count + ", фактов=" + res.facts_count + ")", "ok");
       await refresh();
     } catch (e) { setStatus("Ошибка импорта профиля: " + e.message, "err"); }
   });
@@ -818,17 +930,17 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<meta name="hh-csrf" content="{esc_csrf}">'
-        f"<title>hh-agent v{__version__} — Personal Career OS</title>"
+        f"<title>hh-agent v{__version__} — Вакансии и отклики</title>"
         '<link rel="stylesheet" href="/styles.css"></head><body>'
         "<header>"
         f'<div class="brand">hh-agent v{__version__} <span class="chip ok">{mcp_note}</span></div>'
         '<nav class="tabs">'
-        '<button type="button" class="tab active" data-tab="queue">Mission &amp; Queue</button>'
-        '<button type="button" class="tab" data-tab="kanban">Kanban &amp; Funnel</button>'
-        '<button type="button" class="tab" data-tab="ingest">Multi-Source Ingest</button>'
-        '<button type="button" class="tab" data-tab="twin">Twin, ATS &amp; Recourse</button>'
-        '<button type="button" class="tab" data-tab="prep">Interview Prep &amp; Chat</button>'
-        '<button type="button" class="tab" data-tab="profile">Profile, Import &amp; System</button>'
+        '<button type="button" class="tab active" data-tab="queue">Очередь</button>'
+        '<button type="button" class="tab" data-tab="kanban">Отклики</button>'
+        '<button type="button" class="tab" data-tab="ingest">Вакансии</button>'
+        '<button type="button" class="tab" data-tab="twin">Резюме</button>'
+        '<button type="button" class="tab" data-tab="prep">Собеседование</button>'
+        '<button type="button" class="tab" data-tab="profile">Профиль</button>'
         "</nav>"
         '<div class="row"><button type="button" id="refresh-btn">Обновить</button>'
         '<button type="button" id="theme-btn">Тема</button></div>'
@@ -840,16 +952,16 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div class="row"><input id="bearer-input" type="password" placeholder="Bearer token">'
         '<button type="button" class="primary" id="btn-save-token">Войти</button>'
         '<button type="button" id="btn-clear-token">Очистить</button></div></div>'
-        '<div id="status-bar" class="status-bar">Career OS готова (HITL, Zero-Fabrication, OFF == ON).</div>'
+        '<div id="status-bar" class="status-bar">Проверьте профиль, добавьте вакансию и сверьте черновик перед отправкой.</div>'
         # Tab 1: Mission & Queue
         '<section id="panel-queue" class="panel active">'
-        '<h2>Mission Control &amp; очередь HITL-ревью</h2>'
+        '<h2>Черновики и задачи</h2>'
         '<div class="card mb"><div class="grid">'
         '<div><h3>Быстрый запуск</h3><div class="row">'
-        '<button type="button" class="primary" id="btn-demo-seed">Загрузить демо-кейсы</button>'
-        '<button type="button" id="btn-plan-day">План дня (Precision-First)</button>'
-        '<button type="button" id="btn-scorecard">A–F Scorecard</button>'
-        '<button type="button" id="btn-career-gap">Карьерный гэп</button></div></div>'
+        '<button type="button" class="primary" id="btn-demo-seed">Добавить учебные вакансии</button>'
+        '<button type="button" id="btn-plan-day">План дня</button>'
+        '<button type="button" id="btn-scorecard">Сравнить вакансии</button>'
+        '<button type="button" id="btn-career-gap">Недостающие навыки</button></div></div>'
         '<div><label for="plan-regime">Режим портфеля</label>'
         '<select id="plan-regime"><option value="core_precision">core_precision (10–25/день)</option>'
         '<option value="niche_sniper">niche_sniper (2–6/день)</option>'
@@ -860,14 +972,14 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<pre id="plan-out"></pre></div>'
         '<div id="reminders-box"></div><div id="queue-list" class="grid"></div></section>'
         # Tab 2: Kanban & Funnel
-        '<section id="panel-kanban" class="panel"><h2>Воронка, интерактивный канбан и пульс рынка</h2>'
+        '<section id="panel-kanban" class="panel"><h2>Мои отклики</h2>'
         '<div id="funnel-kpis" class="kpis"></div>'
         '<div class="card mb"><div class="row">'
-        '<button type="button" class="primary" id="btn-market-pulse">Market Pulse (30д) и квартили ЗП</button></div>'
+        '<button type="button" class="primary" id="btn-market-pulse">Динамика за 30 дней и зарплаты</button></div>'
         '<pre id="market-out"></pre></div>'
         '<div id="kanban-board" class="kanban"></div></section>'
         # Tab 3: Multi-Source Ingest
-        '<section id="panel-ingest" class="panel"><h2>Multi-Source Ingest</h2><div class="grid">'
+        '<section id="panel-ingest" class="panel"><h2>Добавить вакансию</h2><div class="grid">'
         '<div class="card"><h3>Вакансия с hh.ru из браузера (URL + Ctrl+C)</h3>'
         '<label for="jd-url">Ссылка hh.ru/vacancy/... (опционально)</label><input id="jd-url" placeholder="https://hh.ru/vacancy/123456789">'
         '<label for="jd-title">Должность (автоопределение, если пусто)</label><input id="jd-title" placeholder="Senior Python Backend">'
@@ -887,30 +999,34 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<label for="batch-text">Несколько вакансий через строку ---</label>'
         '<textarea id="batch-text" placeholder="Вакансия 1...&#10;---&#10;Вакансия 2..."></textarea>'
         '<div class="row"><button type="button" class="primary" id="btn-batch-ingest">Разобрать пакет (A–F)</button></div></div>'
-        '<div class="card"><h3>Поиск api.hh.ru (требует HH_ACCESS_TOKEN с 04.2026)</h3>'
+        '<div class="card"><h3>Поиск через API hh.ru (нужен разрешённый доступ)</h3>'
         '<label for="hh-query">Запрос</label><input id="hh-query" value="Python FastAPI">'
         '<label for="hh-area">area ID (1=Москва, 2=СПб)</label><input id="hh-area" value="1">'
         '<label for="hh-per-page">Вакансий за запрос</label><input id="hh-per-page" type="number" min="1" max="50" value="5">'
         '<label for="hh-hydrate">Догрузить полных карточек</label><input id="hh-hydrate" type="number" min="0" max="20" value="3">'
         '<div class="row"><button type="button" class="primary" id="btn-hh-live">Загрузить из api.hh.ru</button>'
-        '<button type="button" id="btn-demo-seed-2">Демо-фикстуры</button></div></div>'
+        '<button type="button" id="btn-demo-seed-2">Учебные вакансии</button></div></div>'
         '</div><pre id="ingest-out"></pre></section>'
         # Tab 4: Twin, ATS & Recourse
-        '<section id="panel-twin" class="panel"><h2>8-Reader Digital Twin, ATS и Actionable Recourse</h2>'
+        '<section id="panel-twin" class="panel"><h2>Сравнение резюме с вакансией</h2>'
         '<div class="card"><label for="twin-vac-select">Сохранённая вакансия</label><select id="twin-vac-select"></select>'
         '<label for="twin-vac-id">Или введите vacancy_id</label><input id="twin-vac-id" placeholder="id из очереди или ingest">'
-        '<div class="row"><button type="button" class="primary" id="btn-run-twin">Запустить Twin + ATS + Recourse</button>'
-        '<button type="button" id="btn-open-ats">Открыть ATS HTML</button>'
+        '<div class="row"><button type="button" class="primary" id="btn-run-twin">Сверить с резюме</button>'
+        '</div><label for="resume-contacts">Контакты в файлах резюме, включая экспорт из очереди</label>'
+        '<select id="resume-contacts"><option value="email">Только почта</option><option value="">Без контактов</option>'
+        '<option value="email,phone">Почта и телефон</option><option value="email,phone,telegram">Все контакты</option></select>'
+        '<div class="row"><button type="button" id="btn-open-ats">Открыть HTML</button>'
         '<button type="button" id="btn-dl-tex">Скачать LaTeX (.tex)</button>'
         '<button type="button" id="btn-dl-jr">Скачать JSON Resume</button></div></div>'
-        '<pre id="twin-out"></pre></section>'
+        '<div id="resume-evidence" aria-live="polite"></div>'
+        '<details><summary>Подробный расчёт и рекомендации</summary><pre id="twin-out"></pre></details></section>'
         # Tab 5: Interview Prep & Chat
-        '<section id="panel-prep" class="panel"><h2>Предварительная подготовка к интервью и Chat Co-Pilot</h2>'
+        '<section id="panel-prep" class="panel"><h2>Подготовка к собеседованию и ответы работодателю</h2>'
         '<div class="grid">'
         '<div class="card"><h3>Пакет подготовки (без live-подсказок)</h3>'
         '<label for="prep-vac-select">Сохранённая вакансия</label><select id="prep-vac-select"></select>'
         '<label for="prep-vac-id">Или vacancy_id</label><input id="prep-vac-id" placeholder="id вакансии">'
-        '<div class="row"><button type="button" class="primary" id="btn-run-prep">Собрать Prep Pack</button></div>'
+        '<div class="row"><button type="button" class="primary" id="btn-run-prep">Подготовить вопросы</button></div>'
         '<label for="mock-q-select">Вопрос для тренировки</label><select id="mock-q-select"></select>'
         '<label for="mock-answer">Ваш тренировочный ответ (STAR)</label>'
         '<textarea id="mock-answer" placeholder="Опишите ситуацию, ваши личные действия и результат с цифрами..."></textarea>'
@@ -919,28 +1035,28 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<label for="chat-vac-id">vacancy_id</label><input id="chat-vac-id" value="vac_chat">'
         '<label for="chat-q">Вопрос</label><input id="chat-q" placeholder="Расскажите про опыт с Docker и Python?">'
         '<div class="row"><button type="button" class="primary" id="btn-chat-draft">Подготовить черновик</button></div>'
-        '<h3>Память разъяснений (Svod loop)</h3>'
+        '<h3>Сохранённые ответы</h3>'
         '<label for="clr-q">Шаблон вопроса</label><input id="clr-q" placeholder="Готовы к гибриду?">'
         '<label for="clr-a">Ваш честный ответ</label><input id="clr-a" placeholder="Предпочитаю удалёнку, гибрид в Москве обсуждаем.">'
         '<div class="row"><button type="button" id="btn-add-clarify">Сохранить разъяснение</button></div>'
         '<div id="clarifications-list" class="grid-1"></div></div>'
         '</div><pre id="prep-out"></pre></section>'
         # Tab 6: Profile, Import & System
-        '<section id="panel-profile" class="panel"><h2>Профиль, Zero-Fabrication импорт и экспорт</h2>'
-        '<div class="card mb"><h3>Zero-Fabrication импорт своего резюме</h3>'
+        '<section id="panel-profile" class="panel"><h2>Профиль и настройки</h2>'
+        '<div class="card mb"><h3>Импорт резюме</h3>'
         '<label for="imp-format">Формат</label>'
         '<select id="imp-format"><option value="auto">auto (hh.ru JSON или MD/TXT)</option>'
         '<option value="json">hh.ru JSON</option><option value="text">Markdown / TXT</option></select>'
-        '<label for="imp-text">Вставьте текст или JSON резюме (сохраняется локально в volume)</label>'
+        '<label for="imp-text">Вставьте текст или JSON. Импорт заменит текущий локальный профиль.</label>'
         '<textarea id="imp-text" placeholder="# ФИО — Python Backend Developer&#10;Город: Москва&#10;Опыт: 4 года&#10;- Разработал сервис на FastAPI..."></textarea>'
-        '<div class="row"><button type="button" class="primary" id="btn-import-profile">Импортировать без фабрикации</button>'
+        '<div class="row"><button type="button" class="primary" id="btn-import-profile">Сохранить профиль</button>'
         '<button type="button" id="btn-export-csv">Скачать безопасный CSV</button>'
         '<button type="button" id="btn-export-sarif">Скачать SARIF 2.1.0</button></div>'
         '<pre id="imp-out"></pre></div>'
-        '<div class="card mb"><h3>Прозрачность LLM (152-ФЗ model_text preview)</h3>'
+        '<div class="card mb"><h3>Проверка маскировки контактов</h3>'
         '<label for="pp-text">Текст перед отправкой во внешнюю модель</label>'
         '<textarea id="pp-text" placeholder="Вставьте черновик письма или опыта с контактами..."></textarea>'
-        '<div class="row"><button type="button" class="primary" id="btn-prompt-preview">Показать очищенный model_text</button></div>'
+        '<div class="row"><button type="button" class="primary" id="btn-prompt-preview">Показать результат</button></div>'
         '<pre id="pp-out"></pre></div>'
         '<div id="profile-view" class="grid"></div></section>'
         '</main><script src="/app.js"></script></body></html>'
@@ -980,8 +1096,9 @@ class _DashboardRuntime:
         self.mcp_registry = MCPToolRegistry(policy=policy, profile=profile, db_path=self.db_path)
         self.csrf_token = secrets.token_hex(24)
 
-    def _build_pipeline(self, repo: SQLiteStateRepository) -> ApplicationPipeline:
-        llm = build_llm_provider(self.policy, self.settings, cache_repo=repo, provider_mode=self.llm_mode)
+    def _build_pipeline(self, repo: SQLiteStateRepository, *, demo: bool = False) -> ApplicationPipeline:
+        mode = "heuristic" if demo else self.llm_mode
+        llm = build_llm_provider(self.policy, self.settings, cache_repo=repo, provider_mode=mode)
         linter = AntiSlopLinter(self.policy)
         cooldown = ChallengeCooldown()
         pacer = PacingController(
@@ -1015,7 +1132,6 @@ class _DashboardRuntime:
             batch_limiter=BatchLimiter(self.policy.batch_size),
             work_window=WorkWindow(self.policy.work_window_start_hour, self.policy.work_window_end_hour),
             pacer=pacer,
-            osint_engine=EmployerOSINTEngine(),
             bandit_router=ThompsonSamplingRouter(),
             mandate_authority=self.mandate_authority,
             enable_notary_gate=True,
@@ -1053,6 +1169,7 @@ class _DashboardRuntime:
                             "tier1_score": rec.tier1_score,
                             "judge_score": rec.judge_score,
                             "cover_letter": rec.cover_letter,
+                            "review": review_draft(rec, self.profile),
                             "pause_reason": rec.pause_reason,
                         }
                     )
@@ -1381,63 +1498,36 @@ def _make_handler(
                     },
                 )
                 return
-            if path.startswith("/api/resume-tex/"):
+            resume = re.fullmatch(r"/api/resume-(tex|json|html)/(.+)", path)
+            if resume:
                 if not self._check_origin() or not self._check_auth():
                     return
-                qs = parse_qs(urlsplit(self.path).query)
-                ch_raw = qs.get("channels", [""])[0]
-                ch_list = [c.strip() for c in ch_raw.split(",") if c.strip()] or None
-                vid = unquote(path[len("/api/resume-tex/") :]).strip()
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                channels = params["channels"][0].split(",") if "channels" in params else None
+                vid = unquote(resume[2]).strip()
                 with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                     vac = repo.get_vacancy(vid)
+                    profile = runtime.profile
                 if vac is None:
                     self._send_json(404, {"error": f"Vacancy not found: {vid}"})
                     return
-                pkg = ZeroFabricationResumeAdapter().adapt(vac, runtime.profile)
-                tex = export_adapted_resume_latex(pkg, runtime.profile, contact_channels=ch_list)
-                self._send_bytes(
-                    200,
-                    tex.encode("utf-8"),
-                    "application/x-tex; charset=utf-8",
-                    {"Content-Disposition": f'attachment; filename="resume_{safe_slug(vid, "id")}.tex"'},
-                )
-                return
-            if path.startswith("/api/resume-json/"):
-                if not self._check_origin() or not self._check_auth():
+                pkg = ZeroFabricationResumeAdapter().adapt(vac, profile, contact_channels=channels)
+                if resume[1] == "html":
+                    self._send_bytes(
+                        200,
+                        pkg.single_column_html.encode("utf-8"),
+                        "text/html; charset=utf-8",
+                        {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"},
+                    )
                     return
-                qs = parse_qs(urlsplit(self.path).query)
-                ch_raw = qs.get("channels", [""])[0]
-                ch_list = [c.strip() for c in ch_raw.split(",") if c.strip()] or None
-                vid = unquote(path[len("/api/resume-json/") :]).strip()
-                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                    vac = repo.get_vacancy(vid)
-                if vac is None:
-                    self._send_json(404, {"error": f"Vacancy not found: {vid}"})
-                    return
-                pkg = ZeroFabricationResumeAdapter().adapt(vac, runtime.profile)
-                jr = export_adapted_resume_json_resume(pkg, runtime.profile, contact_channels=ch_list)
-                self._send_json(
-                    200,
-                    jr,
-                    {"Content-Disposition": f'attachment; filename="resume_{safe_slug(vid, "id")}.json"'},
-                )
-                return
-            if path.startswith("/api/resume-html/"):
-                if not self._check_origin() or not self._check_auth():
-                    return
-                vid = unquote(path[len("/api/resume-html/") :]).strip()
-                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                    vac = repo.get_vacancy(vid)
-                if vac is None:
-                    self._send_json(404, {"error": f"Vacancy not found: {vid}"})
-                    return
-                pkg = ZeroFabricationResumeAdapter().adapt(vac, runtime.profile)
-                self._send_bytes(
-                    200,
-                    pkg.single_column_html.encode("utf-8"),
-                    "text/html; charset=utf-8",
-                    {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"},
-                )
+                filename = f"resume_{safe_slug(vid, 'id')}.{resume[1]}"
+                headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+                if resume[1] == "tex":
+                    tex = export_adapted_resume_latex(pkg, profile, contact_channels=channels)
+                    self._send_bytes(200, tex.encode("utf-8"), "application/x-tex; charset=utf-8", headers)
+                else:
+                    jr = export_adapted_resume_json_resume(pkg, profile, contact_channels=channels)
+                    self._send_json(200, jr, headers)
                 return
             self._send_json(404, {"error": "Not found"})
 
@@ -1492,7 +1582,7 @@ def _make_handler(
                     vac_file = _resolve_fixture_path("sample_vacancies_osint.json")
                     vacs = load_vacancies(vac_file)
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                        results = runtime._build_pipeline(repo).run_batch(vacs, runtime.profile)
+                        results = runtime._build_pipeline(repo, demo=True).run_batch(vacs, runtime.profile)
                     self._send_json(
                         200,
                         {
@@ -1753,22 +1843,17 @@ def _make_handler(
 
                 if path.startswith("/api/applications/") and path.endswith("/approve"):
                     vid = unquote(path[len("/api/applications/") : -len("/approve")]).strip()
-                    approve_only = bool(body.get("approve_only", False))
+                    if body.get("approve_only", True) is not True:
+                        self._send_json(400, {"error": "После ручной отправки используйте confirm-sent."})
+                        return
+                    revision = body.get("revision")
+                    if not isinstance(revision, str) or not revision:
+                        self._send_json(428, {"error": "Обновите очередь и передайте версию проверенного письма."})
+                        return
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
-                        rec = repo.get_application(vid)
-                        if rec is None or not rec.cover_letter:
-                            self._send_json(404, {"error": f"Draft not found for {vid}"})
-                            return
-                        mandate = runtime.mandate_authority.issue(
-                            vid,
-                            rec.resume_id or runtime.profile.resume_slots[0].resume_id,
-                            rec.cover_letter,
+                        updated = runtime._build_pipeline(repo).approve_draft(
+                            vid, profile=runtime.profile, expected_revision=revision,
                         )
-                        pipe = runtime._build_pipeline(repo)
-                        if approve_only:
-                            updated = pipe.approve_draft(vid, mandate=mandate)
-                        else:
-                            updated = pipe.approve_and_submit(vid, mandate=mandate)
                     self._send_json(200, {"vacancy_id": updated.vacancy_id, "state": updated.state.value})
                     return
 
@@ -1782,7 +1867,15 @@ def _make_handler(
                 if path.startswith("/api/applications/") and path.endswith("/redraft"):
                     vid = unquote(path[len("/api/applications/") : -len("/redraft")]).strip()
                     req_style = str(body.get("letter_style") or "").strip() or None
-                    reselect_slot = bool(body.get("reselect_slot", False))
+                    reselect_slot = body.get("reselect_slot", False)
+                    if not isinstance(reselect_slot, bool):
+                        raise ValueError("reselect_slot должен быть логическим значением.")
+                    selected = None
+                    if "fact_ids" in body:
+                        ids = body["fact_ids"]
+                        if not isinstance(ids, list) or not all(isinstance(fid, str) for fid in ids):
+                            raise ValueError("fact_ids должен быть списком идентификаторов.")
+                        selected = frozenset(ids)
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                         vac = repo.get_vacancy(vid)
                         if vac is None:
@@ -1793,6 +1886,8 @@ def _make_handler(
                             runtime.profile,
                             letter_style=req_style,
                             reselect_slot=reselect_slot,
+                            selected_fact_ids=selected,
+                            expected_revision=body.get("revision"),
                         )
                     self._send_json(
                         200,
@@ -1873,6 +1968,7 @@ def _make_handler(
                             "hh_twin": dataclasses.asdict(twin),
                             "ats_score": dataclasses.asdict(ats.ats_score),
                             "truth_grounded": ats.truth_grounded,
+                            "evidence": ats.tailored_bullets,
                             "interview_topics": len(prep.topic_map),
                             "salary_brief": dataclasses.asdict(prep.salary_brief),
                         },
@@ -1902,7 +1998,7 @@ def _make_handler(
                 self._send_json(404, {"error": "Resource not found"})
             except (MandateError, SecurityViolationError) as exc:
                 self._send_json(403, {"error": str(exc)})
-            except IllegalStateTransitionError as exc:
+            except (DraftChangedError, IllegalStateTransitionError) as exc:
                 self._send_json(409, {"error": str(exc)})
             except (ValueError, HHAgentError) as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -2009,46 +2105,7 @@ def serve_web_dashboard(
 
 
 def main_cli(argv: list[str] | None = None) -> int:
-    """Точка входа `hh-agent-web`."""
-    load_dotenv_file()
-    parser = argparse.ArgumentParser(prog="hh-agent-web", description="hh-agent Career OS Web Control Center")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--policy", default=os.environ.get("HH_AGENT_POLICY") or "config/config.example.toml")
-    parser.add_argument("--profile", default=os.environ.get("HH_AGENT_PROFILE") or "data/fixtures/candidate_profile.example.json")
-    parser.add_argument("--fallback-profile", default="data/fixtures/candidate_profile.example.json")
-    parser.add_argument("--db", default=os.environ.get("HH_AGENT_DB") or "outputs/hh_agent.db")
-    parser.add_argument("--review-dir", default="outputs/review_queue")
-    parser.add_argument("--with-mcp", action="store_true")
-    parser.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
-    parser.add_argument("--allowed-origin", action="append", default=[])
-    parser.add_argument("--allowed-host", action="append", default=[])
-    parser.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
-    parser.add_argument("--open-browser", action="store_true")
-    args = parser.parse_args(argv)
+    """Та же конфигурация и защита профиля, что у команды serve."""
+    from .cli import main
 
-    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
-    prof_src = args.profile if Path(args.profile).is_file() else args.fallback_profile
-    profile = load_candidate_profile(prof_src)
-    token = os.environ.get(args.auth_token_env) or None
-    serve_web_dashboard(
-        policy=policy,
-        profile=profile,
-        db_path=args.db,
-        review_dir=args.review_dir,
-        policy_path=args.policy,
-        profile_path=args.profile,
-        host=args.host,
-        port=args.port,
-        enable_mcp=args.with_mcp,
-        auth_token=token,
-        allowed_origins=tuple(args.allowed_origin),
-        allowed_hosts=tuple(args.allowed_host),
-        llm_mode=args.llm_mode,
-        open_browser=args.open_browser,
-    )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main_cli())
+    return main(["serve", *(sys.argv[1:] if argv is None else argv)])

@@ -7,27 +7,27 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
     />
-    <title>hh-agent v{{version}} — комплаентный Co-Pilot и цифровой двойник 8 читателей hh.ru</title>
+    <title>hh-agent — поиск вакансий и подготовка резюме</title>
     <meta
       name="description"
-      content="Комплаентный Python 3.12+ stdlib Co-Pilot для hh.ru: цифровой двойник 8 читателей, precision-first стратегия, zero-fabrication ATS-адаптация, {{mcp_tools_count}} MCP-инструмента, независимый нотариус OFF == ON."
+      content="Сопоставьте вакансию со своим опытом. Проверьте, на какие факты опирается резюме, отредактируйте письмо и отправьте отклик сами."
     />
     <meta name="color-scheme" content="light dark" />
     <link rel="canonical" href="https://konkovdv.github.io/hh-agent/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="hh-agent" />
-    <meta property="og:title" content="hh-agent — compliant Co-Pilot &amp; 8-reader digital twin for hh.ru" />
+    <meta property="og:title" content="hh-agent — a local job search assistant" />
     <meta
       property="og:description"
-      content="Zero runtime deps, precision-first portfolio, independent notary (OFF == ON), {{mcp_tools_count}} MCP tools, SARIF 2.1.0, and in-toto v1 receipts."
+      content="Compare a job description with your experience. Review the source of each résumé bullet, edit your cover letter and apply yourself."
     />
     <meta property="og:url" content="https://konkovdv.github.io/hh-agent/" />
     <meta property="og:image" content="https://konkovdv.github.io/hh-agent/assets/og-card.svg" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="hh-agent v{{version}} — hh.ru 8-reader digital twin" />
+    <meta name="twitter:title" content="hh-agent — a local job search assistant" />
     <meta
       name="twitter:description"
-      content="Python 3.12 stdlib MVP with interactive 8-reader simulator, zero-fabrication ATS scoring, and HITL mandates."
+      content="Compare a job description with your experience. Review the source of each résumé bullet, edit your cover letter and apply yourself."
     />
     <meta name="twitter:image" content="https://konkovdv.github.io/hh-agent/assets/og-card.svg" />
     <link rel="stylesheet" href="styles.css" />
@@ -65,16 +65,12 @@
           <div class="hero-grid">
             <div>
               <span class="eyebrow" data-i18n="eyebrow">Python 3.12+ stdlib · MIT · v{{version}}</span>
-              <h1 data-i18n="heroTitle">Комплаентный Co-Pilot для hh.ru и цифровой двойник 8 читателей</h1>
-              <p class="hero-lead" data-i18n="heroLead">
-                Моделирует двусторонний движок hh.ru (входящий Pull-поиск и исходящий Push-отклик), строит
-                precision-first портфель, переупаковывает резюме без фабрикации опыта и защищает каждое действие
-                независимым нотариусом OFF == ON и HITL-мандатом.
-              </p>
+              <h1 data-i18n="heroTitle">Поиск работы на hh.ru с проверкой фактов</h1>
+              <p class="hero-lead" data-i18n="heroLead">Сопоставьте вакансию со своим опытом. Проверьте, на какие факты опирается резюме, отредактируйте письмо и отправьте отклик сами.</p>
               <div class="cta-row">
                 <a class="btn btn-primary" href="https://github.com/KonkovDV/hh-agent" data-i18n="ctaRepo">Репозиторий GitHub</a>
-                <a class="btn" href="#simulator" data-i18n="ctaSim">8-Reader симулятор</a>
-                <a class="btn" href="demo/resume-ats.html" data-i18n="ctaAts">Живой ATS-отчёт</a>
+                <a class="btn" href="#simulator" data-i18n="ctaSim">Попробовать симулятор</a>
+                <a class="btn" href="demo/resume-ats.html" data-i18n="ctaAts">Пример резюме</a>
                 <a class="btn" href="demo/kanban-board.html" data-i18n="ctaKanban">Канбан-доска</a>
                 <a class="btn" href="https://github.com/KonkovDV/hh-agent/tree/main/docs" data-i18n="ctaDocs">Документация</a>
               </div>
@@ -94,7 +90,7 @@
           <div class="kpi-grid" aria-label="Сводные метрики коммита">
             <div class="kpi-box">
               <div class="kpi-val">{{tests_count}}</div>
-              <div class="kpi-lbl" data-i18n="kpiTests">автотестов в pytest (0 skips)</div>
+              <div class="kpi-lbl" data-i18n="kpiTests">тестовых функций в исходниках</div>
             </div>
             <div class="kpi-box">
               <div class="kpi-val">{{mcp_tools_count}}</div>
@@ -102,11 +98,11 @@
             </div>
             <div class="kpi-box">
               <div class="kpi-val">{{docs_count}}</div>
-              <div class="kpi-lbl" data-i18n="kpiDocs">архитектурных документов в docs/</div>
+              <div class="kpi-lbl" data-i18n="kpiDocs">документов в docs/</div>
             </div>
             <div class="kpi-box">
               <div class="kpi-val">{{sandbox_savings_pct}}%</div>
-              <div class="kpi-lbl" data-i18n="kpiSavings">экономия LLM-вызовов на фикстурах</div>
+              <div class="kpi-lbl" data-i18n="kpiSavings">доля учебных вакансий без вызова модели</div>
             </div>
           </div>
         </div>
@@ -115,11 +111,8 @@
       <section class="block" id="architecture">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="archTitle">Двусторонний движок hh.ru и контуры безопасности</h2>
-            <p data-i18n="archLead">
-              5 механизмов читают резюме во входящем поиске (Pull), а отклик проходит собственный Push-путь.
-              Провал одного жёсткого условия обнуляет весь Pull-канал (Zero-Link Collapse).
-            </p>
+            <h2 data-i18n="archTitle">Как устроена оценка резюме</h2>
+            <p data-i18n="archLead">Симулятор отдельно оценивает видимость в поиске и соответствие вакансии при отклике. Условия и веса заданы в проекте. Внутренние настройки hh.ru неизвестны.</p>
           </div>
           <div class="card diagram-wrap">
             <svg class="arch-svg" viewBox="0 0 880 250" role="img" aria-labelledby="arch-svg-title">
@@ -174,11 +167,8 @@
       <section class="block" id="simulator">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="simTitle">Интерактивный симулятор 8 читателей hh.ru</h2>
-            <p data-i18n="simLead">
-              Воспроизводит мультипликативную формулу P_push, P_pull и P_combined из hh_engine_twin.py.
-              Попробуйте скрыть резюме или включить cutoff-вето и посмотрите, какой рычаг даёт максимум прироста.
-            </p>
+            <h2 data-i18n="simTitle">Что меняет оценку</h2>
+            <p data-i18n="simLead">Измените город, видимость или дату обновления резюме. Значения на шкалах показывают результат модели. По ним нельзя предсказать приглашение.</p>
           </div>
           <div class="card">
             <div class="preset-row">
@@ -249,10 +239,8 @@
       <section class="block" id="cases">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="casesTitle">Живые прогоны цифрового двойника на фикстурах</h2>
-            <p data-i18n="casesLead">
-              Числа ниже вычислены напрямую модулем HH8ReaderDigitalTwin во время сборки этого сайта (синтетические фикстуры).
-            </p>
+            <h2 data-i18n="casesTitle">Два учебных примера</h2>
+            <p data-i18n="casesLead">Показатели рассчитаны на вымышленных вакансиях при сборке сайта.</p>
           </div>
           <div class="grid-2">
             <div class="card">
@@ -279,11 +267,8 @@
       <section class="block" id="strategy">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="stratTitle">Симуляция стратегий: precision-first против слепого спама</h2>
-            <p data-i18n="stratLead">
-              Таблица сгенерирована StrategySimulator (горизонт 60 дней, M_rel=18 релевантных вакансий/день).
-              Модельные параметры — не замеры живого найма.
-            </p>
+            <h2 data-i18n="stratTitle">Сравнение стратегий поиска</h2>
+            <p data-i18n="stratLead">Для расчёта взяты 60 дней и 18 подходящих вакансий в день. Все результаты получены в симуляторе.</p>
           </div>
           <div class="card table-wrap">
             <table>
@@ -316,23 +301,23 @@
       <section class="block" id="demos">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="demosTitle">Живые артефакты сборки коммита</h2>
-            <p data-i18n="demosLead">Каждый файл ниже создан реальным запуском модулей hh_agent при сборке GitHub Pages.</p>
+            <h2 data-i18n="demosTitle">Примеры документов и отчётов</h2>
+            <p data-i18n="demosLead">Все файлы ниже собраны из учебного профиля и вымышленных вакансий.</p>
           </div>
           <div class="grid-3">
             <div class="card demo-card">
-              <h3>ATS-резюме (/10)</h3>
-              <p>ZeroFabricationResumeAdapter: одноколоночный print-ready HTML для osint_fintech_fresh ({{ats_score_10}}/10).</p>
+              <h3>Резюме для печати</h3>
+              <p>Резюме из учебного профиля. Локальная оценка соответствия вакансии — {{ats_score_10}}/10.</p>
               <a class="btn btn-sm" href="demo/resume-ats.html">Открыть HTML</a>
             </div>
             <div class="card demo-card">
               <h3>Канбан-доска</h3>
-              <p>KanbanTrackerEngine: оффлайн XSS-безопасная доска из реального прогона ApplicationPipeline ({{kanban_cards}} карт).</p>
+              <p>Доска с результатами обработки учебных вакансий. Всего карточек — {{kanban_cards}}.</p>
               <a class="btn btn-sm" href="demo/kanban-board.html">Открыть доску</a>
             </div>
             <div class="card demo-card">
-              <h3>A2A Agent Card + VC 2.0</h3>
-              <p>Zero-PII карточка агента 2027 года и W3C VC 2.0 бандл с проверкой отсутствия ФИО/контактов.</p>
+              <h3>Карточка агента</h3>
+              <p>Пример карточки и неподписанного набора утверждений из учебного профиля.</p>
               <a class="btn btn-sm" href="demo/a2a-agent-card.json">Открыть JSON</a>
             </div>
             <div class="card demo-card">
@@ -357,18 +342,18 @@
       <section class="block" id="pillars">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="pillarsTitle">Восемь инженерных опор</h2>
-            <p data-i18n="pillarsLead">Ключевые механизмы безопасности, математики и комплаенса внутри hh-agent.</p>
+            <h2 data-i18n="pillarsTitle">Что проверяет программа</h2>
+            <p data-i18n="pillarsLead">У каждой проверки своя задача и свои ограничения.</p>
           </div>
           <div class="grid-4">
-            <div class="card pillar"><h3>1. 16-State ACID FSM</h3><p>Атомарные транзакции SQLite, verify-consistency и защита от split-brain.</p></div>
-            <div class="card pillar"><h3>2. Notary OFF == ON</h3><p>Изолированный safety/notary.py: LLM-слой не влияет на вердикт прохода.</p></div>
-            <div class="card pillar"><h3>3. JCS + Merkle + Mandate</h3><p>RFC 8785/6962 хэш-доказательства и HMAC-SHA256 мандаты с одноразовым nonce.</p></div>
-            <div class="card pillar"><h3>4. Zero-Fabrication ATS</h3><p>Строго переупаковка реальных EvidenceFact без придумывания навыков и цифр.</p></div>
-            <div class="card pillar"><h3>5. Dual Mirror Descent</h3><p>Онлайн-квотирование тиров, Actionable Recourse и сертификат монотонности Tier 1.</p></div>
-            <div class="card pillar"><h3>6. Calibration &amp; Bandit</h3><p>PAVA, Wilson CI, Split Conformal Abstention и Discounted Thompson Sampling.</p></div>
-            <div class="card pillar"><h3>7. 152-FZ &amp; OWASP</h3><p>PIIRedactor, OutputLeakGuard, SSRF/ru_cloud_only, CSV guard и crypto-shredding.</p></div>
-            <div class="card pillar"><h3>8. Open Standards</h3><p>{{mcp_tools_count}} MCP tools (stdio + HTTP, Resources, Prompts), A2A Card, W3C VC 2.0, SARIF 2.1.0, in-toto v1.</p></div>
+            <div class="card pillar"><h3>Отбор вакансий</h3><p>Зарплата, регион, формат работы и список исключений проверяются до подготовки письма.</p></div>
+            <div class="card pillar"><h3>Происхождение опыта</h3><p>Для каждой фразы в разделе опыта можно найти исходную запись в профиле.</p></div>
+            <div class="card pillar"><h3>Выбор контактов</h3><p>В HTML, LaTeX и JSON можно оставить только выбранные каналы связи.</p></div>
+            <div class="card pillar"><h3>Независимая проверка</h3><p>Советы не меняют решение проверяющего модуля для одного и того же пакета.</p></div>
+            <div class="card pillar"><h3>Одобрение</h3><p>Черновик одобряется отдельно от подтверждения ручной отправки.</p></div>
+            <div class="card pillar"><h3>Журнал</h3><p>Состояния откликов сверяются с историей переходов в SQLite.</p></div>
+            <div class="card pillar"><h3>Ограничения площадки</h3><p>CAPTCHA, тесты и внешние формы требуют ручного действия.</p></div>
+            <div class="card pillar"><h3>Доступ к аналитике</h3><p>Через MCP доступны {{mcp_tools_count}} инструмента для чтения и расчётов.</p></div>
           </div>
         </div>
       </section>
@@ -377,7 +362,7 @@
         <div class="container">
           <div class="section-head">
             <h2 data-i18n="qsTitle">Быстрый старт</h2>
-            <p data-i18n="qsLead">Нулевые обязательные runtime-зависимости. Работает на Windows, Linux и macOS.</p>
+            <p data-i18n="qsLead">Запустите одну команду из корня проекта с Python 3.12 или новее. Учебная панель откроется по адресу http://127.0.0.1:8787/.</p>
           </div>
           <div class="card">
             <div class="tab-bar" role="tablist">
@@ -388,29 +373,14 @@
             </div>
             <div class="code-wrap">
               <button type="button" class="copy-btn" id="copy-btn" data-i18n="copy">Копировать</button>
-              <pre id="code-ps"><code>.\start.ps1 -SeedDemo
-# Или вручную:
-python -m pip install -e ".[dev]"
-hh-agent init
-hh-agent doctor --live --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
-hh-agent serve --with-mcp --open-browser --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db</code></pre>
-              <pre id="code-bash" class="hidden"><code>./start.sh
-# Или вручную:
-python3.12 -m pip install -e ".[dev]"
-hh-agent init
-hh-agent doctor --live --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
-hh-agent serve --with-mcp --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db</code></pre>
-              <pre id="code-mcp" class="hidden"><code>hh-agent serve --with-mcp --host 127.0.0.1 --port 8787
-hh-agent-mcp --transport stdio
-hh-agent-mcp --transport http --host 127.0.0.1 --port 8765
-hh-agent mcp-config --client claude-desktop
-# MCP 2025-11-25: {{mcp_tools_count}} read-only tools, 6 Zero-PII resources, 4 prompts</code></pre>
-              <pre id="code-docker" class="hidden"><code># Автогенерация HH_AGENT_MCP_TOKEN в .env + сборка + --wait (healthy)
+              <pre id="code-ps"><code>.\start.bat -SeedDemo</code></pre>
+              <pre id="code-bash" class="hidden"><code>./start.sh --demo</code></pre>
+              <pre id="code-mcp" class="hidden"><code>python -m pip install -e . --no-deps
+hh-agent mcp-serve --transport stdio</code></pre>
+              <pre id="code-docker" class="hidden"><code># Windows
 .\start-docker.ps1
-# Linux / macOS:
-./start-docker.sh
-# Разовый CLI внутри того же volume:
-docker compose -f deploy/docker-compose.yml --profile cli run --rm hh-agent doctor</code></pre>
+# Linux / macOS
+./start-docker.sh</code></pre>
             </div>
           </div>
         </div>
@@ -419,8 +389,8 @@ docker compose -f deploy/docker-compose.yml --profile cli run --rm hh-agent doct
       <section class="block" id="scope">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="scopeTitle">Границы доказательности и комплаенс</h2>
-            <p data-i18n="scopeLead">Проект фиксирует только проверяемое локально и в CI ({{claims_count}} утверждений в CLAIMS_REGISTRY.md).</p>
+            <h2 data-i18n="scopeTitle">Возможности и ограничения</h2>
+            <p data-i18n="scopeLead">Исходный код и тесты перечислены в реестре проверок.</p>
           </div>
           <div class="card table-wrap">
             <table>

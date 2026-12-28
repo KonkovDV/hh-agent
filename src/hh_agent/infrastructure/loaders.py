@@ -99,8 +99,9 @@ def _flatten_toml_policy(data: dict[str, Any]) -> dict[str, Any]:
             mapping[key] = limits[key]
     if "work_window" in limits:
         ww = limits["work_window"]
-        if isinstance(ww, (list, tuple)) and len(ww) == 2:
-            mapping["work_window_start_hour"], mapping["work_window_end_hour"] = ww[0], ww[1]
+        if not isinstance(ww, list) or len(ww) != 2 or not all(type(h) is int for h in ww):
+            raise ConfigValidationError("limits.work_window должен содержать два целых часа")
+        mapping["work_window_start_hour"], mapping["work_window_end_hour"] = ww
     if "min_score" in auto:
         mapping["auto_min_score"] = auto["min_score"]
     if "min_tier1_score" in scoring:
@@ -133,6 +134,8 @@ def _flatten_toml_policy(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_policy(policy: ApplicationPolicy) -> None:
+    if not policy.pause_on_test or not policy.pause_on_external_url:
+        raise ConfigValidationError("Тесты и внешние ссылки требуют ручной проверки. Оба флага pause_on_* должны быть true")
     if not (1 <= policy.max_daily_applications <= 200):
         raise ConfigValidationError("max_daily_applications должен быть в диапазоне 1..200")
     if policy.max_hourly_applications < 1:
@@ -178,9 +181,17 @@ def load_policy(path: str | Path) -> ApplicationPolicy:
     else:
         data = load_json(p)
 
+    if not isinstance(data, dict):
+        raise ConfigValidationError("Политика должна быть объектом")
     unknown = set(data.keys()) - _KNOWN_POLICY_KEYS
     if unknown:
         raise ConfigValidationError(f"Неизвестные ключи политики: {', '.join(sorted(unknown))}")
+
+    def _flag(key: str, default: bool) -> bool:
+        value = data.get(key, default)
+        if not isinstance(value, bool):
+            raise ConfigValidationError(f"{key} должен быть true или false без кавычек")
+        return value
 
     def _pair_float(key: str, default: tuple[float, float]) -> tuple[float, float]:
         val = data.get(key, default)
@@ -196,8 +207,8 @@ def load_policy(path: str | Path) -> ApplicationPolicy:
 
     policy = ApplicationPolicy(
         mode=ExecutionMode(data.get("mode", ExecutionMode.APPROVAL.value)),
-        enable_real_apply=bool(data.get("enable_real_apply", False)),
-        auto_apply_enabled=bool(data.get("auto_apply_enabled", False)),
+        enable_real_apply=_flag("enable_real_apply", False),
+        auto_apply_enabled=_flag("auto_apply_enabled", False),
         auto_min_score=float(data.get("auto_min_score", 0.85)),
         min_tier1_score=float(data.get("min_tier1_score", 0.35)),
         strong_fit_threshold=float(data.get("strong_fit_threshold", 0.75)),
@@ -212,13 +223,13 @@ def load_policy(path: str | Path) -> ApplicationPolicy:
         seen_filtered_ttl_days=int(data.get("seen_filtered_ttl_days", 7)),
         min_salary_rub=int(data.get("min_salary_rub", 160000)),
         allowed_work_formats=tuple(data.get("allowed_work_formats", ("remote", "hybrid", "office"))),
-        require_city_match_for_onsite=bool(data.get("require_city_match_for_onsite", True)),
+        require_city_match_for_onsite=_flag("require_city_match_for_onsite", True),
         blacklisted_employers=tuple(data.get("blacklisted_employers", ())),
         exclude_regexes=tuple(data.get("exclude_regexes", ())),
         include_regexes=tuple(data.get("include_regexes", ())),
-        require_hitl_approval=bool(data.get("require_hitl_approval", True)),
-        pause_on_test=bool(data.get("pause_on_test", True)),
-        pause_on_external_url=bool(data.get("pause_on_external_url", True)),
+        require_hitl_approval=_flag("require_hitl_approval", True),
+        pause_on_test=_flag("pause_on_test", True),
+        pause_on_external_url=_flag("pause_on_external_url", True),
         cover_letter_min_chars=int(data.get("cover_letter_min_chars", 250)),
         cover_letter_max_chars=int(data.get("cover_letter_max_chars", 1100)),
         max_jd_ngram_overlap=float(data.get("max_jd_ngram_overlap", 0.28)),
@@ -233,11 +244,11 @@ def load_policy(path: str | Path) -> ApplicationPolicy:
         pacing_rest_after_applies=_pair_int("pacing_rest_after_applies", (10, 12)),
         pacing_rest_seconds=_pair_float("pacing_rest_seconds", (180.0, 300.0)),
         timezone_offset_hours=int(data.get("timezone_offset_hours", 3)),
-        ru_cloud_only=bool(data.get("ru_cloud_only", True)),
-        allow_private_llm_url=bool(data.get("allow_private_llm_url", True)),
+        ru_cloud_only=_flag("ru_cloud_only", True),
+        allow_private_llm_url=_flag("allow_private_llm_url", True),
         data_retention_days=int(data.get("data_retention_days", 14)),
         ghost_job_max_age_days=int(data.get("ghost_job_max_age_days", 30)),
-        enable_palermo_veto=bool(data.get("enable_palermo_veto", True)),
+        enable_palermo_veto=_flag("enable_palermo_veto", True),
     )
     validate_policy(policy)
     return policy

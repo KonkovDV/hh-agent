@@ -1,5 +1,4 @@
-# Конфигурация hh-agent v1.4.1 (безопасные дефолты)
-# Реальная отправка выключена, пока явно не включены оба guard-флага в [app].
+# Локальные настройки. Карточки откликов требуют ручной отправки.
 
 [app]
 mode = "approval"               # dry_run | approval | auto
@@ -10,7 +9,7 @@ pause_on_test = true
 pause_on_external_url = true
 
 [limits]
-max_daily_applications = 25     # строгий precision-first бюджет (лимит hh ~200/24ч)
+max_daily_applications = 25     # лимит откликов за последние 24 часа
 max_hourly_applications = 5
 batch_size = 12                 # размер пачки за один цикл
 work_window = [9, 21]           # рабочие часы (локальное время)
@@ -73,10 +72,8 @@ bot_token_env = "TG_BOT_TOKEN"
 admin_chat_id_env = "TG_ADMIN_CHAT_ID"
 
 [hh]
-# Только честный документированный HH-User-Agent (без спуфинга мобильных приложений)
-user_agent = "hh-agent/1.4.1 (contact: local-user@example.invalid)"
-token_file = "~/.config/hh-agent/token.json"
-db_path = "outputs/demo.db"
+# При необходимости укажите контакт для официального API в user_agent.
+db_path = "outputs/hh_agent.db"
 
 [resume]
 bump_interval_hours = 4

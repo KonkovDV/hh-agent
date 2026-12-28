@@ -33,6 +33,7 @@ from hh_agent.domain.models import (
     VerificationLevel,
     utc_now,
 )
+from hh_agent.domain.ports import LLMProviderPort
 from hh_agent.domain.profile_rules import (
     find_metric_conflicts,
     find_missing_salary_slot_ids,
@@ -40,6 +41,7 @@ from hh_agent.domain.profile_rules import (
     has_multi_role_title,
 )
 
+from .local_heuristics import LocalHeuristicLLMProvider
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE, MirrorHHJudge
 from .nlp_guard import extract_positive_tech_terms
 from .scoring import (
@@ -597,12 +599,14 @@ class HH8ReaderDigitalTwin:
         tier1_scorer: Tier1HybridScorer | None = None,
         citation_auditor: CitationAtomicityAuditor | None = None,
         deep_search_sim: ReverseDeepSearchSimulator | None = None,
+        llm: LLMProviderPort | None = None,
     ) -> None:
         self.policy = policy or ApplicationPolicy()
         self._selector = slot_selector or ResumeSlotSelector(self.policy.dilution_penalty_weight)
         self._tier1 = tier1_scorer or Tier1HybridScorer()
         self._citation_auditor = citation_auditor or CitationAtomicityAuditor()
         self._deep_search_sim = deep_search_sim or ReverseDeepSearchSimulator()
+        self._llm = llm if llm is not None else LocalHeuristicLLMProvider()
 
     def evaluate(
         self,
@@ -623,9 +627,7 @@ class HH8ReaderDigitalTwin:
         age_days = max(0.0, (ref - chosen_slot.updated_at).total_seconds() / 86400.0)
 
         if judge_report is None:
-            from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
-
-            judge_report = MirrorHHJudge(LocalHeuristicLLMProvider(), self.policy).evaluate(
+            judge_report = MirrorHHJudge(self._llm, self.policy).evaluate(
                 vacancy, chosen_slot, profile
             )
 
@@ -949,6 +951,8 @@ class HH8ReaderDigitalTwin:
         matched_ids: list[str] = []
 
         for ev in slot_variants:
+            if not ev.start_date:
+                continue
             start = _parse_ym_date(ev.start_date, today)
             end = _parse_ym_date(ev.end_date, today)
             all_intervals.append((start, end))

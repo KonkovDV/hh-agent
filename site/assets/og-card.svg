@@ -8,17 +8,17 @@
   <rect width="1200" height="630" fill="url(#grid)" opacity="0.65"/>
   <rect x="64" y="64" width="1072" height="502" rx="20" fill="#11192c" stroke="#263554" stroke-width="2"/>
   <rect x="112" y="120" width="220" height="36" rx="18" fill="#0f4c81"/>
-  <text x="222" y="144" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">PYTHON 3.12 · MIT · v1.4.1</text>
+  <text x="222" y="144" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">PYTHON 3.12+ · MIT</text>
   <text x="112" y="242" font-family="system-ui, -apple-system, sans-serif" font-size="68" font-weight="800" fill="#f8fafc">hh-agent</text>
-  <text x="112" y="302" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="500" fill="#93c5fd">Compliant Co-Pilot &amp; 8-Reader Digital Twin for hh.ru</text>
-  <text x="112" y="362" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#cbd5e1">Zero runtime deps · Precision-first portfolio · Notary OFF == ON</text>
-  <text x="112" y="398" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#cbd5e1">Career OS · FSP Talent SOTA · LaTeX/JSON Resume · 24 MCP tools</text>
+  <text x="112" y="302" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="500" fill="#93c5fd">A local job search assistant for hh.ru</text>
+  <text x="112" y="362" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#cbd5e1">Match job requirements to experience from your profile</text>
+  <text x="112" y="398" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#cbd5e1">Review each draft and track your applications</text>
   <rect x="112" y="454" width="210" height="58" rx="10" fill="#18233c" stroke="#3b4f78"/>
-  <text x="217" y="490" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#86efac" text-anchor="middle">Pull: 5 waves</text>
+  <text x="217" y="490" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#86efac" text-anchor="middle">Job matching</text>
   <rect x="344" y="454" width="220" height="58" rx="10" fill="#18233c" stroke="#3b4f78"/>
-  <text x="454" y="490" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#60a5fa" text-anchor="middle">Push: ML+Judge</text>
+  <text x="454" y="490" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#60a5fa" text-anchor="middle">Résumé review</text>
   <rect x="586" y="454" width="230" height="58" rx="10" fill="#18233c" stroke="#3b4f78"/>
-  <text x="701" y="490" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#fdba74" text-anchor="middle">HITL Mandate</text>
+  <text x="701" y="490" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#fdba74" text-anchor="middle">Manual approval</text>
   <circle cx="1010" cy="240" r="64" fill="#0f4c81"/>
   <path d="M976 206h16v28h28v-28h16v68h-16v-26h-28v26h-16z" fill="#ffffff"/>
   <circle cx="1062" cy="188" r="22" fill="#10b981"/>

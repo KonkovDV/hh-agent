@@ -1,15 +1,17 @@
-"""ApplicationPipeline: оркестратор полного жизненного цикла отклика с SOTA Safety Harness."""
+"""Подготовка, проверка, одобрение и учёт откликов."""
 
 from __future__ import annotations
 
 import dataclasses
-import json
 import secrets
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from hh_agent.domain.errors import (
+    DraftChangedError,
     HumanInterventionRequired,
     IllegalStateTransitionError,
     MandateError,
@@ -25,7 +27,6 @@ from hh_agent.domain.models import (
     ExecutionMode,
     FitBucket,
     JudgeReport,
-    StateEvent,
     Vacancy,
     utc_now,
 )
@@ -46,6 +47,7 @@ from hh_agent.safety import (
 
 from .bandit import ThompsonSamplingRouter
 from .cover_letter import CoverLetterGenerator
+from .draft_review import review_draft, serialize_report
 from .employer_osint import EmployerGroupResolver, EmployerOSINTEngine
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
@@ -213,38 +215,16 @@ class ApplicationPipeline:
         draft: ApplicationDraft,
         report: JudgeReport,
         ref_now: datetime,
-        manual_approval: bool = False,
     ) -> PipelineItemResult:
         ts = ref_now.timestamp()
-
-        if not self.policy.enable_real_apply:
-            _, artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
-            record.review_artifact_path = artifact_path
-            cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-            self._record_transition(
-                record,
-                ApplicationState.AWAITING_APPROVAL,
-                "REAL_APPLY_GUARD_OFF",
-                now=ref_now,
-                cooldown=(vacancy.employer_id, vacancy.vacancy_id, cd_until, "AWAITING_APPROVAL_EMPLOYER_GUARD"),
-            )
-            if self.holding_resolver is not None:
-                hkey = self.holding_resolver.resolve_holding(vacancy.employer_id, vacancy.employer_name)
-                if hkey != vacancy.employer_id:
-                    self.repository.set_employer_cooldown(
-                        hkey, vacancy.vacancy_id, cd_until, reason="AWAITING_APPROVAL_EMPLOYER_GUARD"
-                    )
-            return PipelineItemResult(
-                vacancy_id=vacancy.vacancy_id,
-                title=vacancy.title,
-                employer_name=vacancy.employer_name,
-                state=record.state,
-                resume_id=draft.resume_id,
-                tier1_score=record.tier1_score,
-                judge_score=report.deterministic_score,
-                reason="REAL_APPLY_GUARD_OFF",
-                artifact_path=artifact_path,
-            )
+        if not (
+            self.policy.mode is ExecutionMode.AUTO
+            and self.policy.enable_real_apply
+            and self.policy.auto_apply_enabled
+            and report.deterministic_score >= self.policy.auto_min_score
+            and not getattr(self.submitter, "requires_manual_submission", False)
+        ):
+            raise HumanInterventionRequired("AUTO_GUARDS_OFF", vacancy_id=vacancy.vacancy_id)
 
         tz = timezone(timedelta(hours=self.policy.timezone_offset_hours))
         if self.work_window is not None and not self.work_window.contains(ref_now.astimezone(tz)):
@@ -305,7 +285,8 @@ class ApplicationPipeline:
         self._record_transition(
             record,
             ApplicationState.APPROVED,
-            "HUMAN_APPROVED" if manual_approval else "AUTO_APPROVED_BY_POLICY",
+            "AUTO_APPROVED_BY_POLICY",
+            now=ref_now,
         )
 
         try:
@@ -414,12 +395,6 @@ class ApplicationPipeline:
             reason=record.pause_reason or report.bucket.value,
             artifact_path=record.review_artifact_path,
         )
-
-    def _effective_mode(self) -> ExecutionMode:
-        # Обратная совместимость: если старые конфиги явно передали require_hitl_approval=False без смены mode
-        if not self.policy.require_hitl_approval and self.policy.mode is ExecutionMode.APPROVAL:
-            return ExecutionMode.AUTO
-        return self.policy.mode
 
     def process_vacancy(
         self,
@@ -546,34 +521,8 @@ class ApplicationPipeline:
         record.judge_score = report.deterministic_score
         record.fit_bucket = report.bucket
         record.cutoff_failed = report.cutoff_failed
-        record.report_json = json.dumps(
-            {
-                "deterministic_score": report.deterministic_score,
-                "mandatory_pass_ratio": report.mandatory_pass_ratio,
-                "cutoff_failed": report.cutoff_failed,
-                "bucket": report.bucket.value,
-                "rubric_warnings": report.rubric_warnings,
-                "not_checked": report.not_checked,
-                "verification_lift": report.verification_lift,
-                "summary_50_words": report.summary_50_words,
-                "slot_candidates": slot_selection.candidates,
-                "evaluations": [
-                    {
-                        "criterion_id": e.criterion_id,
-                        "criterion_text": e.criterion_text,
-                        "verdict": e.verdict.value,
-                        "cited_fact_ids": list(e.cited_fact_ids),
-                        "verbatim_quote": e.verbatim_quote,
-                        "rubric_flags": list(e.rubric_flags),
-                    }
-                    for e in report.evaluations
-                ],
-                "proactive_chat_gaps": report.proactive_chat_gaps,
-            },
-            ensure_ascii=False,
-        )
-
         if report.cutoff_failed or report.bucket == FitBucket.SKIP:
+            record.report_json = serialize_report(report, slot_selection.candidates, profile)
             reason = "CUTOFF_VETO" if report.cutoff_failed else f"JUDGE_SKIP ({report.deterministic_score:.2f})"
             self._record_transition(record, ApplicationState.JUDGE_REJECTED, reason)
             self.repository.mark_seen(
@@ -590,14 +539,7 @@ class ApplicationPipeline:
                 reason=reason,
             )
 
-        # 5. Cover Letter (OSINT + Thompson Sampling при подключении) + Anti-Slop Linter (6 проверок)
-        osint_hint: str | None = None
-        if self.osint_engine is not None:
-            dossier = self.osint_engine.analyze(
-                vacancy, batch_vacancies or [vacancy], now=ref_now
-            )
-            osint_hint = dossier.sniper_brief
-
+        # В письмо попадают только цитаты из выбранного резюме.
         letter_style = "direct_tech_bullets"
         if self.bandit_router is not None and hasattr(self.repository, "bandit_get_arms"):
             slot_arms = [
@@ -613,8 +555,8 @@ class ApplicationPipeline:
             report,
             profile,
             letter_style=letter_style,
-            osint_hint=osint_hint,
         )
+        record.report_json = serialize_report(report, slot_selection.candidates, profile, draft)
         record.letter_style = letter_style
         record.cover_letter = draft.cover_letter
         record.lint_passed = draft.lint_result.passed
@@ -640,7 +582,7 @@ class ApplicationPipeline:
                 reason=reason,
             )
 
-        # 5b. Независимый Red-Team Veto Gate (Palermo из GPTHEIST)
+        # 5b. Проверка перед постановкой в очередь
         if self.policy.enable_palermo_veto:
             veto = self.veto_gate.inspect(vacancy, draft, report, now=ref_now)
             if not veto.allowed:
@@ -663,7 +605,7 @@ class ApplicationPipeline:
                     reason=reason,
                 )
 
-        # 5c. Независимый fail-closed Notary Gate (SynAPS-RepairFlow + AeroBIM OFF == ON)
+        # 5c. Независимая проверка пакета
         if self.enable_notary_gate:
             notary_policy = (
                 dataclasses.replace(self.policy, mode=ExecutionMode.APPROVAL)
@@ -697,7 +639,7 @@ class ApplicationPipeline:
                     reason=reason,
                 )
 
-        mode = self._effective_mode()
+        mode = self.policy.mode
 
         # 6a. Режим DRY_RUN — только превью, никаких побочных эффектов
         if mode is ExecutionMode.DRY_RUN:
@@ -714,25 +656,34 @@ class ApplicationPipeline:
                 reason="DRY_RUN",
             )
 
-        # 6b. Режим APPROVAL, скор ниже порога или Selective Abstention (пограничная неопределённость)
-        abstain_hitl = bool(report.abstain_borderline)
-        needs_approval = (
+        # Канал уведомлений может одобрить черновик только после его записи в очередь.
+        abstain_hitl = report.abstain_borderline
+        guards_off = mode is ExecutionMode.AUTO and not (
+            self.policy.enable_real_apply and self.policy.auto_apply_enabled
+        )
+        if (
             mode is ExecutionMode.APPROVAL
+            or guards_off
+            or getattr(self.submitter, "requires_manual_submission", False)
             or report.deterministic_score < self.policy.auto_min_score
             or abstain_hitl
-        )
-        if needs_approval:
-            hitl_reason = "ABSTAIN_BORDERLINE_UNCERTAINTY" if abstain_hitl else report.bucket.value
-            if self.notifier is not None:
-                self.notifier.preview(vacancy, report.deterministic_score, draft.cover_letter)
-                if not abstain_hitl and self.notifier.request_approval(
-                    vacancy, report.deterministic_score, draft.cover_letter
-                ):
-                    return self._send_guarded(record, vacancy, draft, report, ref_now, manual_approval=True)
+        ):
+            reason = "HITL_QUEUE_READY"
+            if abstain_hitl:
+                reason = "ABSTAIN_BORDERLINE_UNCERTAINTY"
+            elif guards_off:
+                reason = "AUTO_GUARDS_OFF"
             try:
-                _, artifact_path = self.submitter.prepare_or_submit(
-                    vacancy, draft, report, approve=False
-                )
+                cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
+                with self._review_transaction(record, vacancy, draft, report):
+                    self._record_transition(
+                        record,
+                        ApplicationState.AWAITING_APPROVAL,
+                        reason,
+                        now=ref_now,
+                        cooldown=(vacancy.employer_id, vacancy.vacancy_id, cd_until, "AWAITING_APPROVAL_EMPLOYER_GUARD"),
+                    )
+                artifact_path = record.review_artifact_path
             except HumanInterventionRequired as exc:
                 self._record_transition(record, ApplicationState.PAUSED_HUMAN_ACTION, exc.reason, now=ref_now)
                 return PipelineItemResult(
@@ -746,46 +697,22 @@ class ApplicationPipeline:
                     reason=exc.reason,
                 )
 
-            record.review_artifact_path = artifact_path
-            cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-            self._record_transition(
-                record,
-                ApplicationState.AWAITING_APPROVAL,
-                "ABSTAIN_BORDERLINE_UNCERTAINTY" if abstain_hitl else "HITL_QUEUE_READY",
-                now=ref_now,
-                cooldown=(vacancy.employer_id, vacancy.vacancy_id, cd_until, "AWAITING_APPROVAL_EMPLOYER_GUARD"),
-            )
             if self.holding_resolver is not None:
                 hkey = self.holding_resolver.resolve_holding(vacancy.employer_id, vacancy.employer_name)
                 if hkey != vacancy.employer_id:
                     self.repository.set_employer_cooldown(
                         hkey, vacancy.vacancy_id, cd_until, reason="AWAITING_APPROVAL_EMPLOYER_GUARD"
                     )
-            return PipelineItemResult(
-                vacancy_id=vacancy.vacancy_id,
-                title=vacancy.title,
-                employer_name=vacancy.employer_name,
-                state=record.state,
-                resume_id=slot.resume_id,
-                tier1_score=t1.score,
-                judge_score=report.deterministic_score,
-                reason=hitl_reason,
-                artifact_path=artifact_path,
-            )
-
-        # 6c. Режим AUTO — требует ОБА guard-флага (enable_real_apply И auto_apply_enabled)
-        if not (self.policy.enable_real_apply and self.policy.auto_apply_enabled):
             if self.notifier is not None:
                 self.notifier.preview(vacancy, report.deterministic_score, draft.cover_letter)
-            _, artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
-            record.review_artifact_path = artifact_path
-            self._record_transition(record, ApplicationState.AWAITING_APPROVAL, "AUTO_GUARDS_OFF")
-            self.repository.set_employer_cooldown(
-                vacancy.employer_id,
-                vacancy.vacancy_id,
-                ref_now + timedelta(days=self.policy.employer_cooldown_days),
-                reason="AWAITING_APPROVAL_EMPLOYER_GUARD",
-            )
+                if not abstain_hitl and self.notifier.request_approval(
+                    vacancy, report.deterministic_score, draft.cover_letter
+                ):
+                    record = self.approve_draft(
+                        vacancy.vacancy_id, now=ref_now, profile=profile,
+                        expected_revision=review_draft(record)["revision"],
+                    )
+                    reason = "HUMAN_APPROVED"
             return PipelineItemResult(
                 vacancy_id=vacancy.vacancy_id,
                 title=vacancy.title,
@@ -794,11 +721,11 @@ class ApplicationPipeline:
                 resume_id=slot.resume_id,
                 tier1_score=t1.score,
                 judge_score=report.deterministic_score,
-                reason="AUTO_GUARDS_OFF",
+                reason=report.bucket.value if reason == "HITL_QUEUE_READY" else reason,
                 artifact_path=artifact_path,
             )
 
-        return self._send_guarded(record, vacancy, draft, report, ref_now, manual_approval=False)
+        return self._send_guarded(record, vacancy, draft, report, ref_now)
 
     def run_batch(
         self,
@@ -835,6 +762,8 @@ class ApplicationPipeline:
             if mandate is None
             else mandate
         )
+        if eff_mandate.vacancy_id != record.vacancy_id or eff_mandate.resume_id != record.resume_id:
+            raise MandateError("MANDATE_TARGET_MISMATCH", "Мандат выдан для другой вакансии или резюме")
         self.mandate_authority.verify_and_consume(
             eff_mandate,
             record.cover_letter or "",
@@ -843,35 +772,72 @@ class ApplicationPipeline:
         )
         return eff_mandate
 
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        transaction = getattr(self.repository, "transaction", None)
+        if callable(transaction):
+            with transaction():
+                yield
+        else:
+            yield
+
+    @contextmanager
+    def _review_transaction(
+        self, record: ApplicationRecord, vacancy: Vacancy, draft: ApplicationDraft, report: JudgeReport,
+        *, previous: ApplicationRecord | None = None,
+    ) -> Iterator[None]:
+        # Файлы восстанавливаются и при ошибке выхода из SQLite-транзакции.
+        with ExitStack() as artifacts, self._transaction():
+            if previous is not None and self.repository.get_application(vacancy.vacancy_id) != previous:
+                raise DraftChangedError("Карточка изменилась во время подготовки. Обновите очередь.")
+            stage = getattr(self.submitter, "stage_review", None)
+            publish: Callable[[], None] | None = None
+            if callable(stage):
+                record.review_artifact_path, publish = artifacts.enter_context(stage(vacancy, draft, report))
+            else:
+                _, record.review_artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
+            yield
+            if publish is not None:
+                publish()
+
+    def _load_application(self, vacancy_id: str, required: ApplicationState) -> ApplicationRecord:
+        record = self.repository.get_application(vacancy_id)
+        if record is None:
+            raise KeyError(f"Отклик не найден: {vacancy_id}")
+        if record.state is not required:
+            raise IllegalStateTransitionError(record.state.value, required.value, "UNEXPECTED_DRAFT_STATE")
+        return record
+
+    def _approve(
+        self, record: ApplicationRecord, now: datetime, mandate: ApprovalMandate | None,
+        profile: CandidateProfile | None, expected_revision: str | None,
+    ) -> ApprovalMandate:
+        review = review_draft(record, profile)
+        if review["status"] != "ready" or not record.lint_passed:
+            raise DraftChangedError("Обновите черновик и сверьте его с текущим резюме.")
+        if expected_revision is not None and expected_revision != review["revision"]:
+            raise DraftChangedError("Письмо изменилось. Обновите очередь и проверьте текст заново.")
+        verified = self._verify_and_consume_mandate(record, now, mandate)
+        self._record_transition(
+            record, ApplicationState.APPROVED, "HUMAN_APPROVED", now=now,
+            metadata={"mandate_id": verified.mandate_id},
+        )
+        return verified
+
     def approve_draft(
         self,
         vacancy_id: str,
         now: datetime | None = None,
         *,
         mandate: ApprovalMandate | None = None,
+        profile: CandidateProfile | None = None,
+        expected_revision: str | None = None,
     ) -> ApplicationRecord:
-        """Шаг 1 двухфазного HITL: криптографически одобрить черновик без списания суточной квоты."""
-        ref_now = now or utc_now()
-        record = self.repository.get_application(vacancy_id)
-        if record is None:
-            raise KeyError(f"Отклик не найден: {vacancy_id}")
-        verified = self._verify_and_consume_mandate(record, ref_now, mandate)
-        self._record_transition(
-            record,
-            ApplicationState.APPROVED,
-            "HUMAN_APPROVED",
-            now=ref_now,
-            metadata={"mandate_id": verified.mandate_id},
-        )
+        """Сверка версии, расходование мандата и одобрение проходят в одной транзакции."""
+        with self._transaction():
+            record = self._load_application(vacancy_id, ApplicationState.AWAITING_APPROVAL)
+            self._approve(record, now or utc_now(), mandate, profile, expected_revision)
         return record
-
-    def _run_in_tx(self, fn: Any) -> None:
-        tx_fn = getattr(self.repository, "transaction", None)
-        if callable(tx_fn):
-            with tx_fn():
-                fn()
-        else:
-            fn()
 
     def redraft_awaiting(
         self,
@@ -881,22 +847,25 @@ class ApplicationPipeline:
         *,
         letter_style: str | None = None,
         reselect_slot: bool = False,
+        selected_fact_ids: frozenset[str] | None = None,
+        expected_revision: str | None = None,
     ) -> ApplicationRecord:
         """Безопасно перегенерирует черновик и карточку ревью для `AWAITING_APPROVAL` без смены статуса и квоты."""
         ref_now = now or utc_now()
-        record = self.repository.get_application(vacancy.vacancy_id)
-        if record is None:
-            raise KeyError(f"Отклик не найден: {vacancy.vacancy_id}")
-        if record.state is not ApplicationState.AWAITING_APPROVAL:
-            raise IllegalStateTransitionError(
-                record.state.value,
-                record.state.value,
-                "REDRAFT_REQUIRES_AWAITING_APPROVAL",
-            )
-        if reselect_slot or not record.resume_id:
-            slot = self.slot_selector.select(vacancy, profile, now=ref_now).selected_slot
-        else:
-            slot = profile.get_slot(record.resume_id)
+        record = self._load_application(vacancy.vacancy_id, ApplicationState.AWAITING_APPROVAL)
+        previous = dataclasses.replace(record)
+        if expected_revision is not None or selected_fact_ids is not None:
+            review = review_draft(record, profile)
+            if review["status"] != "ready" or expected_revision != review["revision"]:
+                raise DraftChangedError("Перед обновлением письма проверьте актуальную карточку.")
+        if selected_fact_ids is not None:
+            if not selected_fact_ids or not selected_fact_ids <= {item["fact_id"] for item in review["evidence"]}:
+                raise ValueError("Оставьте хотя бы один пример из текущего письма.")
+            if reselect_slot or letter_style:
+                raise ValueError("Сначала выберите резюме и стиль, затем уточните состав письма.")
+            letter_style = record.letter_style
+        selection = self.slot_selector.select(vacancy, profile, now=ref_now)
+        slot = selection.selected_slot if reselect_slot or not record.resume_id else profile.get_slot(record.resume_id)
         chosen_style = (letter_style or "").strip()
         if not chosen_style:
             if self.bandit_router is not None and hasattr(self.repository, "bandit_get_arms"):
@@ -909,16 +878,15 @@ class ApplicationPipeline:
             if not chosen_style:
                 chosen_style = record.letter_style or "direct_tech_bullets"
         report = self.judge.evaluate(vacancy, slot, profile)
-        osint_hint: str | None = None
-        if self.osint_engine is not None:
-            osint_hint = self.osint_engine.analyze(vacancy, [vacancy], now=ref_now).sniper_brief
+        if report.cutoff_failed:
+            raise ValueError("Новое резюме не проходит обязательные условия вакансии.")
         draft = self.cover_letter_gen.draft(
             vacancy,
             slot,
             report,
             profile,
             letter_style=chosen_style,
-            osint_hint=osint_hint,
+            selected_fact_ids=selected_fact_ids,
         )
         if not draft.lint_result.passed:
             raise ValueError(f"ANTI_SLOP_FAILED: {'; '.join(draft.lint_result.issues)}")
@@ -941,75 +909,48 @@ class ApplicationPipeline:
             if not notary_report.passed:
                 codes = ", ".join(v.code for v in notary_report.violations if not v.advisory)
                 raise ValueError(f"NOTARY_REJECTED: {codes}")
-        _, artifact_path = self.submitter.prepare_or_submit(vacancy, draft, report, approve=False)
+        record.report_json = serialize_report(report, selection.candidates, profile, draft)
+        record.fit_bucket = report.bucket
+        record.cutoff_failed = report.cutoff_failed
         record.resume_id = slot.resume_id
         record.letter_style = chosen_style
         record.judge_score = report.deterministic_score
         record.cover_letter = draft.cover_letter
         record.lint_passed = draft.lint_result.passed
-        record.review_artifact_path = artifact_path
-        record.updated_at = ref_now
-
-        def _commit() -> None:
-            event = StateEvent(
-                vacancy_id=record.vacancy_id,
-                from_state=ApplicationState.AWAITING_APPROVAL,
-                to_state=ApplicationState.AWAITING_APPROVAL,
-                reason="DRAFT_REGENERATED",
+        with self._review_transaction(record, vacancy, draft, report, previous=previous):
+            self._record_transition(
+                record, ApplicationState.AWAITING_APPROVAL, "DRAFT_REGENERATED", now=ref_now,
                 metadata={
                     "resume_id": slot.resume_id,
                     "letter_style": chosen_style,
                     "chars": len(draft.cover_letter),
                 },
-                created_at=ref_now,
             )
-            atomic_fn = getattr(self.repository, "commit_transition_atomic", None)
-            if callable(atomic_fn):
-                atomic_fn(record, event)
-            else:
-                self.repository.save_application(record)
-                self.repository.append_event(event)
-
-        self._run_in_tx(_commit)
         return record
 
-    def confirm_submitted(
-        self,
-        vacancy_id: str,
-        now: datetime | None = None,
-    ) -> ApplicationRecord:
-        """Шаг 2 двухфазного HITL: подтвердить фактическую ручную отправку на hh.ru (`APPROVED -> SUBMITTED`)."""
+    def _confirm(self, record: ApplicationRecord, now: datetime, mandate_id: str | None = None) -> None:
+        payload = {"resume_id": record.resume_id}
+        if mandate_id is not None:
+            payload["mandate_id"] = mandate_id
+        self._record_transition(
+            record, ApplicationState.SUBMITTED, "HUMAN_CONFIRMED_SUBMIT", now=now,
+            seen=(record.vacancy_id, "applied", self._applied_ttl_sec(), now),
+            cooldown=(
+                record.employer_id, record.vacancy_id,
+                now + timedelta(days=self.policy.employer_cooldown_days), "APPLICATION_SUBMITTED",
+            ),
+            outbox=(
+                f"submit:{record.vacancy_id}", "APPLICATION_SUBMITTED", record.vacancy_id, payload, now,
+            ),
+        )
+
+    def confirm_submitted(self, vacancy_id: str, now: datetime | None = None) -> ApplicationRecord:
+        """Шаг 2. Учесть ручную отправку на hh.ru после одобрения."""
         ref_now = now or utc_now()
-        record = self.repository.get_application(vacancy_id)
-        if record is None:
-            raise KeyError(f"Отклик не найден: {vacancy_id}")
-        if record.state is not ApplicationState.APPROVED:
-            raise IllegalStateTransitionError(
-                record.state.value,
-                ApplicationState.SUBMITTED.value,
-                "CONFIRM_REQUIRES_APPROVED",
-            )
-        self._check_budgets(ref_now)
-        cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-
-        def _commit() -> None:
-            self._record_transition(
-                record,
-                ApplicationState.SUBMITTED,
-                "HUMAN_CONFIRMED_SUBMIT",
-                now=ref_now,
-                seen=(vacancy_id, "applied", self._applied_ttl_sec(), ref_now),
-                cooldown=(record.employer_id, record.vacancy_id, cd_until, "APPLICATION_SUBMITTED"),
-                outbox=(
-                    f"submit:{vacancy_id}",
-                    "APPLICATION_SUBMITTED",
-                    vacancy_id,
-                    {"resume_id": record.resume_id},
-                    ref_now,
-                ),
-            )
-
-        self._run_in_tx(_commit)
+        with self._transaction():
+            record = self._load_application(vacancy_id, ApplicationState.APPROVED)
+            self._check_budgets(ref_now)
+            self._confirm(record, ref_now)
         self.daily_limiter.record(ref_now.timestamp())
         return record
 
@@ -1020,41 +961,12 @@ class ApplicationPipeline:
         *,
         mandate: ApprovalMandate | None = None,
     ) -> ApplicationRecord:
+        """Совместимость с интеграциями, где человек уже подтвердил оба действия."""
         ref_now = now or utc_now()
-        record = self.repository.get_application(vacancy_id)
-        if record is None:
-            raise KeyError(f"Отклик не найден: {vacancy_id}")
-        self._check_budgets(ref_now)
-        verified = self._verify_and_consume_mandate(record, ref_now, mandate)
-        cd_until = ref_now + timedelta(days=self.policy.employer_cooldown_days)
-
-        def _commit() -> None:
-            self._record_transition(
-                record,
-                ApplicationState.APPROVED,
-                "HUMAN_APPROVED",
-                now=ref_now,
-                metadata={"mandate_id": verified.mandate_id},
-            )
-            self._record_transition(
-                record,
-                ApplicationState.SUBMITTED,
-                "HUMAN_CONFIRMED_SUBMIT",
-                now=ref_now,
-                seen=(vacancy_id, "applied", self._applied_ttl_sec(), ref_now),
-                cooldown=(record.employer_id, record.vacancy_id, cd_until, "APPLICATION_SUBMITTED"),
-                outbox=(
-                    f"submit:{vacancy_id}",
-                    "APPLICATION_SUBMITTED",
-                    vacancy_id,
-                    {
-                        "resume_id": record.resume_id,
-                        "mandate_id": verified.mandate_id,
-                    },
-                    ref_now,
-                ),
-            )
-
-        self._run_in_tx(_commit)
+        with self._transaction():
+            record = self._load_application(vacancy_id, ApplicationState.AWAITING_APPROVAL)
+            self._check_budgets(ref_now)
+            verified = self._approve(record, ref_now, mandate, None, None)
+            self._confirm(record, ref_now, verified.mandate_id)
         self.daily_limiter.record(ref_now.timestamp())
         return record

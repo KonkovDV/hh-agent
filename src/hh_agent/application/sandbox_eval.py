@@ -1,8 +1,4 @@
-"""SandboxEvaluator: оффлайн-песочница (Q@K, nDCG@K, 95% Bootstrap CI, Paired Sign-Flip Test).
-
-Статистический протокол перенесён из `KonkovDV/fsp-talent` (`docs/PREREG_MATCHING_2026-10.md`)
-(Smucker, Allan & Carterette, CIKM 2007).
-"""
+"""Локальное сравнение отбора и порядка выдачи на размеченных вакансиях."""
 
 from __future__ import annotations
 
@@ -11,8 +7,9 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import groupby
 
-from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, Vacancy, utc_now
+from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, FitBucket, Vacancy, utc_now
 from hh_agent.domain.ports import LLMProviderPort
 
 from .filters import Tier0Filter
@@ -46,6 +43,8 @@ class SandboxConfig:
     policy: ApplicationPolicy
     use_tier1_gate: bool = True
     use_mirror_judge: bool = True
+    reorder_by_requirements: bool = True
+    apply_queue_threshold: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,6 +60,8 @@ class SandboxMetrics:
     token_savings_ratio: float
     selected_ids: tuple[str, ...]
     per_item_gains: tuple[float, ...] = ()
+    tie_averaged_ndcg: float = 0.0
+    ranked_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -72,13 +73,33 @@ class SandboxComparison:
     delta_precision_at_k: float
     delta_recall_at_k: float
     delta_token_savings: float
-    ndcg_ci95: tuple[float, float] = (0.0, 0.0)
+    gain_ci95: tuple[float, float] = (0.0, 0.0)
     sign_flip_p_value: float = 1.0
     promotion_approved: bool = False
+
+    @property
+    def ndcg_ci95(self) -> tuple[float, float]:
+        """Совместимость со старым API. Интервал относится к разности вкладов вакансий."""
+        return self.gain_ci95
 
 
 def _dcg(gains: list[float]) -> float:
     return sum((gain / math.log2(idx + 2)) for idx, gain in enumerate(gains))
+
+
+def _expected_dcg(scored: list[tuple[float, SandboxItem]], k: int) -> float:
+    """Усреднить выигрыш по всем перестановкам внутри групп равных баллов.
+
+    В последнюю группу входят и вакансии за границей K. На каждую занятую
+    позицию приходится средний выигрыш всей группы (McSherry и Najork, 2008).
+    """
+    gains: list[float] = []
+    for _, group in groupby(scored, key=lambda pair: pair[0]):
+        values = [OUTCOME_GAIN[item.ground_truth_outcome] for _, item in group]
+        gains.extend([sum(values) / len(values)] * min(len(values), k - len(gains)))
+        if len(gains) == k:
+            break
+    return _dcg(gains)
 
 
 def _bootstrap_ci95(diffs: list[float], n_boot: int = 2000, seed: int = 2026) -> tuple[float, float]:
@@ -124,6 +145,12 @@ class SandboxEvaluator:
         k: int = 5,
         now: datetime | None = None,
     ) -> SandboxMetrics:
+        if k <= 0:
+            raise ValueError("k must be positive")
+        if len({item.vacancy.vacancy_id for item in items}) != len(items):
+            raise ValueError("Duplicate vacancy_id in sandbox dataset")
+        if any(item.ground_truth_outcome not in OUTCOME_GAIN for item in items):
+            raise ValueError("Unknown ground_truth_outcome in sandbox dataset")
         ref_now = now or utc_now()
         tier0 = Tier0Filter(config.policy)
         tier1 = Tier1HybridScorer()
@@ -147,9 +174,9 @@ class SandboxEvaluator:
                 llm_calls += 1
                 slot = selector.select(item.vacancy, profile, now=ref_now).selected_slot
                 report = judge.evaluate(item.vacancy, slot, profile)
-                if report.cutoff_failed:
+                if report.cutoff_failed or (config.apply_queue_threshold and report.bucket == FitBucket.SKIP):
                     continue
-                pred_score = report.deterministic_score
+                pred_score = report.deterministic_score if config.reorder_by_requirements else t1.score
             else:
                 pred_score = t1.score
 
@@ -198,6 +225,8 @@ class SandboxEvaluator:
             token_savings_ratio=round(max(0.0, token_savings), 4),
             selected_ids=tuple(it.vacancy.vacancy_id for _, it in top_k),
             per_item_gains=per_item,
+            tie_averaged_ndcg=round(_expected_dcg(scored_items, k) / idcg, 4) if idcg else 0.0,
+            ranked_count=len(scored_items),
         )
 
     def compare(
@@ -209,12 +238,18 @@ class SandboxEvaluator:
         k: int = 5,
         now: datetime | None = None,
     ) -> SandboxComparison:
+        now = now or utc_now()
         b = self.evaluate_config(baseline, items, profile, k=k, now=now)
         t = self.evaluate_config(tuned, items, profile, k=k, now=now)
         diffs = [tg - bg for tg, bg in zip(t.per_item_gains, b.per_item_gains, strict=True)]
         ci95 = _bootstrap_ci95(diffs)
         p_val = _paired_sign_flip_p_value(diffs)
-        promoted = (t.ndcg_at_k >= b.ndcg_at_k) and (ci95[0] > 0.0) and (p_val < 0.05)
+        promoted = (
+            t.ndcg_at_k >= b.ndcg_at_k
+            and t.tie_averaged_ndcg >= b.tie_averaged_ndcg
+            and ci95[0] > 0.0
+            and p_val < 0.05
+        )
 
         return SandboxComparison(
             baseline=b,
@@ -224,7 +259,7 @@ class SandboxEvaluator:
             delta_precision_at_k=round(t.precision_at_k - b.precision_at_k, 4),
             delta_recall_at_k=round(t.recall_at_k - b.recall_at_k, 4),
             delta_token_savings=round(t.token_savings_ratio - b.token_savings_ratio, 4),
-            ndcg_ci95=ci95,
+            gain_ci95=ci95,
             sign_flip_p_value=p_val,
             promotion_approved=promoted,
         )
