@@ -5,7 +5,7 @@
 Проверяет без внешних зависимостей:
 1. Наличие всех обязательных файлов, `.nojekyll`, `robots.txt`, `sitemap.xml` и `demo/*`.
 2. Отсутствие незаменённых плейсхолдеров `{{` и inline `<script>` во всех HTML-файлах.
-3. Наличие строгого CSP `<meta http-equiv="Content-Security-Policy">` на `index.html` и `404.html`.
+3. Наличие строгого CSP `<meta http-equiv="Content-Security-Policy">` на `index.html`, `en.html` и `404.html`.
 4. Разрешимость всех локальных ссылок `href`/`src` и `#anchor` внутри `_site/`.
 5. Валидность всех `*.json` и отсутствие ПДн фикстуры в `demo/a2a-agent-card.json`.
 """
@@ -21,6 +21,10 @@ from urllib.parse import urlsplit
 BASE_PREFIX = "/hh-agent/"
 REQUIRED_FILES = (
     "index.html",
+    "en.html",
+    "demo/offers.json",
+    "demo/search-lab.json",
+    "demo/training.json",
     "404.html",
     ".nojekyll",
     "robots.txt",
@@ -50,6 +54,8 @@ class _PageInspector(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.ids: set[str] = set()
+        self.referenced_ids: set[str] = set()
+        self.duplicates: set[str] = set()
         self.links: list[str] = []
         self.has_csp = False
         self.inline_scripts = 0
@@ -58,7 +64,11 @@ class _PageInspector(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = {k.lower(): (v or "") for k, v in attrs}
         if attr_map.get("id"):
+            if attr_map["id"] in self.ids:
+                self.duplicates.add(attr_map["id"])
             self.ids.add(attr_map["id"])
+        for key in ("aria-controls", "aria-labelledby", "aria-describedby", "for"):
+            self.referenced_ids.update(attr_map.get(key, "").split())
         if tag.lower() == "meta" and attr_map.get("http-equiv", "").lower() == "content-security-policy":
             content = attr_map.get("content", "")
             if "default-src 'none'" in content and "script-src 'self'" in content:
@@ -97,9 +107,14 @@ def verify_site(site_dir: Path) -> list[str]:
             errors.append(f"{rel_html}: найден незаменённый плейсхолдер '{{{{'")
         parser = _PageInspector()
         parser.feed(raw)
+        if rel_html in {"index.html", "en.html"}:
+            for key in sorted(parser.duplicates):
+                errors.append(f"{rel_html}: повторяется id={key}")
+            for key in sorted(parser.referenced_ids - parser.ids):
+                errors.append(f"{rel_html}: не найден элемент id={key}")
         if parser.inline_scripts > 0:
             errors.append(f"{rel_html}: найден inline <script> ({parser.inline_scripts})")
-        if rel_html in {"index.html", "404.html"} and not parser.has_csp:
+        if rel_html in {"index.html", "en.html", "404.html"} and not parser.has_csp:
             errors.append(f"{rel_html}: отсутствует строгий Content-Security-Policy <meta>")
 
         for href in parser.links:

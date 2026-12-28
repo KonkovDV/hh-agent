@@ -12,17 +12,14 @@
     <link rel="icon" href="/hh-agent/assets/icon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <main class="container hero">
-      <div class="card">
-        <span class="eyebrow">HTTP 404 · hh-agent v{{version}}</span>
-        <h1>Страница не найдена / Page not found</h1>
-        <p class="hero-lead">
-          Запрошенный путь не существует на витрине GitHub Pages. Вернитесь на главную страницу или откройте репозиторий.
-        </p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="/hh-agent/">На главную</a>
-          <a class="btn" href="https://github.com/KonkovDV/hh-agent">GitHub репозиторий</a>
-        </div>
+    <main class="wrap error">
+      <p class="eyebrow">hh-agent · 404</p>
+      <h1>Страница не найдена</h1>
+      <p lang="en">Page not found</p>
+      <div class="row">
+        <a class="btn primary" href="/hh-agent/">На главную</a>
+        <a class="btn" href="/hh-agent/en.html" lang="en">English home</a>
+        <a class="btn" href="{{repo}}">GitHub ↗</a>
       </div>
     </main>
   </body>

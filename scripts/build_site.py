@@ -3,7 +3,7 @@
     python scripts/build_site.py --out _site
 
 Каждая цифра и демонстрационный артефакт вычисляются напрямую из кода текущего
-коммита на синтетических фикстурах `data/fixtures/` (без внешних зависимостей и CDN).
+коммита на учебных данных из `data/fixtures/` и `tests/selection_cases.json`.
 Неизвестный или незаполненный плейсхолдер `{{key}}` аварийно завершает сборку.
 """
 
@@ -14,6 +14,7 @@ import ast
 import dataclasses
 import html
 import json
+import os
 import re
 import shutil
 import sys
@@ -24,14 +25,18 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+for source in (SRC, ROOT / "scripts"):
+    if str(source) not in sys.path:
+        sys.path.insert(0, str(source))
+
+from check_offline import check_examples  # noqa: E402
 
 from hh_agent import __version__  # noqa: E402
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator  # noqa: E402
 from hh_agent.application.filters import Tier0Filter  # noqa: E402
 from hh_agent.application.freshness import UnifiedProfileAuditor  # noqa: E402
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin  # noqa: E402
+from hh_agent.application.interview_prep import InterviewPrepEngine  # noqa: E402
 from hh_agent.application.mirror_judge import MirrorHHJudge  # noqa: E402
 from hh_agent.application.pipeline import ApplicationPipeline  # noqa: E402
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine, StrategySimulator  # noqa: E402
@@ -39,10 +44,17 @@ from hh_agent.application.radar_tools import KanbanTrackerEngine  # noqa: E402
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter  # noqa: E402
 from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem  # noqa: E402
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer  # noqa: E402
+from hh_agent.application.search_lab import compare_search  # noqa: E402
 from hh_agent.domain.models import ApplicationPolicy, ExecutionMode  # noqa: E402
 from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource  # noqa: E402
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider  # noqa: E402
-from hh_agent.infrastructure.loaders import load_candidate_profile, load_json, vacancy_from_dict  # noqa: E402
+from hh_agent.infrastructure.loaders import (  # noqa: E402
+    load_candidate_profile,
+    load_json,
+    load_policy,
+    vacancy_from_dict,
+)
+from hh_agent.infrastructure.runtime_config import import_resume_text_to_profile  # noqa: E402
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository  # noqa: E402
 from hh_agent.infrastructure.submitter_hitl import HITLAssistedSubmitter  # noqa: E402
 from hh_agent.interfaces.attestation_export import build_sarif_report  # noqa: E402
@@ -103,6 +115,59 @@ def _strategy_rows_html(results: list[Any]) -> str:
             f"</tr>"
         )
     return "\n                ".join(rows)
+
+
+def _training_examples() -> dict[str, Any]:
+    """Build only the public fields of the synthetic examples, without reading a user's profile."""
+    cases = load_json(ROOT / "tests" / "selection_cases.json")
+    by_id = {c["id"]: c for c in cases["cases"]}
+    profile = import_resume_text_to_profile(cases["profiles"]["base"])
+    judge = MirrorHHJudge(LocalHeuristicLLMProvider(), ApplicationPolicy())
+    results: dict[str, Any] = {}
+    for key in ("degree_required", "degree_desirable", "no_degree_needed", "base"):
+        case = by_id[key]
+        vacancy = vacancy_from_dict({
+            "vacancy_id": key, "employer_id": "sample", "employer_name": "Учебная компания",
+            "title": "Python-разработчик", "description": case["description"], "area": "Москва",
+            "published_at": REF_NOW.isoformat(),
+        })
+        report = judge.evaluate(vacancy, profile.resume_slots[0], profile)
+        if key == "base":
+            engine = InterviewPrepEngine()
+            pack = engine.build_prep_pack(vacancy, profile, judge_report=report)
+            question = next(q for q in pack.mock_questions if "postgres" in q.topic.lower())
+            results["answers"] = []
+            for answer in cases["answers"]:
+                feedback = engine.evaluate_mock_answer(question, answer, profile, slot=profile.resume_slots[0])
+                results["answers"].append({
+                    "answer": answer, "score": feedback["score_10"], "criteria": feedback["strengths"],
+                    "follow_up": feedback["follow_up"],
+                })
+        else:
+            outcome = "QUALIFICATION_UNKNOWN" if report.deterministic_score is None else report.bucket.value
+            if outcome != case["expected"]:
+                raise ValueError(f"Пересмотрите описание учебного примера {key}: получено {outcome}")
+            results[key] = {
+                "requirement": case["description"], "outcome": outcome, "score": report.deterministic_score,
+            }
+    return results
+
+
+def _sandbox(name: str, profile: Any) -> dict[str, Any]:
+    raw = load_json(ROOT / "data" / "fixtures" / name)
+    items = [SandboxItem(vacancy=vacancy_from_dict(row["vacancy"]), ground_truth_outcome=row["ground_truth_outcome"])
+             for row in raw]
+    comparison = SandboxEvaluator(llm_factory=LocalHeuristicLLMProvider).compare(
+        SandboxConfig("baseline", ApplicationPolicy(min_salary_rub=0, min_tier1_score=0.05), False, False),
+        SandboxConfig("tuned", ApplicationPolicy(min_salary_rub=160_000, min_tier1_score=0.35), True, True),
+        items, profile, k=5, now=REF_NOW,
+    )
+    return {
+        "n": len(items), "k": 5,
+        "baseline_ndcg_at_5": round(comparison.baseline.ndcg_at_k, 3),
+        "tuned_ndcg_at_5": round(comparison.tuned.ndcg_at_k, 3),
+        "token_savings_pct": round(comparison.tuned.token_savings_ratio * 100, 1),
+    }
 
 
 def _run_pipeline_kanban_and_sarif(profile: Any) -> tuple[str, int, dict[str, Any]]:
@@ -209,19 +274,14 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
         [dataclasses.asdict(item) for item in strategy_results],
     )
 
-    sandbox_raw = load_json(ROOT / "data" / "fixtures" / "sandbox_dataset.json")
-    sandbox_items = [
-        SandboxItem(vacancy=vacancy_from_dict(row["vacancy"]), ground_truth_outcome=row["ground_truth_outcome"])
-        for row in sandbox_raw
-    ]
-    sandbox_cmp = SandboxEvaluator(llm_factory=LocalHeuristicLLMProvider).compare(
-        SandboxConfig("baseline", ApplicationPolicy(min_salary_rub=0, min_tier1_score=0.05), False, False),
-        SandboxConfig("tuned", ApplicationPolicy(min_salary_rub=160_000, min_tier1_score=0.35), True, True),
-        sandbox_items,
-        profile,
-        k=5,
-        now=REF_NOW,
-    )
+    sandbox = _sandbox("sandbox_dataset.json", profile)
+    multidomain = _sandbox("sandbox_multidomain.json", profile)
+    training = _training_examples()
+    _write_json(demo_dir / "training.json", training)
+    _write_json(demo_dir / "offers.json", check_examples())
+    policy = load_policy(ROOT / "config" / "config.example.toml")
+    comparison = compare_search(osint_vacs, profile, policy, now=REF_NOW)
+    _write_json(demo_dir / "search-lab.json", comparison)
 
     # 6. Repo counts computed from checkout
     tests_count = _count_pytest_functions()
@@ -233,23 +293,21 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     fin_top = fin_report.highest_leverage_actions[0]
     bio_top = bio_report.highest_leverage_actions[0]
 
+    revision = os.environ.get("GITHUB_SHA", "")
     summary = {
+        "source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
         "version": __version__,
         "repo_url": REPO_URL,
         "site_url": SITE_URL,
         "reference_time_utc": REF_NOW.isoformat(),
         "data_origin": "synthetic_fixtures_and_simulator",
         "tests_count": tests_count,
+        "test_count_unit": "test_functions_before_parametrization",
         "mcp_tools_count": mcp_tools_count,
         "docs_count": docs_count,
         "claims_count": claims_count,
-        "sandbox": {
-            "n": len(sandbox_items),
-            "k": 5,
-            "baseline_ndcg_at_5": round(sandbox_cmp.baseline.ndcg_at_k, 3),
-            "tuned_ndcg_at_5": round(sandbox_cmp.tuned.ndcg_at_k, 3),
-            "token_savings_pct": round(sandbox_cmp.tuned.token_savings_ratio * 100, 1),
-        },
+        "sandbox": sandbox,
+        "multidomain": multidomain,
         "ats_score_10": ats_pkg.ats_score.total_score_10,
         "kanban_cards": kanban_cards,
         "hh_twin": {
@@ -281,42 +339,34 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     _write_json(out_dir / "evidence-summary.json", summary)
 
     replacements = {
-        "version": __version__,
-        "tests_count": str(tests_count),
-        "mcp_tools_count": str(mcp_tools_count),
-        "docs_count": str(docs_count),
-        "claims_count": str(claims_count),
-        "sandbox_n": str(len(sandbox_items)),
-        "sandbox_ndcg_base": f"{sandbox_cmp.baseline.ndcg_at_k:.3f}",
-        "sandbox_ndcg_tuned": f"{sandbox_cmp.tuned.ndcg_at_k:.3f}",
-        "sandbox_savings_pct": f"{sandbox_cmp.tuned.token_savings_ratio * 100:.1f}",
+        "version": __version__, "repo": REPO_URL, "site": SITE_URL,
+        "tests_count": str(tests_count), "mcp_tools_count": str(mcp_tools_count),
+        "claims_count": str(claims_count), "kanban_cards": str(kanban_cards),
         "ats_score_10": f"{ats_pkg.ats_score.total_score_10:.2f}",
-        "kanban_cards": str(kanban_cards),
         "strategy_rows": _strategy_rows_html(strategy_results),
-        "fin_resume": html.escape(fin_report.resume_id),
-        "fin_waves": str(fin_report.reverse_deep_search.waves_matched),
-        "fin_cliff": f"{fin_report.reverse_deep_search.estimated_budget_cliff_survival:.4f}",
-        "fin_push": f"{fin_report.push_survival_prob:.4f}",
-        "fin_pull": f"{fin_report.pull_survival_prob:.4f}",
-        "fin_combined": f"{fin_report.combined_survival_prob:.4f}",
-        "fin_weakest": html.escape(fin_report.weakest_link),
-        "fin_top_action": html.escape(f"#{fin_top.reader_id} {fin_top.reader_name}"),
-        "fin_top_delta": f"{fin_top.delta_combined_survival:.4f}",
-        "bio_resume": html.escape(bio_report.resume_id),
-        "bio_waves": str(bio_report.reverse_deep_search.waves_matched),
-        "bio_cliff": f"{bio_report.reverse_deep_search.estimated_budget_cliff_survival:.4f}",
-        "bio_blockers": html.escape(", ".join(bio_report.reverse_deep_search.hard_blockers) or "none"),
-        "bio_push": f"{bio_report.push_survival_prob:.4f}",
-        "bio_pull": f"{bio_report.pull_survival_prob:.4f}",
-        "bio_combined": f"{bio_report.combined_survival_prob:.4f}",
-        "bio_weakest": html.escape(bio_report.weakest_link),
-        "bio_top_action": html.escape(f"#{bio_top.reader_id} {bio_top.reader_name}"),
-        "bio_top_delta": f"{bio_top.delta_combined_survival:.4f}",
     }
-
-    for page_name in ("index.html", "404.html"):
-        raw_html = (SITE_SRC / page_name).read_text(encoding="utf-8")
-        (out_dir / page_name).write_text(_fill_template(raw_html, replacements, page_name), encoding="utf-8")
+    for prefix, dataset in (("primary", sandbox), ("mixed", multidomain)):
+        replacements[f"{prefix}_n"] = str(dataset["n"])
+        for method in ("baseline", "tuned"):
+            replacements[f"{prefix}_{method}"] = f"{dataset[method + '_ndcg_at_5']:.3f}"
+    for kind in ("degree_required", "degree_desirable", "no_degree_needed"):
+        item = training[kind]
+        replacements[kind] = html.escape(item["requirement"])
+        replacements[f"{kind}_score"] = "—" if item["score"] is None else f"{100 * item['score']:.0f}/100"
+    for key, answer in zip(("specific", "generic"), training["answers"], strict=True):
+        replacements[f"{key}_answer"] = html.escape(answer["answer"])
+        replacements[f"{key}_score"] = f"{answer['score']:g}"
+        replacements[f"{key}_probe"] = html.escape(answer["follow_up"])
+    translations = load_json(SITE_SRC / "copy.json")
+    template = (SITE_SRC / "index.html").read_text(encoding="utf-8")
+    for language, filename in (("ru", "index.html"), ("en", "en.html")):
+        loc = {key: html.escape(pair[language]) for key, pair in translations.items()}
+        if loc.keys() & replacements.keys():
+            raise ValueError("Перевод заменяет вычисляемое значение")
+        params = {**replacements, **loc, "lang": language, "canonical": SITE_URL + ("" if language == "ru" else filename)}
+        (out_dir / filename).write_text(_fill_template(template, params, filename), encoding="utf-8")
+    error_page = (SITE_SRC / "404.html").read_text(encoding="utf-8")
+    (out_dir / "404.html").write_text(_fill_template(error_page, replacements, "404.html"), encoding="utf-8")
 
     shutil.copyfile(SITE_SRC / "styles.css", out_dir / "styles.css")
     shutil.copyfile(SITE_SRC / "app.js", out_dir / "app.js")
@@ -328,6 +378,7 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     (out_dir / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}sitemap.xml\n", encoding="utf-8")
     urls = [
         SITE_URL,
+        f"{SITE_URL}en.html",
         f"{SITE_URL}demo/resume-ats.html",
         f"{SITE_URL}demo/kanban-board.html",
     ]
@@ -350,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = build_site(Path(args.out))
     print(
         f"SITE BUILT: out={Path(args.out).resolve()} | version={summary['version']} | "
-        f"tests={summary['tests_count']} | mcp={summary['mcp_tools_count']} | claims={summary['claims_count']}"
+        f"test_functions={summary['tests_count']} | mcp={summary['mcp_tools_count']} | claims={summary['claims_count']}"
     )
     return 0
 

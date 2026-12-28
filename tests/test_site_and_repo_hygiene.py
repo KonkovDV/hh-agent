@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 import tarfile
@@ -76,6 +77,22 @@ def test_build_and_verify_github_pages_site(tmp_path: Path) -> None:
     assert summary["version"] == hh_agent.__version__
     assert verify_site.verify_site(site_out) == []
     assert lint_claims.main([str(site_out)]) == 0
+    assert summary["test_count_unit"] == "test_functions_before_parametrization"
+    for page, lang in (("index.html", "ru"), ("en.html", "en")):
+        html = (site_out / page).read_text(encoding="utf-8")
+        assert f'<html lang="{lang}">' in html
+        assert "80/100" in html and "100/100" in html
+        assert "check_offline.py" in html and "demo/search-lab.json" in html
+    training = json.loads((site_out / "demo/training.json").read_text(encoding="utf-8"))
+    assert training["degree_required"]["score"] is None
+    assert training["answers"][0]["score"] > training["answers"][1]["score"]
+    search = json.loads((site_out / "demo/search-lab.json").read_text(encoding="utf-8"))
+    assert search["expanded"]["full_at_k"] == 3
+    en = site_out / "en.html"
+    en.write_text(en.read_text(encoding="utf-8").replace('id="optional"', 'id="required"'), encoding="utf-8")
+    errors = verify_site.verify_site(site_out)
+    assert "en.html: повторяется id=required" in errors
+    assert "en.html: не найден элемент id=optional" in errors
 
 
 def test_site_build_refuses_to_remove_unrelated_files(tmp_path: Path) -> None:
