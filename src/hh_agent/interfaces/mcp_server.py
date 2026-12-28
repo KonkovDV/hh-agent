@@ -1,4 +1,4 @@
-"""MCPToolRegistry: JSON-RPC 2.0 MCP-сервер (stdio NDJSON/Content-Length + Streamable HTTP, v1.10.0).
+"""MCPToolRegistry: JSON-RPC 2.0 MCP-сервер (stdio NDJSON/Content-Length + Streamable HTTP, v1.11.0).
 
 Поддерживает версии спецификации MCP ``2025-11-25``, ``2025-06-18``, ``2025-03-26``, ``2024-11-05``:
 - 24 инструмента с ``annotations.readOnlyHint=True``, строгими ``inputSchema`` и ``structuredContent``;
@@ -562,7 +562,7 @@ class MCPToolRegistry:
                         "resources": {"subscribe": False, "listChanged": False},
                         "prompts": {"listChanged": False},
                     },
-                    "serverInfo": {"name": "hh-agent", "version": "1.10.0"},
+                    "serverInfo": {"name": "hh-agent", "version": "1.11.0"},
                     "instructions": (
                         "Read-only & advisory hh-agent MCP server. All 24 tools analyze vacancies, "
                         "simulate hh.ru readers, and draft zero-fabrication artifacts without mutating "

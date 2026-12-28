@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from hh_agent.domain.errors import HumanInterventionRequired
 from hh_agent.domain.models import ApplicationDraft, JudgeReport, Vacancy
@@ -176,14 +177,24 @@ class HITLAssistedSubmitter:
 
 
 class OfficialApiSubmitter:
-    """Адаптер для аккредитованных OAuth 2.0 интеграций.
+    """Адаптер для аккредитованных OAuth 2.0 интеграций `POST https://api.hh.ru/negotiations`.
 
-    Публичный applicant POST /negotiations ограничен hh.ru с декабря 2025 года.
-    При отсутствии официальных прав немедленно просит переключиться в HITL-режим.
+    По умолчанию (`enable_official_submit=False`) или без токена немедленно просит
+    переключиться в HITL-режим. При явном opt-in с действующим OAuth-токеном вызывает
+    документированный `OfficialHHApiClient.submit_negotiation(...)` с fail-closed остановкой
+    на любых 403/CAPTCHA/test_required/сетевых обрывах.
     """
 
-    def __init__(self, access_token: str | None = None) -> None:
+    def __init__(
+        self,
+        access_token: str | None = None,
+        *,
+        client: Any | None = None,
+        enable_official_submit: bool = False,
+    ) -> None:
         self.access_token = access_token
+        self.client = client
+        self.enable_official_submit = enable_official_submit
 
     def prepare_or_submit(
         self,
@@ -192,10 +203,17 @@ class OfficialApiSubmitter:
         judge_report: JudgeReport,
         approve: bool = False,
     ) -> tuple[bool, str | None]:
-        _ = (draft, judge_report, approve)
-        raise HumanInterventionRequired(
-            reason="APPLICANT_API_RESTRICTED_USE_HITL_MODE",
-            vacancy_id=vacancy.vacancy_id,
-            action_url=vacancy.hh_url,
-            details={"has_token": bool(self.access_token)},
-        )
+        _ = judge_report
+        token = self.access_token or (getattr(self.client, "access_token", None) if self.client is not None else None)
+        if not self.enable_official_submit or not approve or not token:
+            raise HumanInterventionRequired(
+                reason="APPLICANT_API_RESTRICTED_USE_HITL_MODE",
+                vacancy_id=vacancy.vacancy_id,
+                action_url=vacancy.hh_url,
+                details={"has_token": bool(token), "official_submit_enabled": self.enable_official_submit},
+            )
+        from .hh_api_adapter import OfficialHHApiClient
+
+        api_client = self.client if self.client is not None else OfficialHHApiClient(access_token=token)
+        api_client.submit_negotiation(vacancy.vacancy_id, draft.resume_id, draft.cover_letter)
+        return True, f"hh_api:{vacancy.vacancy_id}"

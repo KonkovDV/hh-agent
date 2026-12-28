@@ -20,16 +20,22 @@ See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_F
 Run one of these commands from the repository root. The demo uses synthetic vacancies and requires no account, API access or language model.
 
 ```powershell
-# Windows
+# Windows (out-of-the-box workspace + 1-click Antigravity & Codex MCP setup)
+.\start.bat -ConnectAgents
+
+# Windows (demo with synthetic fixtures)
 .\start.bat -SeedDemo
 ```
 
 ```bash
-# Linux or macOS
+# Linux or macOS (out-of-the-box workspace + 1-click Antigravity & Codex MCP setup)
+./start.sh --connect-agents
+
+# Linux or macOS (demo)
 ./start.sh --demo
 ```
 
-Open `http://127.0.0.1:8787/`. If prompted, enter `HH_AGENT_MCP_TOKEN` from the local `.env` file. Stop the server with `Ctrl+C`. The demo keeps its database, review cards and any imported profile under `outputs/demo/`. Run `start.bat` or `./start.sh` without flags to use a separate working database.
+Open `http://127.0.0.1:8787/` (the **«Старт и Автопилот»** tab walks through uploading a `.docx`/`.txt` résumé file, connecting official `hh.ru` OAuth 2.0, controlling the background autopilot cycle, and wiring Antigravity + Codex in one click). If prompted, enter `HH_AGENT_MCP_TOKEN` from the local `.env` file. Stop the server with `Ctrl+C`. The demo keeps its database, review cards and any imported profile under `outputs/demo/`. Run `start.bat` or `./start.sh` without flags to use a separate working database.
 
 ## Run an offline check from a source archive
 

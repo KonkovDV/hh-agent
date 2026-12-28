@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import hmac
@@ -84,14 +85,18 @@ from hh_agent.domain.models import (
     utc_now,
 )
 from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateMachine
+from hh_agent.infrastructure.agent_connect import connect_all_agents
+from hh_agent.infrastructure.autopilot import AutopilotController
 from hh_agent.infrastructure.backup import export_workspace_backup
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
+from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
 from hh_agent.infrastructure.interview import saved_interview
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_vacancies
 from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
     file_revision,
     import_resume_text_to_profile,
+    import_resume_to_profile,
     list_profile_snapshots,
     load_runtime_settings,
     rollback_profile_snapshot,
@@ -751,6 +756,21 @@ _DASHBOARD_JS: Final = """(() => {
   }
 
 """ + PREP_JS + MEETINGS_JS + """
+  function renderWizardStatus(state) {
+    const oa = document.getElementById("wizard-oauth-status");
+    if (oa && state.oauth) {
+      oa.textContent = state.oauth.connected
+        ? "Подключено (" + state.oauth.source + ")"
+        : (state.oauth.oauth_configured
+          ? "OAuth настроен — нажмите кнопку ниже для входа на hh.ru."
+          : "OAuth 2.0 не задан в .env (HH_CLIENT_ID / HH_CLIENT_SECRET). Доступен ручной ввод и Telegram.");
+    }
+    const apOutEl = document.getElementById("ap-out");
+    if (apOutEl && state.autopilot) {
+      apOutEl.textContent = JSON.stringify(state.autopilot, null, 2);
+    }
+  }
+
   async function refresh() {
     try {
       currentState = await apiGet("/api/state");
@@ -758,6 +778,7 @@ _DASHBOARD_JS: Final = """(() => {
       renderQueue(currentState);
       renderKanban(currentState);
       renderProfile(currentState);
+      renderWizardStatus(currentState);
     } catch (e) {
       setStatus(e.message, "warn");
     }
@@ -1090,6 +1111,108 @@ _DASHBOARD_JS: Final = """(() => {
   document.getElementById("btn-export-sarif").addEventListener("click", () => openProtectedBlob("/api/export/sarif", "hh_agent_audit.sarif.json", true));
   document.getElementById("btn-export-backup").addEventListener("click", () => openProtectedBlob("/api/workspace/backup", "hh_agent_backup.zip", true));
 
+  // Wizard: 1-click file upload, OAuth 2.0, Autopilot, Antigravity & Codex connect
+  const wizUploadBtn = document.getElementById("btn-wizard-upload");
+  if (wizUploadBtn) {
+    wizUploadBtn.addEventListener("click", async () => {
+      const inp = document.getElementById("wizard-resume-file");
+      const out = document.getElementById("wizard-upload-out");
+      if (!inp || !inp.files || !inp.files.length) {
+        setStatus("Выберите файл резюме (.docx, .txt, .md или .json).", "warn");
+        return;
+      }
+      const file = inp.files[0];
+      wizUploadBtn.disabled = true;
+      try {
+        const b64 = await new Promise((resolve, reject) => {
+          const rd = new FileReader();
+          rd.onload = () => {
+            const raw = String(rd.result || "");
+            const idx = raw.indexOf(",");
+            resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+          };
+          rd.onerror = () => reject(new Error("Не удалось прочитать файл"));
+          rd.readAsDataURL(file);
+        });
+        const res = await apiPost("/api/profile/upload-file", { filename: file.name, content_b64: b64 });
+        if (out) out.textContent = "Профиль загружен (" + file.name + "): слотов " + res.slots_count + ", фактов " + res.facts_count + ".";
+        setStatus("Резюме импортировано из файла " + file.name, "ok");
+        await refresh();
+      } catch (e) {
+        if (out) out.textContent = "Ошибка: " + e.message;
+        setStatus("Ошибка загрузки файла: " + e.message, "err");
+      } finally { wizUploadBtn.disabled = false; }
+    });
+  }
+
+  const oauthBtn = document.getElementById("btn-oauth-start");
+  if (oauthBtn) {
+    oauthBtn.addEventListener("click", async () => {
+      try {
+        const data = await apiGet("/api/hh/oauth/start");
+        window.open(data.authorize_url, "_blank", "noopener,noreferrer");
+        setStatus("Открыта официальная страница входа hh.ru OAuth 2.0.", "ok");
+      } catch (e) {
+        setStatus("OAuth 2.0: " + e.message, "warn");
+      }
+    });
+  }
+
+  function apPayload() {
+    const qRaw = (document.getElementById("ap-queries")?.value || "Python Backend").trim();
+    const queries = qRaw.split(",").map(s => s.trim()).filter(Boolean);
+    const area = (document.getElementById("ap-area")?.value || "1").trim();
+    const interval = parseInt(document.getElementById("ap-interval")?.value || "60", 10) || 60;
+    return { queries: queries.length ? queries : ["Python Backend"], area, interval_minutes: interval };
+  }
+  const apOut = document.getElementById("ap-out");
+  const btnApStart = document.getElementById("btn-ap-start");
+  const btnApOnce = document.getElementById("btn-ap-once");
+  const btnApStop = document.getElementById("btn-ap-stop");
+  if (btnApStart) btnApStart.addEventListener("click", async () => {
+    try {
+      const st = await apiPost("/api/autopilot/start", apPayload());
+      if (apOut) apOut.textContent = JSON.stringify(st, null, 2);
+      setStatus("Автопилот запущен (интервал " + st.config.interval_minutes + " мин).", "ok");
+      await refresh();
+    } catch (e) { setStatus("Ошибка автопилота: " + e.message, "err"); }
+  });
+  if (btnApOnce) btnApOnce.addEventListener("click", async () => {
+    try {
+      const st = await apiPost("/api/autopilot/run-once", apPayload());
+      if (apOut) apOut.textContent = JSON.stringify(st, null, 2);
+      setStatus(st.paused_reason ? "Цикл на паузе: " + (st.paused_guidance || st.paused_reason) : "Разовый цикл завершён: обработано " + st.last_processed, st.paused_reason ? "warn" : "ok");
+      await refresh();
+    } catch (e) { setStatus("Ошибка цикла: " + e.message, "err"); }
+  });
+  if (btnApStop) btnApStop.addEventListener("click", async () => {
+    try {
+      const st = await apiPost("/api/autopilot/stop", {});
+      if (apOut) apOut.textContent = JSON.stringify(st, null, 2);
+      setStatus("Автопилот остановлен.", "ok");
+    } catch (e) { setStatus("Ошибка остановки: " + e.message, "err"); }
+  });
+
+  const agentsOut = document.getElementById("agents-out");
+  const btnConnectAgents = document.getElementById("btn-connect-agents");
+  const btnProbeAgents = document.getElementById("btn-probe-agents");
+  if (btnConnectAgents) btnConnectAgents.addEventListener("click", async () => {
+    btnConnectAgents.disabled = true;
+    try {
+      const res = await apiPost("/api/agents/connect", { verify_live: true });
+      if (agentsOut) agentsOut.textContent = JSON.stringify(res, null, 2);
+      setStatus("Antigravity и Codex настроены автоматически.", "ok");
+    } catch (e) { setStatus("Ошибка подключения агентов: " + e.message, "err"); }
+    finally { btnConnectAgents.disabled = false; }
+  });
+  if (btnProbeAgents) btnProbeAgents.addEventListener("click", async () => {
+    try {
+      const res = await apiGet("/api/agents/status");
+      if (agentsOut) agentsOut.textContent = JSON.stringify(res, null, 2);
+      setStatus("Проверены пути конфигов Antigravity и Codex.", "ok");
+    } catch (e) { setStatus("Ошибка проверки агентов: " + e.message, "err"); }
+  });
+
   refresh();
 })();
 """
@@ -1130,6 +1253,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         f'<div class="brand">hh-agent v{__version__} <span class="chip ok">{mcp_note}</span></div>'
         '<nav class="tabs">'
         '<button type="button" class="tab active" data-tab="queue">Очередь</button>'
+        '<button type="button" class="tab" data-tab="wizard">Старт и Автопилот</button>'
         '<button type="button" class="tab" data-tab="kanban">Отклики</button>'
         '<button type="button" class="tab" data-tab="ingest">Вакансии</button>'
         '<button type="button" class="tab" data-tab="twin">Резюме</button>'
@@ -1168,6 +1292,32 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<input id="plan-interviews" type="number" min="0" max="20" value="0"></div></div>'
         '<pre id="plan-out"></pre></div>'
         '<div id="reminders-box"></div><div id="queue-list" class="grid"></div></section>'
+        # Tab 1b: Out-of-the-Box Wizard, OAuth 2.0, Autopilot & Antigravity/Codex Connect
+        '<section id="panel-wizard" class="panel"><h2>Быстрый запуск «из коробки» и автопилот</h2>'
+        '<div class="grid">'
+        '<div class="card"><h3>1. Загрузите ваше резюме</h3>'
+        '<label for="wizard-resume-file">Файл резюме (.docx, .txt, .md или .json)</label>'
+        '<input id="wizard-resume-file" type="file" accept=".docx,.txt,.md,.json">'
+        '<div class="row"><button type="button" class="primary" id="btn-wizard-upload">Загрузить и сохранить профиль</button></div>'
+        '<div id="wizard-upload-out" class="meta"></div></div>'
+        '<div class="card"><h3>2. Подключение к hh.ru (OAuth 2.0)</h3>'
+        '<div id="wizard-oauth-status" class="meta">Статус OAuth проверяется...</div>'
+        '<div class="row"><button type="button" class="primary" id="btn-oauth-start">Войти через официальный hh.ru OAuth 2.0</button></div>'
+        '<p class="note">Если API hh.ru ограничен для вашего аккаунта, автопилот поставит задачу на паузу и вы сможете добавлять вакансии через вкладку «Вакансии» или Telegram.</p></div>'
+        '<div class="card"><h3>3. Автономный цикл (Автопилот)</h3>'
+        '<label for="ap-queries">Поисковые запросы (через запятую)</label><input id="ap-queries" value="Python Backend">'
+        '<label for="ap-area">Город (area ID: 1=Москва, 2=СПб)</label><input id="ap-area" value="1">'
+        '<label for="ap-interval">Интервал запуска (мин)</label><input id="ap-interval" type="number" min="5" max="1440" value="60">'
+        '<div class="row"><button type="button" class="primary" id="btn-ap-start">Запустить автопилот</button>'
+        '<button type="button" id="btn-ap-once">Прогнать 1 цикл</button>'
+        '<button type="button" id="btn-ap-stop">Пауза</button></div>'
+        '<pre id="ap-out"></pre></div>'
+        '<div class="card"><h3>4. Подключить Antigravity и Codex (MCP)</h3>'
+        '<p class="note">Автоматически пропишет локальный MCP-мост в конфиги Antigravity и OpenAI Codex CLI (без сохранения секрета в JSON/TOML).</p>'
+        '<div class="row"><button type="button" class="primary" id="btn-connect-agents">Подключить Antigravity и Codex</button>'
+        '<button type="button" id="btn-probe-agents">Проверить статус конфигов</button></div>'
+        '<pre id="agents-out"></pre></div>'
+        '</div></section>'
         # Tab 2: Kanban & Funnel
         '<section id="panel-kanban" class="panel"><h2>Мои отклики</h2>'
         '<div id="funnel-kpis" class="kpis"></div>'
@@ -1283,9 +1433,37 @@ class _DashboardRuntime:
         self.llm_mode = llm_mode
         self.lock = threading.RLock()
         self.mandate_authority = MandateAuthority(secrets.token_bytes(32))
-        self.hh_client = hh_client or OfficialHHApiClient(
-            access_token=self.settings.hh_access_token,
-            hh_user_agent=self.settings.hh_user_agent,
+        self.oauth_client = HHOAuthClient(
+            HHOAuthConfig(
+                client_id=self.settings.hh_client_id,
+                client_secret=self.settings.hh_client_secret,
+                redirect_uri=self.settings.hh_oauth_redirect_uri,
+                token_path=Path(self.settings.hh_token_path),
+                user_agent=self.settings.hh_user_agent,
+            )
+        )
+        self._oauth_states: set[str] = set()
+        if hh_client is not None:
+            self.hh_client = hh_client
+        else:
+            self.hh_client = OfficialHHApiClient(
+                access_token=self.settings.hh_access_token,
+                hh_user_agent=self.settings.hh_user_agent,
+                token_refresher=lambda: self.oauth_client.get_valid_access_token(
+                    env_token=self.settings.hh_access_token
+                )[0],
+            )
+        self.autopilot = AutopilotController(
+            db_path=self.db_path,
+            review_dir=self.review_dir,
+            get_policy=lambda: self.policy,
+            get_profile=lambda: self.profile,
+            get_settings=lambda: self.settings,
+            get_hh_client=lambda: self.hh_client,
+            mandate_authority=self.mandate_authority,
+            shared_lock=self.lock,
+            oauth_client=self.oauth_client,
+            llm_mode=self.llm_mode,
         )
         self.mcp_registry = MCPToolRegistry(policy=policy, profile=profile, db_path=self.db_path)
         self.csrf_token = secrets.token_hex(24)
@@ -1484,6 +1662,46 @@ class _DashboardRuntime:
                 "merkle_root_sha256": merkle_root,
                 "merkle_tree_size": tree_size,
             },
+            "oauth": self.oauth_client.status(env_token=self.settings.hh_access_token),
+            "autopilot": self.autopilot.status(),
+        }
+
+    def upload_resume_file(
+        self,
+        *,
+        filename: str,
+        content_b64: str,
+        candidate_id: str = "cand_local_001",
+        persist: bool = True,
+    ) -> dict[str, Any]:
+        """Безопасная загрузка файла резюме (.docx/.txt/.md/.json) из браузера с автоснимком отката."""
+        suffix = Path(filename or "resume.txt").suffix.lower()
+        if suffix not in {".docx", ".txt", ".md", ".json"}:
+            raise ValueError("Поддерживаются только файлы .docx, .txt, .md и .json")
+        try:
+            raw_bytes = base64.b64decode(content_b64.encode("ascii"), validate=True)
+        except Exception as exc:
+            raise ValueError("Некорректное содержимое base64 файла") from exc
+        if not raw_bytes or len(raw_bytes) > 4 * 1024 * 1024:
+            raise ValueError("Файл пуст или превышает допустимый размер 4 МиБ")
+        with tempfile.TemporaryDirectory(prefix="hh-upload-") as tmp:
+            tmp_file = Path(tmp) / f"upload{suffix}"
+            tmp_file.write_bytes(raw_bytes)
+            imported = import_resume_to_profile(tmp_file, candidate_id=candidate_id)
+        with self.lock:
+            saved_path: str | None = None
+            if persist and self.profile_path is not None:
+                save_profile_json(imported, self.profile_path, expected_revision=self._profile_file_revision)
+                self._profile_file_revision = file_revision(self.profile_path)
+                saved_path = str(self.profile_path)
+            self.profile = imported
+            self.mcp_registry.profile = imported
+        return {
+            "imported": True,
+            "filename": Path(filename).name,
+            "slots_count": len(imported.resume_slots),
+            "facts_count": len(imported.evidence_facts),
+            "persisted_to": saved_path,
         }
 
 
@@ -1840,6 +2058,87 @@ def _make_handler(
                 if not self._check_origin() or not self._check_auth():
                     return
                 self._send_json(200, {"snapshots": runtime.list_snapshots()}, {"Cache-Control": "no-store"})
+                return
+            if path == "/api/hh/oauth/status":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(200, runtime.oauth_client.status(env_token=runtime.settings.hh_access_token))
+                return
+            if path == "/api/hh/oauth/start":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                if not runtime.oauth_client.config.is_configured:
+                    self._send_json(
+                        400,
+                        {
+                            "error": (
+                                "OAuth 2.0 не настроен: укажите HH_CLIENT_ID и HH_CLIENT_SECRET в локальном .env "
+                                "(или используйте ручной ввод вакансий / Telegram)."
+                            )
+                        },
+                    )
+                    return
+                state = runtime.oauth_client.issue_state()
+                with runtime.lock:
+                    runtime._oauth_states.add(state)
+                self._send_json(
+                    200,
+                    {
+                        "authorize_url": runtime.oauth_client.build_authorize_url(state),
+                        "redirect_uri": runtime.oauth_client.config.redirect_uri,
+                    },
+                )
+                return
+            if path == "/api/hh/oauth/callback":
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                code = (params.get("code") or [""])[0].strip()
+                state = (params.get("state") or [""])[0].strip()
+                err = (params.get("error") or [""])[0].strip()
+                if err:
+                    self._send_json(400, {"error": f"OAuth hh.ru отклонён: {err}"})
+                    return
+                matched_state: str | None = None
+                with runtime.lock:
+                    for expected in list(runtime._oauth_states):
+                        if runtime.oauth_client.verify_state(expected, state):
+                            matched_state = expected
+                            runtime._oauth_states.discard(expected)
+                            break
+                if matched_state is None or not code:
+                    self._send_json(400, {"error": "Недействительный или устаревший OAuth state/code"})
+                    return
+                try:
+                    tok = runtime.oauth_client.exchange_code(code)
+                    runtime.hh_client.access_token = tok.access_token
+                except RuntimeError as exc:
+                    self._send_json(502, {"error": str(exc)})
+                    return
+                ok_html = (
+                    "<!doctype html><html lang='ru'><head><meta charset='utf-8'>"
+                    "<title>hh-agent OAuth</title></head><body>"
+                    "<h1>Аккаунт hh.ru успешно подключён</h1>"
+                    "<p>Токен сохранён локально. Вы можете закрыть эту вкладку и вернуться в панель hh-agent.</p>"
+                    "</body></html>"
+                )
+                self._send_bytes(
+                    200,
+                    ok_html.encode("utf-8"),
+                    "text/html; charset=utf-8",
+                    {"Content-Security-Policy": "default-src 'none'; base-uri 'none'"},
+                )
+                return
+            if path == "/api/autopilot/status":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(200, runtime.autopilot.status())
+                return
+            if path == "/api/agents/status":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                srv_addr = self.server.server_address
+                srv_port = int(srv_addr[1]) if isinstance(srv_addr, tuple) and len(srv_addr) >= 2 else 8787
+                mcp_url = f"http://127.0.0.1:{srv_port}/mcp"
+                self._send_json(200, connect_all_agents(mcp_url=mcp_url, dry_run=True, verify_live=False))
                 return
             resume = re.fullmatch(r"/api/resume-(tex|json|html|docx)/(.+)", path)
             if resume:
@@ -2381,6 +2680,65 @@ def _make_handler(
                     self._send_json(200, dataclasses.asdict(reply))
                     return
 
+                if path == "/api/profile/upload-file":
+                    upload_res = runtime.upload_resume_file(
+                        filename=str(body.get("filename") or "resume.txt"),
+                        content_b64=str(body.get("content_b64") or ""),
+                        candidate_id=str(body.get("candidate_id") or "cand_local_001"),
+                        persist=bool(body.get("persist", True)),
+                    )
+                    self._send_json(200, upload_res)
+                    return
+
+                if path == "/api/autopilot/start":
+                    raw_q = body.get("queries")
+                    queries = [str(x).strip() for x in raw_q if str(x).strip()] if isinstance(raw_q, list) else None
+                    st = runtime.autopilot.start(
+                        queries=queries,
+                        area=str(body.get("area")) if body.get("area") is not None else None,
+                        per_page=int(body["per_page"]) if body.get("per_page") is not None else None,
+                        hydrate=int(body["hydrate"]) if body.get("hydrate") is not None else None,
+                        interval_minutes=int(body.get("interval_minutes", 60)),
+                        run_immediately=bool(body.get("run_immediately", True)),
+                    )
+                    self._send_json(200, st)
+                    return
+
+                if path == "/api/autopilot/run-once":
+                    raw_q = body.get("queries")
+                    queries = [str(x).strip() for x in raw_q if str(x).strip()] if isinstance(raw_q, list) else None
+                    st = runtime.autopilot.run_once(
+                        queries=queries,
+                        area=str(body.get("area")) if body.get("area") is not None else None,
+                        per_page=int(body["per_page"]) if body.get("per_page") is not None else None,
+                        hydrate=int(body["hydrate"]) if body.get("hydrate") is not None else None,
+                    )
+                    self._send_json(200, st)
+                    return
+
+                if path == "/api/autopilot/stop":
+                    self._send_json(200, runtime.autopilot.stop())
+                    return
+
+                if path == "/api/agents/connect":
+                    srv_addr = self.server.server_address
+                    srv_port = int(srv_addr[1]) if isinstance(srv_addr, tuple) and len(srv_addr) >= 2 else 8787
+                    mcp_url = str(body.get("mcp_url") or f"http://127.0.0.1:{srv_port}/mcp")
+                    env_file = str(body.get("env_file") or ".env")
+                    dry_run = bool(body.get("dry_run", False))
+                    verify_live = bool(body.get("verify_live", False))
+                    agents_res = connect_all_agents(
+                        mcp_url=mcp_url,
+                        env_file=env_file,
+                        workspace_root=Path.cwd(),
+                        antigravity_config_path=body.get("antigravity_config_path"),
+                        codex_config_path=body.get("codex_config_path"),
+                        dry_run=dry_run,
+                        verify_live=verify_live,
+                    )
+                    self._send_json(200, agents_res)
+                    return
+
                 self._send_json(404, {"error": "Not found"})
             except KeyError:
                 self._send_json(404, {"error": "Resource not found"})
@@ -2464,7 +2822,7 @@ def serve_web_dashboard(
     llm_mode: str = "auto",
     open_browser: bool = False,
 ) -> None:
-    server, _ = create_web_dashboard_server(
+    server, runtime = create_web_dashboard_server(
         policy=policy,
         profile=profile,
         db_path=db_path,
@@ -2491,6 +2849,7 @@ def serve_web_dashboard(
     except KeyboardInterrupt:
         pass
     finally:
+        runtime.autopilot.stop()
         server.shutdown()
         server.server_close()
 

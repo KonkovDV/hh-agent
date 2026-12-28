@@ -74,8 +74,11 @@ from hh_agent.domain.models import (
     parse_iso_dt,
     utc_now,
 )
+from hh_agent.infrastructure.agent_connect import connect_all_agents
+from hh_agent.infrastructure.autopilot import AutopilotController
 from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup
 from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource, OfficialHHApiClient
+from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import (
     load_candidate_profile,
@@ -1659,6 +1662,115 @@ def _cmd_prompt_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_connect_agents(args: argparse.Namespace) -> int:
+    result = connect_all_agents(
+        mcp_url=args.url,
+        env_file=args.env_file,
+        workspace_root=Path.cwd(),
+        antigravity_config_path=args.antigravity_config,
+        codex_config_path=args.codex_config,
+        dry_run=args.dry_run,
+        verify_live=not args.no_probe,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_hh_oauth_status(args: argparse.Namespace) -> int:
+    settings = load_runtime_settings(args.policy if Path(args.policy).is_file() else None)
+    client = HHOAuthClient(
+        HHOAuthConfig(
+            client_id=settings.hh_client_id,
+            client_secret=settings.hh_client_secret,
+            redirect_uri=settings.hh_oauth_redirect_uri,
+            token_path=Path(settings.hh_token_path),
+            user_agent=settings.hh_user_agent,
+        )
+    )
+    print(json.dumps(client.status(env_token=settings.hh_access_token), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_hh_oauth_url(args: argparse.Namespace) -> int:
+    settings = load_runtime_settings(args.policy if Path(args.policy).is_file() else None)
+    client = HHOAuthClient(
+        HHOAuthConfig(
+            client_id=settings.hh_client_id,
+            client_secret=settings.hh_client_secret,
+            redirect_uri=settings.hh_oauth_redirect_uri,
+            token_path=Path(settings.hh_token_path),
+            user_agent=settings.hh_user_agent,
+        )
+    )
+    state = client.issue_state()
+    print(
+        json.dumps(
+            {
+                "authorize_url": client.build_authorize_url(state),
+                "redirect_uri": client.config.redirect_uri,
+                "state": state,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_autopilot(args: argparse.Namespace) -> int:
+    import threading
+
+    policy = load_policy(args.policy)
+    profile = load_candidate_profile(args.profile)
+    settings = load_runtime_settings(args.policy)
+    oauth = HHOAuthClient(
+        HHOAuthConfig(
+            client_id=settings.hh_client_id,
+            client_secret=settings.hh_client_secret,
+            redirect_uri=settings.hh_oauth_redirect_uri,
+            token_path=Path(settings.hh_token_path),
+            user_agent=settings.hh_user_agent,
+        )
+    )
+    hh_client = OfficialHHApiClient(
+        access_token=settings.hh_access_token,
+        hh_user_agent=settings.hh_user_agent,
+        token_refresher=lambda: oauth.get_valid_access_token(env_token=settings.hh_access_token)[0],
+    )
+    raw_key = os.environ.get("HH_AGENT_MANDATE_KEY", "").encode("utf-8")
+    mandate = MandateAuthority(raw_key if len(raw_key) >= 32 else secrets.token_bytes(32))
+    ctl = AutopilotController(
+        db_path=args.db,
+        review_dir=args.review_dir,
+        get_policy=lambda: policy,
+        get_profile=lambda: profile,
+        get_settings=lambda: settings,
+        get_hh_client=lambda: hh_client,
+        mandate_authority=mandate,
+        shared_lock=threading.RLock(),
+        oauth_client=oauth,
+        llm_mode=args.llm_mode,
+    )
+    queries = list(args.query) if args.query else ["Python Backend"]
+    if args.once or args.max_cycles == 1:
+        st = ctl.run_once(queries=queries, area=args.area, per_page=args.per_page, hydrate=args.hydrate)
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+        return 0
+    cycles = max(1, int(args.max_cycles)) if args.max_cycles else None
+    done = 0
+    last_status: dict[str, object] = {}
+    while True:
+        last_status = ctl.run_once(queries=queries, area=args.area, per_page=args.per_page, hydrate=args.hydrate)
+        done += 1
+        if last_status.get("paused_reason"):
+            break
+        if cycles is not None and done >= cycles:
+            break
+        time.sleep(max(5, int(args.interval_min)) * 60.0)
+    print(json.dumps(last_status, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hh-agent", description="Подбор вакансий, подготовка резюме и учёт откликов")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -2099,6 +2211,38 @@ def build_parser() -> argparse.ArgumentParser:
     pp_grp.add_argument("--file")
     p_pp.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_pp.set_defaults(func=_cmd_prompt_preview)
+
+    p_ca = sub.add_parser("connect-agents", help="Автоподключение Antigravity и Codex CLI к живому MCP в 1 шаг")
+    p_ca.add_argument("--url", default=os.environ.get("HH_AGENT_MCP_URL", "http://127.0.0.1:8787/mcp"))
+    p_ca.add_argument("--env-file", default=os.environ.get("HH_AGENT_ENV_FILE", ".env"))
+    p_ca.add_argument("--antigravity-config")
+    p_ca.add_argument("--codex-config")
+    p_ca.add_argument("--dry-run", action="store_true")
+    p_ca.add_argument("--no-probe", action="store_true")
+    p_ca.set_defaults(func=_cmd_connect_agents)
+
+    p_os = sub.add_parser("hh-oauth-status", help="Статус подключения официального OAuth 2.0 hh.ru (без секретов)")
+    p_os.add_argument("--policy", default=LOCAL_POLICY_PATH)
+    p_os.set_defaults(func=_cmd_hh_oauth_status)
+
+    p_ou = sub.add_parser("hh-oauth-url", help="Сгенерировать официальную ссылку авторизации OAuth 2.0 hh.ru")
+    p_ou.add_argument("--policy", default=LOCAL_POLICY_PATH)
+    p_ou.set_defaults(func=_cmd_hh_oauth_url)
+
+    p_ap = sub.add_parser("autopilot", help="Автономный цикл поиска, оценки и подготовки откликов по официальному API hh.ru")
+    p_ap.add_argument("--query", action="append", default=[])
+    p_ap.add_argument("--area", default="1")
+    p_ap.add_argument("--per-page", type=int, default=10)
+    p_ap.add_argument("--hydrate", type=int, default=5)
+    p_ap.add_argument("--interval-min", type=int, default=60)
+    p_ap.add_argument("--once", action="store_true")
+    p_ap.add_argument("--max-cycles", type=int)
+    p_ap.add_argument("--policy", default=LOCAL_POLICY_PATH)
+    p_ap.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_ap.add_argument("--db", default="outputs/hh_agent.db")
+    p_ap.add_argument("--review-dir", default="outputs/review_queue")
+    p_ap.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
+    p_ap.set_defaults(func=_cmd_autopilot)
 
     return parser
 

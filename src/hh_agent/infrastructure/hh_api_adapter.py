@@ -333,11 +333,20 @@ class OfficialHHApiClient:
         hh_user_agent: str = f"hh-agent/{__version__} (contact: local-user@example.invalid)",
         rate_limiter: TokenBucketRateLimiter | None = None,
         max_retries: int = 3,
+        token_refresher: Callable[[], str | None] | None = None,
     ) -> None:
         self.access_token = access_token
         self.hh_user_agent = hh_user_agent
         self.rate_limiter = rate_limiter or TokenBucketRateLimiter(rps=1.0, burst=2)
         self.max_retries = max_retries
+        self._token_refresher = token_refresher
+
+    def _effective_token(self) -> str | None:
+        if self._token_refresher is not None:
+            refreshed = self._token_refresher()
+            if refreshed:
+                self.access_token = refreshed
+        return self.access_token
 
     def _request_json(
         self,
@@ -353,8 +362,9 @@ class OfficialHHApiClient:
             "Accept": "application/json",
             "HH-User-Agent": self.hh_user_agent,
         }
-        if self.access_token:
-            headers["Authorization"] = f"Bearer {self.access_token}"
+        token = self._effective_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
 
         last_err: Exception | None = None
         for attempt in range(self.max_retries):
@@ -502,6 +512,80 @@ class OfficialHHApiClient:
                     pass
             hydrated.append(vac)
         return hydrated
+
+    def submit_negotiation(
+        self,
+        vacancy_id: str,
+        resume_id: str,
+        message: str = "",
+    ) -> dict[str, Any]:
+        """Отправляет отклик через официальный документированный OAuth 2.0 метод `POST /negotiations`.
+
+        Никаких ретраев при `403`/бизнес-ошибках; при сетевом обрыве поднимает `UncertainSubmissionError`.
+        """
+        token = self._effective_token()
+        if not token:
+            raise AuthRequiredError("Для POST /negotiations требуется действующий OAuth-токен hh.ru")
+
+        self.rate_limiter.acquire()
+        form_data: dict[str, str] = {
+            "vacancy_id": vacancy_id,
+            "resume_id": resume_id,
+        }
+        if message.strip():
+            form_data["message"] = message.strip()
+        encoded = urllib.parse.urlencode(form_data).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.BASE_URL}/negotiations",
+            data=encoded,
+            method="POST",
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "HH-User-Agent": self.hh_user_agent,
+                "Authorization": f"Bearer {token}",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                status = int(getattr(resp, "status", 201))
+                return {
+                    "submitted": True,
+                    "status": status,
+                    "vacancy_id": vacancy_id,
+                    "resume_id": resume_id,
+                }
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            classified = classify_hh_api_error(exc.code, body)
+            if exc.code == 403 or classified["code"] in {
+                "HH_API_CAPTCHA_REQUIRED",
+                "HH_API_TEST_REQUIRED",
+                "HH_API_ALREADY_APPLIED",
+                "HH_API_RESUME_VISIBILITY_CONFLICT",
+                "HH_API_LIMIT_EXCEEDED",
+                "HH_API_APPLICATION_DENIED",
+                "HH_API_PAYMENT_REQUIRED",
+                "HH_API_INVALID_VACANCY",
+                "HH_API_RESUME_NOT_FOUND",
+            }:
+                raise HumanInterventionRequired(
+                    reason=f"HH_API_FORBIDDEN_OR_CAPTCHA:{classified['code']} (HTTP {exc.code})",
+                    vacancy_id=vacancy_id,
+                    action_url=f"https://hh.ru/vacancy/{vacancy_id}",
+                    details={
+                        "error_code": classified["code"],
+                        "error_type": classified["error_type"],
+                        "error_value": classified["error_value"],
+                        "human_guidance": classified["human_guidance"],
+                        "body_preview": body[:300],
+                    },
+                ) from exc
+            raise RuntimeError(f"HH API POST /negotiations HTTP {exc.code}: {body[:300]}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise UncertainSubmissionError(
+                f"Сетевой обрыв после POST /negotiations ({vacancy_id}): {exc}"
+            ) from exc
 
     def health_check(self) -> dict[str, Any]:
         """Лёгкая проверка доступности публичного API `api.hh.ru`."""

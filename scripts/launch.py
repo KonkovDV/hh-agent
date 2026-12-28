@@ -22,6 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--open-browser", action="store_true")
+    parser.add_argument("--connect-agents", action="store_true", help="Auto-configure Antigravity and Codex MCP before start")
     parser.add_argument("--check", action="store_true", help="Run doctor and exit")
     args, extra = parser.parse_known_args(argv)
     if extra and not args.check:
@@ -72,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         serve.extend(["--fallback-profile", cli.DEFAULT_PROFILE_PATH, "--llm-mode", "heuristic"])
     if args.open_browser:
         serve.append("--open-browser")
+    if args.connect_agents and not args.demo:
+        cli.main(["connect-agents", "--url", f"http://127.0.0.1:{args.port}/mcp", "--env-file", ".env", "--no-probe"])
     return cli.main(serve)
 
 

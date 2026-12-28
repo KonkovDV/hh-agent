@@ -1,6 +1,7 @@
 param(
     [switch]$SeedDemo,
     [switch]$NoBrowser,
+    [switch]$ConnectAgents,
     [ValidateRange(1, 65535)][int]$Port = 8787,
     [switch]$CheckOnly,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$DoctorArgs
@@ -9,6 +10,7 @@ $ErrorActionPreference = "Stop"
 $launcher = Join-Path $PSScriptRoot "scripts\launch.py"
 $arguments = @("-X", "utf8", "-B", $launcher, "--port", "$Port")
 if ($SeedDemo) { $arguments += "--demo" }
+if ($ConnectAgents) { $arguments += "--connect-agents" }
 if ($CheckOnly) {
     $arguments += "--check"
     $arguments += $DoctorArgs

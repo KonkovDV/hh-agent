@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import tomllib
@@ -83,10 +84,17 @@ def load_dotenv_file(path: str | Path = ".env") -> list[str]:
 @dataclass(frozen=True)
 class RuntimeSettings:
     hh_access_token: str | None = None
+    hh_client_id: str = ""
+    hh_client_secret: str = ""
+    hh_oauth_redirect_uri: str = "http://127.0.0.1:8787/api/hh/oauth/callback"
+    hh_token_path: str = "outputs/hh_oauth_token.json"
     hh_user_agent: str = f"hh-agent/{__version__} (contact: local-user@example.invalid)"
     hh_db_path: str = "outputs/hh_agent.db"
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "llama3"
+    llm_executor_model: str | None = None
+    llm_planner_model: str | None = None
+    llm_deep_model: str | None = None
     llm_api_key: str = ""
     llm_timeout_sec: int = 30
     llm_max_retries: int = 2
@@ -116,6 +124,9 @@ def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSetti
     env_base_url = os.environ.get("LLM_BASE_URL", "").strip()
     llm_base_url = env_base_url or str(llm_cfg.get("base_url", "http://localhost:11434/v1"))
     llm_model = os.environ.get("LLM_MODEL", "").strip() or str(llm_cfg.get("model", "llama3"))
+    llm_executor = os.environ.get("LLM_EXECUTOR_MODEL", "").strip() or str(llm_cfg.get("executor_model", "")).strip() or None
+    llm_planner = os.environ.get("LLM_PLANNER_MODEL", "").strip() or str(llm_cfg.get("planner_model", "")).strip() or None
+    llm_deep = os.environ.get("LLM_DEEP_MODEL", "").strip() or str(llm_cfg.get("deep_model", "")).strip() or None
     llm_effort_raw = os.environ.get("LLM_REASONING_EFFORT", "").strip() or str(llm_cfg.get("reasoning_effort", "")).strip()
     llm_reasoning_effort = llm_effort_raw or None
 
@@ -128,15 +139,32 @@ def load_runtime_settings(policy_path: str | Path | None = None) -> RuntimeSetti
     tg_enabled = bool(tg_cfg.get("enabled", False)) or bool(tg_token and tg_chat)
 
     hh_token = os.environ.get("HH_ACCESS_TOKEN", "").strip() or None
+    hh_client_id = os.environ.get("HH_CLIENT_ID", "").strip()
+    hh_client_secret = os.environ.get("HH_CLIENT_SECRET", "").strip()
+    hh_redirect = os.environ.get(
+        "HH_OAUTH_REDIRECT_URI",
+        str(hh_cfg.get("oauth_redirect_uri", "http://127.0.0.1:8787/api/hh/oauth/callback")),
+    ).strip()
+    hh_token_path = os.environ.get(
+        "HH_TOKEN_FILE",
+        str(hh_cfg.get("token_path", "outputs/hh_oauth_token.json")),
+    ).strip()
     hh_ua = str(hh_cfg.get("user_agent", f"hh-agent/{__version__} (contact: local-user@example.invalid)"))
     hh_db = os.environ.get("HH_AGENT_DB", "").strip() or str(hh_cfg.get("db_path", "outputs/hh_agent.db"))
 
     return RuntimeSettings(
         hh_access_token=hh_token,
+        hh_client_id=hh_client_id,
+        hh_client_secret=hh_client_secret,
+        hh_oauth_redirect_uri=hh_redirect,
+        hh_token_path=hh_token_path,
         hh_user_agent=hh_ua,
         hh_db_path=hh_db,
         llm_base_url=llm_base_url,
         llm_model=llm_model,
+        llm_executor_model=llm_executor,
+        llm_planner_model=llm_planner,
+        llm_deep_model=llm_deep,
         llm_api_key=llm_api_key,
         llm_timeout_sec=int(llm_cfg.get("timeout_sec", 30)),
         llm_max_retries=int(llm_cfg.get("max_retries", 2)),
@@ -171,6 +199,9 @@ def build_llm_provider(
             ru_cloud_only=policy.ru_cloud_only,
             cache_repo=cache_repo,
             reasoning_effort=settings.llm_reasoning_effort,
+            executor_model=settings.llm_executor_model,
+            planner_model=settings.llm_planner_model,
+            deep_model=settings.llm_deep_model,
         )
     return LocalHeuristicLLMProvider()
 
@@ -196,6 +227,19 @@ def bootstrap_workspace(root: str | Path = ".", *, force: bool = False) -> dict[
         if src.is_file():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+            if key == "env":
+                raw_env = dst.read_text(encoding="utf-8-sig", errors="ignore")
+                if re.search(r"(?m)^HH_AGENT_MCP_TOKEN=\s*$", raw_env):
+                    gen_tok = secrets.token_urlsafe(32)
+                    raw_env = re.sub(
+                        r"(?m)^HH_AGENT_MCP_TOKEN=\s*$",
+                        f"HH_AGENT_MCP_TOKEN={gen_tok}",
+                        raw_env,
+                        count=1,
+                    )
+                    dst.write_text(raw_env, encoding="utf-8", newline="\n")
+                    if os.name != "nt":
+                        os.chmod(dst, 0o600)
             status[key] = f"created:{dst}"
         else:
             status[key] = f"missing_template:{src}"
