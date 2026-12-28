@@ -2,7 +2,7 @@
 
 [Русский](README.md) · [Documentation](docs/README.md) · [Limitations](LIMITS.md) · [Changelog](CHANGELOG.md)
 
-**A local assistant for job applications on hh.ru.** Paste a vacancy, compare it with your experience and prepare a résumé and cover letter. The review screen shows the profile entries used for each résumé bullet. You submit the application yourself.
+**A local assistant for job applications on hh.ru.** Paste a vacancy, compare it with your experience and prepare a résumé and cover letter. The review screen shows the profile entries used for each résumé bullet. By default, you submit the application yourself. Before you start a search, the dashboard shows whether the current settings allow automatic submission.
 
 Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT license](LICENSE).
 
