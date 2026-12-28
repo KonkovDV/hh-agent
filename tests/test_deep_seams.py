@@ -387,5 +387,5 @@ def test_selective_abstention_notary_gate_mandate_outbox_and_mcp_v070(tmp_path: 
     raw_vacs = load_json("data/fixtures/sample_vacancies_osint.json")
     reg = MCPToolRegistry(policy=ApplicationPolicy(), profile=profile)
     out = reg.call_tool("audit_system_seams", {"vacancies": raw_vacs})
-    assert out["version"] == "1.7.0"
+    assert out["version"] == "1.8.0"
     assert out["monotonicity_certified"] is True

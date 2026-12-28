@@ -490,8 +490,136 @@ def file_revision(path: str | Path) -> str | None:
         return None
 
 
+_SNAPSHOT_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z_[0-9a-f]{12}$")
+
+
+def _snapshot_dir(profile_path: Path) -> Path:
+    return profile_path.parent / f".{profile_path.stem}_snapshots"
+
+
+def _write_snapshot_bytes(target: Path, raw: bytes, *, max_snapshots: int = 10) -> dict[str, Any]:
+    digest = hashlib.sha256(raw).hexdigest()
+    snap_dir = _snapshot_dir(target)
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    existing = list_profile_snapshots(target)
+    if existing and existing[0]["sha256"] == digest:
+        return existing[0]
+    now_dt = datetime.now(UTC)
+    snap_id = f"{now_dt.strftime('%Y%m%dT%H%M%SZ')}_{digest[:12]}"
+    snap_path = snap_dir / f"{snap_id}.json"
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix=".snap-", dir=snap_dir, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, snap_path)
+        if os.name != "nt":
+            os.chmod(snap_path, 0o600)
+    except Exception:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        raise
+    all_snaps = sorted(snap_dir.glob("*.json"), reverse=True)
+    for stale in all_snaps[max(1, max_snapshots) :]:
+        stale.unlink(missing_ok=True)
+    return {
+        "snapshot_id": snap_id,
+        "created_at": now_dt.isoformat(),
+        "sha256": digest,
+        "bytes": len(raw),
+    }
+
+
+def save_profile_snapshot(profile_path: str | Path, *, max_snapshots: int = 10) -> dict[str, Any] | None:
+    """Сохраняет версионный снимок существующего файла профиля перед заменой."""
+    target = Path(profile_path)
+    if not target.is_file():
+        return None
+    return _write_snapshot_bytes(target, target.read_bytes(), max_snapshots=max_snapshots)
+
+
+def list_profile_snapshots(profile_path: str | Path) -> list[dict[str, Any]]:
+    """Возвращает список версионных снимков профиля от новых к старым (без ПДн)."""
+    target = Path(profile_path)
+    snap_dir = _snapshot_dir(target)
+    if not snap_dir.is_dir():
+        return []
+    items: list[dict[str, Any]] = []
+    for path in sorted(snap_dir.glob("*.json"), reverse=True):
+        snap_id = path.stem
+        if not _SNAPSHOT_ID_RE.fullmatch(snap_id):
+            continue
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        stamp = snap_id.split("_", 1)[0]
+        created_at = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC).isoformat()
+        items.append(
+            {
+                "snapshot_id": snap_id,
+                "created_at": created_at,
+                "sha256": digest,
+                "bytes": len(raw),
+            }
+        )
+    return items
+
+
+def rollback_profile_snapshot(
+    profile_path: str | Path,
+    snapshot_id: str,
+    *,
+    expected_revision: str | None = None,
+) -> dict[str, Any]:
+    """Атомарно восстанавливает профиль из указанного снимка, сохраняя снимок текущей версии."""
+    if not _SNAPSHOT_ID_RE.fullmatch(snapshot_id.strip()):
+        raise ValueError(f"Некорректный идентификатор снимка: {snapshot_id!r}")
+    target = Path(profile_path)
+    snap_path = (_snapshot_dir(target) / f"{snapshot_id.strip()}.json").resolve()
+    if not snap_path.is_relative_to(_snapshot_dir(target).resolve()) or not snap_path.is_file():
+        raise FileNotFoundError(f"Снимок профиля не найден: {snapshot_id}")
+
+    # Проверяем валидность снимка до записи.
+    from hh_agent.infrastructure.loaders import load_candidate_profile
+
+    restored_profile = load_candidate_profile(snap_path)
+    raw = snap_path.read_bytes()
+    if expected_revision is not None and file_revision(target) != expected_revision:
+        raise DraftChangedError("Файл профиля изменился. Повторите проверку перед откатом.")
+    if target.is_file():
+        save_profile_snapshot(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix=".profile-rb-", dir=target.parent, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except Exception:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        raise
+    return {
+        "restored_snapshot_id": snapshot_id.strip(),
+        "revision": hashlib.sha256(raw).hexdigest(),
+        "slots_count": len(restored_profile.resume_slots),
+        "facts_count": len(restored_profile.evidence_facts),
+    }
+
+
 def save_profile_json(
-    profile: CandidateProfile, out_path: str | Path, *, expected_revision: str | None = None,
+    profile: CandidateProfile,
+    out_path: str | Path,
+    *,
+    expected_revision: str | None = None,
+    keep_snapshot: bool = True,
 ) -> Path:
     """Создаёт новый файл или заменяет указанную ревизию профиля."""
     payload = {
@@ -563,7 +691,10 @@ def save_profile_json(
             os.fsync(stream.fileno())
         if file_revision(target) != expected_revision:
             raise DraftChangedError("Файл профиля изменился. Повторите сравнение перед заменой.")
+        previous_bytes = target.read_bytes() if (keep_snapshot and target.is_file()) else None
         os.replace(temporary, target)
+        if previous_bytes is not None:
+            _write_snapshot_bytes(target, previous_bytes)
         temporary = None
     finally:
         if temporary is not None:

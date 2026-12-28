@@ -1,5 +1,13 @@
 # История изменений
 
+## [1.8.0] — 2026-12-29
+
+- **Одноколоночный экспорт `.docx` на чистом stdlib (`E2`):** `export_adapted_resume_docx()`, CLI `adapt-resume --out-docx` и Web `GET /api/resume-docx/<id>?channels=...` создают детерминированный OOXML-файл с поддержкой кириллицы, XML-экранированием и строгой фильтрацией выбранных контактов (`C-136`).
+- **Версионные снимки и обратимый откат профиля (`D2`):** при замене профиля через `save_profile_json()` автоматически сохраняется снимок предыдущей версии (после успешного `os.replace`); добавлены CLI `profile-snapshots` / `rollback-profile` и Web API `GET /api/profile/snapshots` + `POST /api/profile/rollback` с проверкой `snapshot_id` от path traversal (`C-137`).
+- **Режим «Спокойный темп» (`SearchRegime.CALM_PACE` / `calm_pace`):** пресет бережного поиска для соискателей без работы и под нагрузкой (до `5` вакансий и `<= 45` минут ревью в день, автоматический блок вакансий с `PAYMENT_FROM_CANDIDATE` и `BELOW_MROT_2026`) в CLI `plan-day`, Web и MCP `plan_daily_portfolio` (`C-138`).
+- **Гибридное смешивание Tier 1 + судья в `eval-sandbox`:** добавлен валидируемый параметр `SandboxConfig.tier1_blend_weight` и этап `+ гибрид T1+судья 0.5` в `eval-sandbox --explain` (на основной выборке устраняет разброс равных баллов `0.950 → 1.000`, на мультидоменной поднимает `nDCG@5` с `0.584 → 0.792`, `C-135`).
+- **Детерминированный security-fuzzing и фикс парсинга `Host`/`Origin`:** добавлен оффлайн fuzz-контур (`510+` входов) для парсеров, JCS/Merkle, MCP framing и HTTP/URL-гвардов (`C-139`); найден и закрыт fail-closed краш `ValueError` при некорректных IPv6-скобках в `is_host_allowed()`/`is_origin_allowed()` (`mcp_http.py`), расширен детектор `PAYMENT_FROM_CANDIDATE` на «оплатить обучение/стажировку/медосмотр/форму»; версия синхронизирована в 4 точках на `1.8.0`, реестр расширен до `C-139`.
+
 ## [1.7.0] — 2026-12-29
 
 - Устранены замечания статического анализа безопасности (CodeQL и OpenSSF Scorecard): исключён полиномиальный ReDoS в разборе рублёвой зарплаты (`TelegramVacancyParser`), добавлена защита от HTTP Response Splitting (`sanitize_http_header()` + allowlist `MCP-Protocol-Version`) в обоих HTTP-серверах, сужены права верхнего уровня в `.github/workflows/codeql.yml` до `contents: read`, а `tests/conftest.py` изолирует оффлайн-тесты от локального `.env` разработчика.

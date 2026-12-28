@@ -15,6 +15,7 @@ from pathlib import Path
 
 from hh_agent import __version__
 from hh_agent.application.ats_templates import (
+    export_adapted_resume_docx,
     export_adapted_resume_json_resume,
     export_adapted_resume_latex,
     preview_llm_payload,
@@ -91,8 +92,10 @@ from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
     file_revision,
     import_resume_to_profile,
+    list_profile_snapshots,
     load_dotenv_file,
     load_runtime_settings,
+    rollback_profile_snapshot,
     save_profile_json,
 )
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
@@ -437,6 +440,7 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
             ("+ обязательные условия", measure(dataclasses.replace(tuned_cfg, reorder_by_requirements=False))),
             ("+ оценка требований", cmp.tuned),
             ("+ порог очереди", measure(dataclasses.replace(tuned_cfg, apply_queue_threshold=True))),
+            ("Гибрид T1+судья (0.5/0.5)", measure(dataclasses.replace(tuned_cfg, tier1_blend_weight=0.5))),
         ]
         for name, result in stages:
             print(f"{name:<26} | {result.ranked_count:>8} | {result.ndcg_at_k:>6.3f} | {result.tie_averaged_ndcg:.3f}")
@@ -1167,6 +1171,10 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
             + "\n",
             encoding="utf-8",
         )
+    if args.out_docx:
+        out_docx = Path(args.out_docx)
+        out_docx.parent.mkdir(parents=True, exist_ok=True)
+        out_docx.write_bytes(export_adapted_resume_docx(pkg, profile, contact_channels=scope_list))
     print(json.dumps(
         {
             "vacancy_id": pkg.vacancy_id,
@@ -1193,10 +1201,22 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
             "out_html": str(Path(args.out_html).resolve()) if args.out_html else None,
             "out_tex": str(Path(args.out_tex).resolve()) if args.out_tex else None,
             "out_json_resume": str(Path(args.out_json_resume).resolve()) if args.out_json_resume else None,
+            "out_docx": str(Path(args.out_docx).resolve()) if args.out_docx else None,
         },
         ensure_ascii=False,
         indent=2,
     ))
+    return 0
+
+
+def _cmd_profile_snapshots(args: argparse.Namespace) -> int:
+    print(json.dumps({"snapshots": list_profile_snapshots(args.profile)}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_rollback_profile(args: argparse.Namespace) -> int:
+    result = rollback_profile_snapshot(args.profile, args.snapshot_id)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -1818,9 +1838,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_adapt.add_argument("--out-html")
     p_adapt.add_argument("--out-tex")
     p_adapt.add_argument("--out-json-resume")
+    p_adapt.add_argument("--out-docx")
     p_adapt.add_argument("--contact-scope", help="Подмножество каналов: email,telegram,phone,github")
     p_adapt.add_argument("--now", default=FIXTURE_TIME)
     p_adapt.set_defaults(func=_cmd_adapt_resume)
+
+    p_snaps = sub.add_parser("profile-snapshots", help="Показать версионные снимки локального профиля (без ПДн)")
+    p_snaps.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_snaps.set_defaults(func=_cmd_profile_snapshots)
+
+    p_rb = sub.add_parser("rollback-profile", help="Восстановить локальный профиль из сохранённого снимка")
+    p_rb.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_rb.add_argument("--snapshot-id", required=True)
+    p_rb.set_defaults(func=_cmd_rollback_profile)
 
     p_prep = sub.add_parser("prep-interview", help="Пакет подготовки к собеседованию: Topic Map, STAR, мок-вопросы, ЗП («Предсобес»)")
     p_prep.add_argument("--vacancy-id", required=True)

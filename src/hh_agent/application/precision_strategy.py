@@ -29,6 +29,7 @@ from hh_agent.domain.models import (
 )
 
 from .employer_osint import EmployerOSINTEngine
+from .radar_tools import VacancyRedFlagDetector
 from .rrf_ranker import ReciprocalRankFusionRanker
 from .scoring import Tier1HybridScorer
 
@@ -38,6 +39,7 @@ class SearchRegime(str, Enum):
     CORE_PRECISION = "core_precision"
     COLD_START_EXPLORE = "cold_start_explore"
     PASSIVE_UPGRADE = "passive_upgrade"
+    CALM_PACE = "calm_pace"
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,8 @@ class RegimeSpec:
     weekly_interview_capacity: int
     max_active_pending_reviews: int
     description: str
+    max_human_minutes: float | None = None
+    block_critical_red_flags: bool = False
 
 
 REGIME_PRESETS: dict[SearchRegime, RegimeSpec] = {
@@ -108,6 +112,22 @@ REGIME_PRESETS: dict[SearchRegime, RegimeSpec] = {
         weekly_interview_capacity=3,
         max_active_pending_reviews=5,
         description="Пассивный апгрейд текущей позиции: только Tier S/A с высоким EV, без экспериментов Tier B.",
+    ),
+    SearchRegime.CALM_PACE: RegimeSpec(
+        regime=SearchRegime.CALM_PACE,
+        daily_min=2,
+        daily_max=5,
+        tier_shares={
+            VacancyTier.TIER_S_SNIPER: 0.60,
+            VacancyTier.TIER_A_PRECISION: 0.40,
+            VacancyTier.TIER_B_EXPLORE: 0.00,
+        },
+        min_marginal_ev=0.30,
+        weekly_interview_capacity=4,
+        max_active_pending_reviews=6,
+        description="Спокойный темп (бережный поиск без выгорания): до 5 вакансий и <= 45 мин/день, блок МРОТ/обмана.",
+        max_human_minutes=45.0,
+        block_critical_red_flags=True,
     ),
 }
 
@@ -244,6 +264,7 @@ class PrecisionPortfolioPlanner:
         self._osint = osint_engine or EmployerOSINTEngine()
         self._rrf = rrf_ranker or ReciprocalRankFusionRanker()
         self._tier1 = tier1_scorer or Tier1HybridScorer()
+        self._red_flags = VacancyRedFlagDetector()
 
     def build_daily_plan(
         self,
@@ -311,6 +332,14 @@ class PrecisionPortfolioPlanner:
             if dossier.ghost_status is GhostJobStatus.GHOST_RISK:
                 skipped[v.vacancy_id] = "GHOST_RISK"
                 continue
+            if spec.block_critical_red_flags:
+                rf_report = self._red_flags.analyze(v)
+                blocked_codes = [
+                    f.code for f in rf_report.findings if f.code in {"PAYMENT_FROM_CANDIDATE", "BELOW_MROT_2026"}
+                ]
+                if blocked_codes:
+                    skipped[v.vacancy_id] = f"CALM_PACE_SAFETY_FILTER:{','.join(blocked_codes)}"
+                    continue
             if dossier.recommended_tier is VacancyTier.TIER_C_SKIP:
                 skipped[v.vacancy_id] = "TIER_C_SKIP"
                 continue
@@ -445,6 +474,21 @@ class PrecisionPortfolioPlanner:
                 skipped[dropped.vacancy_id] = "DAILY_QUOTA_REACHED"
 
         selected.sort(key=lambda c: (c.marginal_ev, c.rrf_score), reverse=True)
+        if spec.max_human_minutes is not None:
+            within_budget: list[PlannedApplication] = []
+            used_minutes = 0.0
+            budget_hit = False
+            for item in selected:
+                if used_minutes + item.estimated_minutes <= spec.max_human_minutes + 1e-9:
+                    within_budget.append(item)
+                    used_minutes += item.estimated_minutes
+                else:
+                    skipped[item.vacancy_id] = "CALM_PACE_TIME_BUDGET_45M"
+                    budget_hit = True
+            selected = within_budget
+            if budget_hit and stopped_reason is None:
+                stopped_reason = "CALM_PACE_TIME_BUDGET_45M"
+
         allocated_by_tier = {t.value: 0 for t in self._TIER_PRIORITY}
         for item in selected:
             allocated_by_tier[item.tier.value] += 1

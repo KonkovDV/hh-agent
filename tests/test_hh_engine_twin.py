@@ -316,7 +316,7 @@ def test_mcp_tool_simulate_hh_8_readers_v090() -> None:
     registry.serve_stdio(stdin=io.StringIO(reqs), stdout=out)
     responses = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
 
-    assert responses[0]["result"]["serverInfo"]["version"] == "1.7.0"
+    assert responses[0]["result"]["serverInfo"]["version"] == "1.8.0"
     assert len(responses[1]["result"]["tools"]) == 24
     assert responses[2]["result"]["isError"] is False
     payload = json.loads(responses[2]["result"]["content"][0]["text"])

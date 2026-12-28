@@ -47,7 +47,14 @@ hh-agent import-resume --file proposed.json --preview
 hh-agent import-resume --file proposed.json --confirm REVISION
 ```
 
-Подтверждение относится к конкретному вводу и цели. Изменение исходника или профиля требует нового просмотра. Импорт записывает временный файл рядом с целевым и заменяет его после успешной записи. При одновременной работе используйте один процесс для записи. Встроенной истории восстановлений пока нет. Сравнение выполняется локально. Вывод может содержать фрагменты опыта, поэтому храните его так же бережно, как резюме.
+Подтверждение относится к конкретному вводу и цели. Изменение исходника или профиля требует нового просмотра. Импорт записывает временный файл рядом с целевым, заменяет его атомарно и сохраняет до 10 предыдущих версий профиля в локальный каталог снимков рядом с файлом. Посмотреть снимки и откатиться можно без потери текущей версии:
+
+```bash
+hh-agent profile-snapshots --profile data/private/candidate_profile.json
+hh-agent rollback-profile --profile data/private/candidate_profile.json --snapshot-id SNAPSHOT_ID
+```
+
+В веб-панели для тех же операций доступны `GET /api/profile/snapshots` и `POST /api/profile/rollback` (с `{"snapshot_id": "..."}`, авторизацией и CSRF). Сравнение выполняется локально. Вывод может содержать фрагменты опыта, поэтому храните его так же бережно, как резюме.
 
 ### Для клиентов веб-панели
 
@@ -132,10 +139,10 @@ hh-agent redraft --vacancy-id VACANCY_ID --db outputs/hh_agent.db --policy confi
 В панели выберите каналы связи на вкладке **Резюме**. По умолчанию выбран адрес почты. В CLI без `--contact-scope` включены все заполненные контактные поля. Например, следующий вызов оставляет только почту в блоке контактов.
 
 ```bash
-hh-agent adapt-resume --vacancy-id osint_fintech_fresh --contact-scope email --out-html outputs/cv.html --out-tex outputs/cv.tex --out-json-resume outputs/cv.json
+hh-agent adapt-resume --vacancy-id osint_fintech_fresh --contact-scope email --out-html outputs/cv.html --out-tex outputs/cv.tex --out-json-resume outputs/cv.json --out-docx outputs/cv.docx
 ```
 
-Пример использует вымышленный профиль. Для своих данных укажите `--profile` и `--vacancies`. В API параметр `?channels=email` работает для HTML, LaTeX и JSON. Пустое значение `?channels=` скрывает все каналы. Выбор не меняет имя, город или произвольный текст в описании опыта.
+Пример использует вымышленный профиль. Для своих данных укажите `--profile` и `--vacancies`. В API параметр `?channels=email` работает для HTML, LaTeX, JSON и одноколоночного DOCX (`GET /api/resume-docx/{id}?channels=email`). Пустое значение `?channels=` скрывает все каналы. Выбор не меняет имя, город или произвольный текст в описании опыта. Для бережного дневного ритма без выгорания доступен режим `hh-agent plan-day --regime calm_pace` (до 5 вакансий и `<= 45` минут ревью, с блокировкой вакансий ниже МРОТ и с оплатой от кандидата).
 
 ## Docker Compose
 

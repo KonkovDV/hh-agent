@@ -1,9 +1,12 @@
-"""Экспорт в LaTeX и JSON Resume, предпросмотр текста после маскировки контактов."""
+"""Экспорт в LaTeX, DOCX и JSON Resume, предпросмотр текста после маскировки контактов."""
 
 from __future__ import annotations
 
+import io
+import zipfile
 from collections.abc import Sequence
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from hh_agent.domain.models import CandidateProfile
 
@@ -135,6 +138,94 @@ def export_adapted_resume_json_resume(
             "omitted_contact_channels": scoped["omitted_channels"],
         },
     }
+
+
+def _clean_xml_text(text: str) -> str:
+    """Удаляет недопустимые в XML 1.0 управляющие символы и экранирует разметку."""
+    safe = "".join(ch for ch in text if ch in ("\t", "\n", "\r") or ord(ch) >= 0x20)
+    return xml_escape(safe)
+
+
+def _docx_paragraph(text: str, *, bold: bool = False, size_half_pt: int = 22) -> str:
+    rpr = f"<w:rPr>{'<w:b/>' if bold else ''}<w:sz w:val=\"{size_half_pt}\"/></w:rPr>"
+    return f"<w:p><w:r>{rpr}<w:t xml:space=\"preserve\">{_clean_xml_text(text)}</w:t></w:r></w:p>"
+
+
+def export_adapted_resume_docx(
+    pkg: AdaptedResumePackage,
+    profile: CandidateProfile,
+    *,
+    contact_channels: Sequence[str] | None = None,
+) -> bytes:
+    """Генерирует одноколоночный ATS-безопасный `.docx` средствами stdlib строго без фабрикации."""
+    scoped = select_contact_scope(profile, contact_channels)
+    contact_parts = [
+        val for val in scoped["contacts"].values() if isinstance(val, str) and val
+    ]
+    if profile.city.strip():
+        contact_parts.insert(0, profile.city.strip())
+
+    paragraphs: list[str] = [
+        _docx_paragraph(profile.full_name or "Кандидат", bold=True, size_half_pt=32),
+        _docx_paragraph(pkg.target_title, bold=True, size_half_pt=24),
+    ]
+    if contact_parts:
+        paragraphs.append(_docx_paragraph(" · ".join(contact_parts), size_half_pt=20))
+
+    paragraphs.append(_docx_paragraph("Резюме", bold=True, size_half_pt=24))
+    for line in pkg.summary_lines or ("—",):
+        paragraphs.append(_docx_paragraph(f"• {line}", size_half_pt=21))
+
+    paragraphs.append(_docx_paragraph("Ключевые навыки", bold=True, size_half_pt=24))
+    paragraphs.append(_docx_paragraph(", ".join(pkg.prioritized_skills) or "—", size_half_pt=21))
+
+    paragraphs.append(_docx_paragraph("Опыт работы", bold=True, size_half_pt=24))
+    if pkg.tailored_bullets:
+        for bullet in pkg.tailored_bullets:
+            heading = " — ".join(s for s in (bullet["role_title"], bullet["company"]) if s)
+            prefix = f"{heading}: " if heading else ""
+            paragraphs.append(_docx_paragraph(f"• {prefix}{bullet['exact_claim']}", size_half_pt=21))
+    else:
+        paragraphs.append(_docx_paragraph("• —", size_half_pt=21))
+
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body>"
+        + "".join(paragraphs)
+        + "<w:sectPr/>"
+        "</w:body>"
+        "</w:document>"
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for arcname, xml_body in (
+            ("[Content_Types].xml", content_types_xml),
+            ("_rels/.rels", rels_xml),
+            ("word/document.xml", document_xml),
+        ):
+            info = zipfile.ZipInfo(filename=arcname, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, xml_body.encode("utf-8"))
+    return buf.getvalue()
 
 
 def preview_llm_payload(

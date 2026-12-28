@@ -45,6 +45,11 @@ class SandboxConfig:
     use_mirror_judge: bool = True
     reorder_by_requirements: bool = True
     apply_queue_threshold: bool = False
+    tier1_blend_weight: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.tier1_blend_weight <= 1.0:
+            raise ValueError("tier1_blend_weight must be between 0.0 and 1.0")
 
 
 @dataclass(frozen=True)
@@ -176,7 +181,15 @@ class SandboxEvaluator:
                 report = judge.evaluate(item.vacancy, slot, profile)
                 if report.deterministic_score is None or report.cutoff_failed or (config.apply_queue_threshold and report.bucket == FitBucket.SKIP):
                     continue
-                pred_score = report.deterministic_score if config.reorder_by_requirements else t1.score
+                if config.reorder_by_requirements:
+                    w = config.tier1_blend_weight
+                    pred_score = (
+                        round(w * t1.score + (1.0 - w) * report.deterministic_score, 6)
+                        if w > 0.0
+                        else report.deterministic_score
+                    )
+                else:
+                    pred_score = t1.score
             else:
                 pred_score = t1.score
 

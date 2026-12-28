@@ -139,12 +139,16 @@ def is_host_allowed(host_header: str | None, allowed_hosts: Sequence[str] = ()) 
     if not host_header:
         return False
     raw = host_header.strip()
-    if not raw or any(ch.isspace() or ch in {"/", "\\", "@"} for ch in raw):
+    if not raw or any(ch.isspace() or ch in {"/", "\\", "@", "\x00"} for ch in raw):
         return False
-    parsed = urlsplit(f"http://{raw}")
-    if not parsed.hostname:
+    try:
+        parsed = urlsplit(f"http://{raw}")
+        hostname_raw = parsed.hostname
+    except ValueError:
         return False
-    hostname = parsed.hostname.lower().strip("[]")
+    if not hostname_raw:
+        return False
+    hostname = hostname_raw.lower().strip("[]")
     if is_loopback_host(hostname):
         return True
     extra = {h.strip().lower().strip("[]") for h in allowed_hosts if h.strip()}
@@ -155,10 +159,14 @@ def is_origin_allowed(origin: str, allowed_origins: Sequence[str]) -> bool:
     raw = origin.strip()
     if raw in allowed_origins:
         return True
-    parts = urlsplit(raw)
-    if parts.scheme not in {"http", "https"} or not parts.hostname:
+    try:
+        parts = urlsplit(raw)
+        hostname = parts.hostname
+    except ValueError:
         return False
-    return is_loopback_host(parts.hostname)
+    if parts.scheme not in {"http", "https"} or not hostname:
+        return False
+    return is_loopback_host(hostname)
 
 
 def _make_handler(

@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from hh_agent import __version__
 from hh_agent.application.ats_templates import (
+    export_adapted_resume_docx,
     export_adapted_resume_json_resume,
     export_adapted_resume_latex,
     preview_llm_payload,
@@ -84,12 +85,14 @@ from hh_agent.domain.models import (
 from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateMachine
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
 from hh_agent.infrastructure.interview import saved_interview
-from hh_agent.infrastructure.loaders import load_vacancies
+from hh_agent.infrastructure.loaders import load_candidate_profile, load_vacancies
 from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
     file_revision,
     import_resume_text_to_profile,
+    list_profile_snapshots,
     load_runtime_settings,
+    rollback_profile_snapshot,
     save_profile_json,
 )
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
@@ -1318,6 +1321,24 @@ class _DashboardRuntime:
                 "persisted_path": target.name if target else None,
             }
 
+    def list_snapshots(self) -> list[dict[str, Any]]:
+        with self.lock:
+            return list_profile_snapshots(self.profile_path) if self.profile_path else []
+
+    def rollback_profile(self, snapshot_id: str) -> dict[str, Any]:
+        with self.lock:
+            if self.profile_path is None:
+                raise ValueError("Путь файла профиля не настроен для отката.")
+            info = rollback_profile_snapshot(
+                self.profile_path, snapshot_id, expected_revision=self._profile_file_revision,
+            )
+            restored = load_candidate_profile(self.profile_path)
+            self.profile = restored
+            self.mcp_registry = MCPToolRegistry(policy=self.policy, profile=restored, db_path=self.db_path)
+            self._profile_file_revision = file_revision(self.profile_path)
+            self._import_key = secrets.token_bytes(32)
+            return info
+
     def _build_pipeline(self, repo: SQLiteStateRepository, *, demo: bool = False) -> ApplicationPipeline:
         mode = "heuristic" if demo else self.llm_mode
         llm = build_llm_provider(self.policy, self.settings, cache_repo=repo, provider_mode=mode)
@@ -1758,7 +1779,12 @@ def _make_handler(
                     },
                 )
                 return
-            resume = re.fullmatch(r"/api/resume-(tex|json|html)/(.+)", path)
+            if path == "/api/profile/snapshots":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(200, {"snapshots": runtime.list_snapshots()}, {"Cache-Control": "no-store"})
+                return
+            resume = re.fullmatch(r"/api/resume-(tex|json|html|docx)/(.+)", path)
             if resume:
                 if not self._check_origin() or not self._check_auth():
                     return
@@ -1782,7 +1808,15 @@ def _make_handler(
                     return
                 filename = f"resume_{safe_slug(vid, 'id')}.{resume[1]}"
                 headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
-                if resume[1] == "tex":
+                if resume[1] == "docx":
+                    docx_bytes = export_adapted_resume_docx(pkg, profile, contact_channels=channels)
+                    self._send_bytes(
+                        200,
+                        docx_bytes,
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers,
+                    )
+                elif resume[1] == "tex":
                     tex = export_adapted_resume_latex(pkg, profile, contact_channels=channels)
                     self._send_bytes(200, tex.encode("utf-8"), "application/x-tex; charset=utf-8", headers)
                 else:
@@ -2105,6 +2139,14 @@ def _make_handler(
                 if path in {"/api/profile/preview", "/api/profile/import"}:
                     result = runtime.import_profile(body, preview=path.endswith("/preview"))
                     self._send_json(200, result, {"Cache-Control": "no-store"})
+                    return
+
+                if path == "/api/profile/rollback":
+                    sid = str(body.get("snapshot_id") or "").strip()
+                    if not sid:
+                        self._send_json(400, {"error": "snapshot_id is required"})
+                        return
+                    self._send_json(200, runtime.rollback_profile(sid), {"Cache-Control": "no-store"})
                     return
 
                 if path.startswith("/api/applications/") and path.endswith("/approve"):

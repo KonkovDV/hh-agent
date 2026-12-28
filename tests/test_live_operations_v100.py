@@ -451,7 +451,7 @@ def test_web_dashboard_api_csrf_origin_hitl_and_cohosted_mcp(tmp_path: Path) -> 
         st_state, _, body_state = _http_call(f"{base}/api/state")
         assert st_state == 200
         state_data = json.loads(body_state)
-        assert state_data["version"] == "1.7.0"
+        assert state_data["version"] == "1.8.0"
         assert state_data["mcp_enabled"] is True
 
         # Без CSRF -> 403; чужой Origin -> 403
@@ -559,7 +559,7 @@ def test_web_dashboard_api_csrf_origin_hitl_and_cohosted_mcp(tmp_path: Path) -> 
             body={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
         )
         assert st_mcp == 200 and mcp_hdrs.get("Mcp-Session-Id")
-        assert json.loads(body_mcp)["result"]["serverInfo"]["version"] == "1.7.0"
+        assert json.loads(body_mcp)["result"]["serverInfo"]["version"] == "1.8.0"
     finally:
         server.shutdown()
         server.server_close()
