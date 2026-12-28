@@ -389,7 +389,7 @@ _DASHBOARD_JS: Final = """(() => {
       const employer = it.employer_name ? " · " + it.employer_name : "";
       card.appendChild(el("h3", "", (it.title || it.vacancy_id) + employer));
       const stage = { AWAITING_APPROVAL: "На проверке", APPROVED: "Одобрено", PAUSED_HUMAN_ACTION: "Нужно ваше решение" };
-      const score = it.judge_score == null ? "" : " · Локальная оценка " + Math.round(it.judge_score * 100) + " из 100";
+      const score = it.pause_reason === "VACANCY_CHANGED" || it.judge_score == null ? "" : " · Локальная оценка " + Math.round(it.judge_score * 100) + " из 100";
       const format = { concise_star: "Короткое письмо", osint_problem_fit: "С вопросом о задаче", direct_tech_bullets: "Примеры из резюме" };
       const style = it.cover_letter ? " · " + (format[it.letter_style] || "Письмо") : "";
       card.appendChild(el("div", "note", stage[it.state] + style + score + " · " + it.vacancy_id));
@@ -521,8 +521,47 @@ _DASHBOARD_JS: Final = """(() => {
       });
       row.appendChild(bRej);
       card.appendChild(row);
+      card.appendChild(vacancyHistory(it.vacancy_id));
       box.appendChild(card);
     });
+  }
+
+  function vacancyHistory(vid) {
+    const details = el("details");
+    details.appendChild(el("summary", "", "История условий и оценок"));
+    const output = el("div", "note");
+    details.appendChild(output);
+    const names = {
+      title:"должность", employer_id:"код работодателя", employer_name:"работодатель", area:"город",
+      work_format:"формат работы", professional_role:"специализация", key_skills:"навыки",
+      description:"описание", salary:"оплата", archived:"статус архива", has_test:"тест",
+      response_url:"внешняя форма", response_letter_required:"нужно ли письмо"
+    };
+    const date = value => new Date(value).toLocaleString("ru-RU");
+    let loading = false;
+    details.addEventListener("toggle", async () => {
+      if (!details.open || loading) return;
+      loading = true;
+      output.textContent = "Загружаем историю…";
+      try {
+        const data = await apiGet("/api/applications/" + encodeURIComponent(vid) + "/history");
+        output.replaceChildren(el("p", "", "Последние изменения при импорте"));
+        if (!data.versions.length) output.appendChild(el("p","","Версий пока нет."));
+        for (const v of data.versions) {
+          const changes = v.fields.map(k => names[k] || k).join(", ") || "исходная запись";
+          output.appendChild(el("p","","№ " + v.version + " · " + date(v.at) + " · " + changes));
+        }
+        if (data.assessments.length) output.appendChild(el("p","","Оценки по данным профиля"));
+        for (const a of data.assessments) {
+          const score = a.score == null ? "нужно уточнение" : Math.round(a.score * 100) + " из 100";
+          const count = a.total ? " · совпадений " + a.confirmed + " из " + a.total : " · нет требований";
+          output.appendChild(el("p","",date(a.at) + " · " + score + count));
+        }
+      } catch (_) {
+        output.textContent = "История недоступна. Проверьте доступ и откройте раздел ещё раз.";
+      } finally { loading = false; }
+    });
+    return details;
   }
 
   function nextOutcomesFor(stateName) {
@@ -561,7 +600,8 @@ _DASHBOARD_JS: Final = """(() => {
       cards.forEach((cd) => {
         const item = el("div", "col-item");
         item.appendChild(el("strong", "", cd.vacancy_id));
-        item.appendChild(el("div", "meta", cd.state + " · J=" + (cd.judge_score ?? "-")));
+        item.appendChild(el("div", "meta", cd.state + (cd.judge_score == null ? "" : " · " + Math.round(cd.judge_score * 100) + " из 100")));
+        item.appendChild(vacancyHistory(cd.vacancy_id));
         const actions = nextOutcomesFor(cd.state);
         if (actions.length) {
           const row = el("div", "row");
@@ -1460,6 +1500,16 @@ def _make_handler(
                     return
                 self._send_json(200, build_a2a_agent_card(runtime.profile, runtime.policy))
                 return
+            if path.startswith("/api/applications/") and path.endswith("/history"):
+                if not self._check_origin() or not self._check_auth():
+                    return
+                vid = unquote(path[len("/api/applications/") : -len("/history")]).strip()
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    if not vid or repo.get_application(vid) is None:
+                        self._send_json(404, {"error": "Карточка не найдена."})
+                        return
+                    self._send_json(200, repo.vacancy_history(vid))
+                return
             if path == "/api/state":
                 if not self._check_origin() or not self._check_auth():
                     return
@@ -1749,14 +1799,27 @@ def _make_handler(
                     active_interviews = max(0, int(body.get("active_interviews_week", 0)))
                     with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                         vacs = repo.list_vacancies(limit=100)
+                        profile = runtime.profile
+                        records = {r.vacancy_id: r for r in repo.list_applications()}
                         pending = sum(
-                            1
-                            for r in repo.list_applications()
-                            if r.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}
+                            r.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}
+                            for r in records.values()
                         )
+                        blocked: dict[str, str] = {}
+                        scores: dict[str, float] = {}
+                        for vacancy in vacs:
+                            vid = vacancy.vacancy_id
+                            record = records.get(vid)
+                            if not record:
+                                blocked[vid] = "NOT_REVIEWED"
+                            elif record.state not in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED}:
+                                blocked[vid] = record.pause_reason or record.state.value
+                            elif record.judge_score is None or review_draft(record, profile)["status"] != "ready":
+                                blocked[vid] = "REVIEW_REQUIRED"
+                            else:
+                                scores[vid] = record.judge_score
                     plan = PrecisionPortfolioPlanner().build_daily_plan(
-                        vacs,
-                        runtime.profile,
+                        vacs, profile, excluded=blocked, judge_scores=scores,
                         regime=regime,
                         active_interviews_week=active_interviews,
                         active_pending_reviews=int(body.get("active_pending_reviews", pending)),

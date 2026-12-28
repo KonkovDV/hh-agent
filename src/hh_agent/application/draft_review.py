@@ -7,13 +7,23 @@ import json
 from dataclasses import asdict
 from typing import Any
 
-from hh_agent.domain.models import ApplicationDraft, ApplicationRecord, CandidateProfile, JudgeReport
+from hh_agent.domain.models import ApplicationDraft, ApplicationRecord, CandidateProfile, JudgeReport, Verdict
 
 
 def _revision(*fields: object) -> str:
     """Локальный контроль изменений. Не удостоверяет правдивость сведений."""
     raw = json.dumps(fields, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def assessment_summary(report: JudgeReport) -> dict[str, Any]:
+    """Короткая запись для сравнения оценок. Цитаты и профиль остаются в карточке."""
+    return {
+        "score": report.deterministic_score, "bucket": report.bucket.value,
+        "total": len(report.evaluations),
+        "confirmed": sum(e.verdict is Verdict.YES for e in report.evaluations),
+        "uncertain": sum(e.verdict is Verdict.UNKNOWN for e in report.evaluations),
+    }
 
 
 def serialize_report(

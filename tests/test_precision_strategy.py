@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from hh_agent.application.precision_strategy import (
@@ -61,6 +62,14 @@ def test_daily_portfolio_planner_enforces_ev_cutoff_ghost_filter_and_backpressur
     assert "osint_csp_bio" in core_ids
     assert core.skipped_reasons["osint_ghost_reserve"] == "GHOST_RISK"
     assert core.skipped_reasons["osint_php_noise"] == "IRRELEVANT_STACK"
+
+    subset = planner.build_daily_plan(
+        [replace(v, archived=v.vacancy_id == "osint_fintech_fresh") for v in vacs], profile,
+        now=ref_now, excluded={"osint_csp_bio": "SUBMITTED"},
+    )
+    assert subset.skipped_reasons["osint_fintech_fresh"] == "ARCHIVED"
+    assert subset.skipped_reasons["osint_csp_bio"] == "SUBMITTED"
+    assert not {"osint_fintech_fresh", "osint_csp_bio"} & {v.vacancy_id for v in subset.selected}
 
     # 2. niche_sniper режет osint_csp_data (EV < 0.35)
     niche = planner.build_daily_plan(vacs, profile, regime=SearchRegime.NICHE_SNIPER, now=ref_now)

@@ -64,3 +64,7 @@ id,publisher,title,url,accessed
 63,КонсультантПлюс,152-ФЗ. Статья 5. Принципы обработки персональных данных,https://www.consultant.ru/document/Cons_doc_LAW_61801/96fbc469f91f57235cc842a85e0516a99f23dc85/,2026-12-28
 64,КонсультантПлюс,152-ФЗ. Статья 16. Решения на основании исключительно автоматизированной обработки,https://www.consultant.ru/document/cons_doc_LAW_61801/22e884a41450dcb5cb62d956583ad32abe2bbbe9/,2026-12-28
 65,КонсультантПлюс,ТК РФ. Статья 64. Гарантии при заключении трудового договора,https://www.consultant.ru/document/cons_doc_LAW_34683/f9ccec223c774c4895b03311bcd7eb355ef9d78f/,2026-12-28
+66,Хабр,Персональный ассистент по поиску работы на hh.ru,https://habr.com/ru/articles/1044588/,2026-12-28
+67,Fazl51,HH Agent — панель действий и шаблоны,https://github.com/Fazl51/HH-agent/blob/7700d61f444a23a1d3b765440f127214ecebf94e/README.md,2026-12-28
+68,fikstt2,hh-ai-agent — ограничение и проверка сводки,https://github.com/fikstt2/hh-ai-agent/blob/d54d07b7eec15bc74bd5409e14aeee64c487068b/fit_summary.py,2026-12-28
+69,fikstt2,hh-ai-agent — проверка разрешения,https://github.com/fikstt2/hh-ai-agent/blob/d54d07b7eec15bc74bd5409e14aeee64c487068b/approval.py,2026-12-28

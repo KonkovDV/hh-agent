@@ -73,6 +73,9 @@ class StateRepositoryPort(Protocol):
     def upsert_vacancy(self, vacancy: Vacancy) -> None:
         ...
 
+    def observe_vacancy(self, vacancy: Vacancy, now: datetime, previous: Vacancy | None = None) -> None:
+        ...
+
     def get_vacancy(self, vacancy_id: str) -> Vacancy | None:
         ...
 

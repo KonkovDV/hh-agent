@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,11 +13,11 @@ from hh_agent.application.local_heuristics import LocalHeuristicLLMProvider
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.application.qualifications import merged_months
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
-from hh_agent.domain.models import ApplicationPolicy, ApplicationState, Verdict
+from hh_agent.domain.models import ApplicationPolicy, ApplicationState, Verdict, utc_now
 from hh_agent.infrastructure.loaders import load_policy
 from hh_agent.infrastructure.runtime_config import import_resume_text_to_profile
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
-from hh_agent.interfaces.cli import _build_pipeline
+from hh_agent.interfaces.cli import _build_pipeline, main
 from hh_agent.interfaces.web_dashboard import _build_jd_vacancy
 
 DATA = json.loads(Path(__file__).with_name("selection_cases.json").read_text(encoding="utf-8"))
@@ -56,6 +56,59 @@ def test_selection_contract(case, tmp_path):
                 assert ats.keyword_coverage_10 is None and ats.total_score_10 is None
         assert pipe.process_vacancy(vac, profile).reason == "SKIPPED_DUPLICATE"
         assert repo.verify_state_event_consistency()[0]
+
+
+def test_version_history_tracks_changes_without_private_text(tmp_path, capsys):
+    db = tmp_path / "history.db"
+    now = utc_now()
+    profile = import_resume_text_to_profile(DATA["profiles"]["base"])
+    vac = vacancy("Python и PostgreSQL. Высшее образование обязательно.")
+    vid = vac.vacancy_id
+    with SQLiteStateRepository(db) as repo:
+        pipe = local_pipeline(repo, tmp_path)
+        pipe.process_vacancy(vac, profile, now=now)
+        pipe.process_vacancy(replace(vac, published_at=now + timedelta(days=1)), profile)
+        updated = import_resume_text_to_profile(DATA["profiles"]["base"] + "\nВысшее образование")
+        pipe.recheck(vid, updated)
+        private = "example@example.org"
+        changed = replace(vac, salary=None, description=private)
+        for item in (changed, changed, vac, vac):
+            pipe.process_vacancy(item, updated)
+        history = repo.vacancy_history(vid)
+        assert [v["version"] for v in history["versions"]] == [3, 2, 1]
+        assert [v["fields"] for v in history["versions"]] == [["description", "salary"]] * 2 + [[]]
+        assert [a["score"] for a in history["assessments"]] == [1.0, None]
+        assert history["assessments"][1]["uncertain"] == 1
+        assert repo.get_application(vid).pause_reason == "VACANCY_CHANGED"
+        assert repo.get_vacancy(vid) == vac
+        assert private not in json.dumps(history) and private not in str(repo.list_events(vid))
+        assert repo.verify_audit_chain()[0] and repo.verify_state_event_consistency()[0]
+    capsys.readouterr()
+    assert main(["history", "--db", str(db), "--vacancy-id", vid]) == 0
+    assert json.loads(capsys.readouterr().out) == history
+    with SQLiteStateRepository(db) as repo:
+        repo.purge_expired_data(now=now + timedelta(days=90))
+        assert not repo.vacancy_history(vid)["versions"]
+        assert repo.get_vacancy(vid) is None and not repo.list_vacancies()
+        assert repo.verify_audit_chain()[0]
+
+
+def test_version_history_rolls_back_with_failed_pause(tmp_path, monkeypatch):
+    profile = import_resume_text_to_profile(DATA["profiles"]["base"])
+    vac = vacancy("Нужны Python и PostgreSQL.")
+    with SQLiteStateRepository(":memory:") as repo:
+        pipe = local_pipeline(repo, tmp_path)
+        pipe.process_vacancy(vac, profile)
+        before = repo.vacancy_history(vac.vacancy_id)
+
+        def reject(*args, **kwargs):
+            raise RuntimeError("test failed commit")
+
+        monkeypatch.setattr(repo, "commit_transition_atomic", reject)
+        with pytest.raises(RuntimeError, match="test failed commit"):
+            pipe.process_vacancy(replace(vac, archived=True), profile)
+        assert before == repo.vacancy_history(vac.vacancy_id)
+        assert repo.get_application(vac.vacancy_id).state is ApplicationState.AWAITING_APPROVAL
 
 
 @pytest.mark.parametrize(("claim", "verdict"), [

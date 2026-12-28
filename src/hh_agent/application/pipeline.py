@@ -48,7 +48,7 @@ from hh_agent.safety import (
 
 from .bandit import ThompsonSamplingRouter
 from .cover_letter import CoverLetterGenerator
-from .draft_review import review_draft, serialize_report
+from .draft_review import assessment_summary, review_draft, serialize_report
 from .employer_osint import EmployerGroupResolver, EmployerOSINTEngine
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
@@ -414,8 +414,10 @@ class ApplicationPipeline:
             recheckable = existing.state is ApplicationState.PAUSED_HUMAN_ACTION and existing.pause_reason in {
                 "NO_CRITERIA", "QUALIFICATION_UNKNOWN",
             }
-            if changed and (recheckable or existing.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED}):
-                with self._transaction():
+            with self._transaction():
+                if saved is not None:
+                    self.repository.observe_vacancy(vacancy, ref_now, previous=saved)
+                if changed and (recheckable or existing.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED}):
                     if recheckable:
                         self._record_transition(existing, ApplicationState.DISCOVERED, "VACANCY_UPDATED", now=ref_now)
                     self._record_transition(
@@ -448,7 +450,10 @@ class ApplicationPipeline:
                 reason="SKIPPED_SEEN_TTL",
             )
 
-        self.repository.upsert_vacancy(vacancy)
+        with self._transaction():
+            before = self.repository.get_vacancy(vacancy.vacancy_id) if existing else None
+            self.repository.upsert_vacancy(vacancy)
+            self.repository.observe_vacancy(vacancy, ref_now, previous=before)
         if existing is None:
             record = ApplicationRecord(
                 vacancy_id=vacancy.vacancy_id,
@@ -567,6 +572,7 @@ class ApplicationPipeline:
             record.report_json = serialize_report(report, slot_selection.candidates, profile)
             self._record_transition(
                 record, ApplicationState.PAUSED_HUMAN_ACTION, reason, now=ref_now,
+                metadata={"assessment": assessment_summary(report)},
                 manual_queue=(vacancy.vacancy_id, reason, report.summary_50_words, None, ref_now),
             )
             return PipelineItemResult(
@@ -576,7 +582,8 @@ class ApplicationPipeline:
         if report.cutoff_failed or report.bucket == FitBucket.SKIP:
             record.report_json = serialize_report(report, slot_selection.candidates, profile)
             reason = "CUTOFF_VETO" if report.cutoff_failed else f"JUDGE_SKIP ({report.deterministic_score:.2f})"
-            self._record_transition(record, ApplicationState.JUDGE_REJECTED, reason)
+            self._record_transition(record, ApplicationState.JUDGE_REJECTED, reason, now=ref_now,
+                                    metadata={"assessment": assessment_summary(report)})
             self.repository.mark_seen(
                 vacancy.vacancy_id, reason, self._filtered_ttl_sec(), now=ref_now
             )
@@ -612,7 +619,8 @@ class ApplicationPipeline:
         record.letter_style = letter_style
         record.cover_letter = draft.cover_letter
         record.lint_passed = draft.lint_result.passed
-        self._record_transition(record, ApplicationState.DRAFTED, "DRAFT_CREATED", now=ref_now)
+        self._record_transition(record, ApplicationState.DRAFTED, "DRAFT_CREATED", now=ref_now,
+                                metadata={"assessment": assessment_summary(report)})
 
         if not draft.lint_result.passed:
             reason = f"ANTI_SLOP_FAILED: {'; '.join(draft.lint_result.issues)}"
@@ -978,6 +986,7 @@ class ApplicationPipeline:
             self._record_transition(
                 record, ApplicationState.AWAITING_APPROVAL, "DRAFT_REGENERATED", now=ref_now,
                 metadata={
+                    "assessment": assessment_summary(report),
                     "resume_id": slot.resume_id,
                     "letter_style": chosen_style,
                     "chars": len(draft.cover_letter),

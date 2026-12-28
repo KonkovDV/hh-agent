@@ -254,13 +254,19 @@ class PrecisionPortfolioPlanner:
         osint_dossiers: dict[str, EmployerOSINTDossier] | None = None,
         rrf_ranked: list[RRFRankedVacancy] | None = None,
         judge_scores: dict[str, float] | None = None,
+        excluded: dict[str, str] | None = None,
         active_interviews_week: int = 0,
         active_pending_reviews: int = 0,
         now: datetime | None = None,
     ) -> PortfolioAllocationPlan:
         ref = now or utc_now()
         spec = REGIME_PRESETS[regime]
-        skipped: dict[str, str] = {}
+        # Исключаем до ранжирования, чтобы закрытые вакансии не влияли на позиции остальных.
+        skipped = dict(excluded or {})
+        for vacancy in vacancies:
+            if vacancy.archived:
+                skipped[vacancy.vacancy_id] = "ARCHIVED"
+        vacancies = [v for v in vacancies if v.vacancy_id not in skipped]
 
         # Backpressure 1: календарь интервью переполнен -> пропускаем только экстренный Tier S (<= 2)
         sniper_only_cap = False
