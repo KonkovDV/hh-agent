@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 import os
 import secrets
@@ -46,6 +47,7 @@ from hh_agent.application.precision_strategy import (
     SearchRegime,
     StrategySimulator,
 )
+from hh_agent.application.profile_comparison import compare_profiles
 from hh_agent.application.query_sharding import QueryShardingPlanner
 from hh_agent.application.radar_tools import (
     KanbanTrackerEngine,
@@ -87,6 +89,7 @@ from hh_agent.infrastructure.notifiers import (
 from hh_agent.infrastructure.runtime_config import (
     bootstrap_workspace,
     build_llm_provider,
+    file_revision,
     import_resume_to_profile,
     load_dotenv_file,
     load_runtime_settings,
@@ -1306,8 +1309,38 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_import_resume(args: argparse.Namespace) -> int:
-    profile = import_resume_to_profile(args.file, candidate_id=args.candidate_id)
-    out = save_profile_json(profile, args.out)
+    source = Path(args.file)
+    out = Path(args.out)
+    if args.compare_with:
+        first = import_resume_to_profile(args.compare_with, candidate_id=args.candidate_id)
+        proposed = import_resume_to_profile(source, candidate_id=args.candidate_id)
+        print(json.dumps(compare_profiles(first, proposed), ensure_ascii=False, indent=2))
+        return 0
+    if source.resolve() == out.resolve() or (out.exists() and source.samefile(out)):
+        raise ValueError("Укажите отдельный файл для профиля. Исходное резюме должно сохраниться.")
+    before = file_revision(out)
+    original = file_revision(source)
+    profile = import_resume_to_profile(source, candidate_id=args.candidate_id)
+    if file_revision(source) != original:
+        raise ValueError("Резюме изменилось во время чтения. Повторите сравнение.")
+    inputs = json.dumps(
+        [before, original, args.candidate_id, str(source.resolve()), source.suffix.lower(), str(out.resolve())],
+        ensure_ascii=False,
+    )
+    revision = hashlib.sha256(inputs.encode("utf-8")).hexdigest()[:24]
+    if args.preview:
+        try:
+            current = load_candidate_profile(out) if before is not None else None
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise ValueError("В --out уже есть файл другого формата. Укажите новый путь для профиля.") from exc
+        if file_revision(out) != before:
+            raise ValueError("Профиль изменился. Повторите сравнение.")
+        preview = {"comparison": compare_profiles(current, profile), "revision": revision}
+        print(json.dumps(preview, ensure_ascii=False, indent=2))
+        return 0
+    if (before is not None or args.confirm is not None) and args.confirm != revision:
+        raise ValueError("Для замены профиля выполните --preview, затем укажите --confirm со значением revision.")
+    save_profile_json(profile, out, expected_revision=before)
     print(
         json.dumps(
             {
@@ -1810,6 +1843,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--file", required=True)
     p_imp.add_argument("--out", default="data/private/candidate_profile.json")
     p_imp.add_argument("--candidate-id", default="cand_local_001")
+    import_action = p_imp.add_mutually_exclusive_group()
+    import_action.add_argument("--preview", action="store_true", help="Сравнить с профилем --out без записи")
+    import_action.add_argument("--confirm", metavar="REVISION", help="Подтвердить просмотренную замену профиля")
+    import_action.add_argument("--compare-with", metavar="FILE", help="Сравнить два исходных резюме без записи")
     p_imp.set_defaults(func=_cmd_import_resume)
 
     p_sync = sub.add_parser("sync-live", help="Разовая живая синхронизация с публичным api.hh.ru + прогон пайплайна")

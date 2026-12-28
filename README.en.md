@@ -45,7 +45,7 @@ Open `konkovdv.github.io/hh-agent/en.html` for interactive examples built from `
 
 ## Reviewing a vacancy
 
-1. Open **Профиль** to import a résumé as hh.ru JSON, Markdown or text. Use the CLI for DOCX. Check the imported details before proceeding.
+1. Open **Профиль** to import a résumé as hh.ru JSON, Markdown or text. Use the CLI for DOCX. Select **Сравнить с профилем** to check missing facts, repeated claims and conflicting dates. **Заменить профиль** replaces the entire profile.
 2. Paste the vacancy in **Вакансии**. Add the location and work format. Live API access depends on permissions.
 3. In **Очередь**, choose **Сверить с резюме** to inspect which profile entries support the résumé. Choose which contact fields to export.
 4. Expand **Факты в письме** to check each quote, role and source label. You can remove examples and save your selection with **Сохранить выбор**. Read the updated letter before choosing **Одобрить черновик**. After submitting manually on hh.ru, select **Я отправил отклик на hh.ru** to record it.
@@ -58,12 +58,18 @@ Source labels come from the local profile. Employers have not independently veri
 ```bash
 python -m pip install -e . --no-deps
 hh-agent init
-hh-agent import-resume --file resume.docx --out data/private/candidate_profile.json
+hh-agent import-resume --file resume.docx --preview
+```
+
+Review the comparison. To replace the profile, substitute the returned `revision` for `REVISION`.
+
+```bash
+hh-agent import-resume --file resume.docx --confirm REVISION
 hh-agent check-profile --profile data/private/candidate_profile.json
 hh-agent serve --with-mcp --policy config/config.local.toml --profile data/private/candidate_profile.json
 ```
 
-`init` preserves existing settings. Import replaces the specified output file. Keep personal files outside version control. The working database is `outputs/hh_agent.db`. Docker uses a separate volume.
+`init` preserves existing settings. To compare two source files without writing a profile, run `hh-agent import-resume --compare-with earlier.docx --file resume.docx`. Keep personal files outside version control. The working database is `outputs/hh_agent.db`. Docker uses a separate volume.
 
 To reproduce the offline checks, run the commands below from the checkout.
 
