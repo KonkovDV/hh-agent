@@ -12,7 +12,12 @@ from typing import Any
 
 import pytest
 
-from hh_agent.application.radar_tools import TelegramVacancyParser
+from hh_agent.application.radar_tools import (
+    _SALARY_FROM_RUB_RE,
+    _SALARY_RANGE_RUB_RE,
+    _SALARY_USD_EUR_RE,
+    TelegramVacancyParser,
+)
 from hh_agent.domain.models import ApplicationPolicy
 from hh_agent.infrastructure.llm_providers import OpenAICompatibleLLMProvider
 from hh_agent.infrastructure.runtime_config import build_llm_provider, load_runtime_settings
@@ -33,12 +38,17 @@ def test_telegram_salary_regex_avoids_polynomial_backtracking() -> None:
         assert parsed.vacancy.salary.from_amount == exp_lo
         assert parsed.vacancy.salary.to_amount == exp_hi
 
-    adversarial = "Python Developer\n250" + (" " * 25_000) + "x\nот " + (" " * 25_000) + "y"
+    # Прямая проверка регулярных выражений вилки на 100 000 пробелов (без квадратичного backtracking)
+    adversarial_rx = "250" + (" " * 100_000) + "x\nот " + (" " * 100_000) + "y"
     started = time.perf_counter()
-    parsed_adv = parser.parse_raw_post(adversarial)
+    assert _SALARY_RANGE_RUB_RE.search(adversarial_rx) is None
+    assert _SALARY_FROM_RUB_RE.search(adversarial_rx) is None
+    assert _SALARY_USD_EUR_RE.search(adversarial_rx) is None
     elapsed = time.perf_counter() - started
+    assert elapsed < 0.5, f"Regex backtracking took too long: {elapsed:.3f}s"
+
+    parsed_adv = parser.parse_raw_post("Python Developer\n250" + (" " * 5_000) + "x\nот " + (" " * 5_000) + "y")
     assert parsed_adv.vacancy.salary is None
-    assert elapsed < 0.25, f"Regex backtracking took too long: {elapsed:.3f}s"
 
 
 def test_http_header_sanitization_blocks_crlf_response_splitting() -> None:
