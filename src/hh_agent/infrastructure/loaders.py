@@ -255,7 +255,10 @@ def load_policy(path: str | Path) -> ApplicationPolicy:
 
 
 def load_candidate_profile(path: str | Path) -> CandidateProfile:
-    data = load_json(path)
+    return candidate_profile_from_dict(load_json(path))
+
+
+def candidate_profile_from_dict(data: dict[str, Any]) -> CandidateProfile:
     verified = tuple(
         VerifiedSkill(
             skill=item["skill"],

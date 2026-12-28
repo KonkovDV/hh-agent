@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
-import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
@@ -20,7 +18,6 @@ from typing import Any
 from hh_agent import __version__
 from hh_agent.application.nlp_guard import extract_positive_tech_terms
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
-from hh_agent.domain.errors import DraftChangedError
 from hh_agent.domain.models import (
     ApplicationPolicy,
     CandidateProfile,
@@ -31,6 +28,30 @@ from hh_agent.domain.models import (
 )
 from hh_agent.domain.ports import LLMProviderPort
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider, OpenAICompatibleLLMProvider
+from hh_agent.infrastructure.profile_history import (
+    file_revision,
+    list_profile_snapshots,
+    rollback_profile_snapshot,
+    save_profile_json,
+    save_profile_snapshot,
+)
+
+__all__ = [
+    "RuntimeSettings",
+    "bootstrap_workspace",
+    "build_llm_provider",
+    "extract_docx_text",
+    "file_revision",
+    "import_resume_text_to_profile",
+    "import_resume_to_profile",
+    "list_profile_snapshots",
+    "load_dotenv_file",
+    "load_runtime_settings",
+    "parse_dotenv_lines",
+    "rollback_profile_snapshot",
+    "save_profile_json",
+    "save_profile_snapshot",
+]
 
 _ENV_LINE_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 _YEARS_RE = re.compile(
@@ -523,224 +544,3 @@ def import_resume_to_profile(
     raw = path.read_text(encoding="utf-8-sig")
     fmt = "json" if suffix == ".json" else "text"
     return import_resume_text_to_profile(raw, fmt=fmt, candidate_id=candidate_id)
-
-
-def file_revision(path: str | Path) -> str | None:
-    """Отсутствующий файл отличается от пустого. Остальные ошибки чтения прерывают импорт."""
-    try:
-        with Path(path).open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    except FileNotFoundError:
-        return None
-
-
-_SNAPSHOT_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z_[0-9a-f]{12}$")
-
-
-def _snapshot_dir(profile_path: Path) -> Path:
-    return profile_path.parent / f".{profile_path.stem}_snapshots"
-
-
-def _write_snapshot_bytes(target: Path, raw: bytes, *, max_snapshots: int = 10) -> dict[str, Any]:
-    digest = hashlib.sha256(raw).hexdigest()
-    snap_dir = _snapshot_dir(target)
-    snap_dir.mkdir(parents=True, exist_ok=True)
-    existing = list_profile_snapshots(target)
-    if existing and existing[0]["sha256"] == digest:
-        return existing[0]
-    now_dt = datetime.now(UTC)
-    snap_id = f"{now_dt.strftime('%Y%m%dT%H%M%SZ')}_{digest[:12]}"
-    snap_path = snap_dir / f"{snap_id}.json"
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb", prefix=".snap-", dir=snap_dir, delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, snap_path)
-        if os.name != "nt":
-            os.chmod(snap_path, 0o600)
-    except Exception:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-        raise
-    all_snaps = sorted(snap_dir.glob("*.json"), reverse=True)
-    for stale in all_snaps[max(1, max_snapshots) :]:
-        stale.unlink(missing_ok=True)
-    return {
-        "snapshot_id": snap_id,
-        "created_at": now_dt.isoformat(),
-        "sha256": digest,
-        "bytes": len(raw),
-    }
-
-
-def save_profile_snapshot(profile_path: str | Path, *, max_snapshots: int = 10) -> dict[str, Any] | None:
-    """Сохраняет версионный снимок существующего файла профиля перед заменой."""
-    target = Path(profile_path)
-    if not target.is_file():
-        return None
-    return _write_snapshot_bytes(target, target.read_bytes(), max_snapshots=max_snapshots)
-
-
-def list_profile_snapshots(profile_path: str | Path) -> list[dict[str, Any]]:
-    """Возвращает список версионных снимков профиля от новых к старым (без ПДн)."""
-    target = Path(profile_path)
-    snap_dir = _snapshot_dir(target)
-    if not snap_dir.is_dir():
-        return []
-    items: list[dict[str, Any]] = []
-    for path in sorted(snap_dir.glob("*.json"), reverse=True):
-        snap_id = path.stem
-        if not _SNAPSHOT_ID_RE.fullmatch(snap_id):
-            continue
-        raw = path.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
-        stamp = snap_id.split("_", 1)[0]
-        created_at = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC).isoformat()
-        items.append(
-            {
-                "snapshot_id": snap_id,
-                "created_at": created_at,
-                "sha256": digest,
-                "bytes": len(raw),
-            }
-        )
-    return items
-
-
-def rollback_profile_snapshot(
-    profile_path: str | Path,
-    snapshot_id: str,
-    *,
-    expected_revision: str | None = None,
-) -> dict[str, Any]:
-    """Атомарно восстанавливает профиль из указанного снимка, сохраняя снимок текущей версии."""
-    if not _SNAPSHOT_ID_RE.fullmatch(snapshot_id.strip()):
-        raise ValueError(f"Некорректный идентификатор снимка: {snapshot_id!r}")
-    target = Path(profile_path)
-    snap_path = (_snapshot_dir(target) / f"{snapshot_id.strip()}.json").resolve()
-    if not snap_path.is_relative_to(_snapshot_dir(target).resolve()) or not snap_path.is_file():
-        raise FileNotFoundError(f"Снимок профиля не найден: {snapshot_id}")
-
-    # Проверяем валидность снимка до записи.
-    from hh_agent.infrastructure.loaders import load_candidate_profile
-
-    restored_profile = load_candidate_profile(snap_path)
-    raw = snap_path.read_bytes()
-    if expected_revision is not None and file_revision(target) != expected_revision:
-        raise DraftChangedError("Файл профиля изменился. Повторите проверку перед откатом.")
-    if target.is_file():
-        save_profile_snapshot(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb", prefix=".profile-rb-", dir=target.parent, delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    except Exception:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-        raise
-    return {
-        "restored_snapshot_id": snapshot_id.strip(),
-        "revision": hashlib.sha256(raw).hexdigest(),
-        "slots_count": len(restored_profile.resume_slots),
-        "facts_count": len(restored_profile.evidence_facts),
-    }
-
-
-def save_profile_json(
-    profile: CandidateProfile,
-    out_path: str | Path,
-    *,
-    expected_revision: str | None = None,
-    keep_snapshot: bool = True,
-) -> Path:
-    """Создаёт новый файл или заменяет указанную ревизию профиля."""
-    payload = {
-        "candidate_id": profile.candidate_id,
-        "full_name": profile.full_name,
-        "email": profile.email,
-        "phone": profile.phone,
-        "telegram": profile.telegram,
-        "city": profile.city,
-        "metro": profile.metro,
-        "education": profile.education,
-        "total_years_experience": profile.total_years_experience,
-        "gosuslugi_verified": profile.gosuslugi_verified,
-        "verified_skills": [
-            {"skill": vs.skill, "source": vs.source.value} for vs in profile.verified_skills
-        ],
-        "experience_variants": [
-            {
-                "variant_id": v.variant_id,
-                "company": v.company,
-                "role_title": v.role_title,
-                "version_label": v.version_label,
-                "start_date": v.start_date,
-                "end_date": v.end_date,
-                "is_own_project": v.is_own_project,
-            }
-            for v in profile.experience_variants
-        ],
-        "resume_slots": [
-            {
-                "resume_id": s.resume_id,
-                "title": s.title,
-                "professional_role": s.professional_role,
-                "visible_to_all": s.visible_to_all,
-                "experience_variant_ids": list(s.experience_variant_ids),
-                "key_skills": list(s.key_skills),
-                "work_format": s.work_format,
-                "desired_salary_rub": s.desired_salary_rub,
-                "updated_at": s.updated_at.isoformat(),
-            }
-            for s in profile.resume_slots
-        ],
-        "evidence_facts": [
-            {
-                "fact_id": f.fact_id,
-                "experience_variant_id": f.experience_variant_id,
-                "category": f.category,
-                "exact_claim": f.exact_claim,
-                "personal_role": f.personal_role,
-                "skills": list(f.skills),
-                "years_of_experience": f.years_of_experience,
-                "verification_status": f.verification_status.value,
-            }
-            for f in profile.evidence_facts
-        ],
-    }
-    target = Path(out_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    serialized = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-    # Файл рядом с назначением позволяет заменить его за одну операцию, в том числе в Docker.
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", prefix=".profile-", dir=target.parent, delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(serialized)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if file_revision(target) != expected_revision:
-            raise DraftChangedError("Файл профиля изменился. Повторите сравнение перед заменой.")
-        previous_bytes = target.read_bytes() if (keep_snapshot and target.is_file()) else None
-        os.replace(temporary, target)
-        if previous_bytes is not None:
-            _write_snapshot_bytes(target, previous_bytes)
-        temporary = None
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-    return target
