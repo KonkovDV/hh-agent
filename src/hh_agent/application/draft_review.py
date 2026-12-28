@@ -6,10 +6,49 @@ import hashlib
 import json
 import secrets
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from datetime import datetime
 from typing import Any
 
-from hh_agent.domain.models import ApplicationDraft, ApplicationRecord, CandidateProfile, JudgeReport, Verdict
+from hh_agent.domain.models import (
+    ApplicationDraft,
+    ApplicationPolicy,
+    ApplicationRecord,
+    CandidateProfile,
+    ExecutionMode,
+    JudgeReport,
+    Vacancy,
+    Verdict,
+)
+from hh_agent.safety import PalermoVetoGate, verify_application_package
+
+
+def draft_rejection_reason(
+    vacancy: Vacancy,
+    draft: ApplicationDraft,
+    report: JudgeReport,
+    profile: CandidateProfile,
+    policy: ApplicationPolicy,
+    *,
+    now: datetime,
+    enable_notary_gate: bool = True,
+) -> str | None:
+    """Общие проверки для экспресс-разбора, первого черновика и повторного выбора фактов."""
+    if not draft.lint_result.passed:
+        return f"ANTI_SLOP_FAILED: {'; '.join(draft.lint_result.issues)}"
+    if policy.enable_palermo_veto:
+        gate = PalermoVetoGate(ghost_job_max_age_days=policy.ghost_job_max_age_days)
+        veto = gate.inspect(vacancy, draft, report, now=now)
+        if not veto.allowed:
+            return f"PALERMO_VETO: {'; '.join(veto.veto_reasons)}"
+    if enable_notary_gate:
+        if policy.mode is ExecutionMode.AUTO and not (policy.enable_real_apply and policy.auto_apply_enabled):
+            policy = replace(policy, mode=ExecutionMode.APPROVAL)
+        check = verify_application_package([vacancy], policy, drafts=[draft], profile=profile, now=now)
+        if not check.passed:
+            codes = ", ".join(v.code for v in check.violations if not v.advisory)
+            return f"NOTARY_REJECTED: {codes}"
+    return None
 
 
 def _revision(*fields: object) -> str:

@@ -40,15 +40,20 @@ from hh_agent.safety import (
     CircuitBreaker,
     MandateAuthority,
     PacingController,
-    PalermoVetoGate,
     RollingDailyLimiter,
     WorkWindow,
-    verify_application_package,
 )
 
 from .bandit import ThompsonSamplingRouter
 from .cover_letter import CoverLetterGenerator
-from .draft_review import approval_revision, assessment_summary, renew_review, review_draft, serialize_report
+from .draft_review import (
+    approval_revision,
+    assessment_summary,
+    draft_rejection_reason,
+    renew_review,
+    review_draft,
+    serialize_report,
+)
 from .employer_osint import EmployerGroupResolver, EmployerOSINTEngine
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
@@ -130,7 +135,6 @@ class ApplicationPipeline:
             else mandate_authority
         )
         self.enable_notary_gate = enable_notary_gate
-        self.veto_gate = PalermoVetoGate(ghost_job_max_age_days=policy.ghost_job_max_age_days)
 
     def _applied_ttl_sec(self) -> float:
         return float(self.policy.seen_applied_ttl_days) * 86400.0
@@ -622,8 +626,11 @@ class ApplicationPipeline:
         self._record_transition(record, ApplicationState.DRAFTED, "DRAFT_CREATED", now=ref_now,
                                 metadata={"assessment": assessment_summary(report)})
 
-        if not draft.lint_result.passed:
-            reason = f"ANTI_SLOP_FAILED: {'; '.join(draft.lint_result.issues)}"
+        rejection = draft_rejection_reason(
+            vacancy, draft, report, profile, self.policy, now=ref_now, enable_notary_gate=self.enable_notary_gate,
+        )
+        if rejection is not None:
+            reason = rejection
             self._record_transition(
                 record,
                 ApplicationState.PAUSED_HUMAN_ACTION,
@@ -641,63 +648,6 @@ class ApplicationPipeline:
                 judge_score=report.deterministic_score,
                 reason=reason,
             )
-
-        # 5b. Проверка перед постановкой в очередь
-        if self.policy.enable_palermo_veto:
-            veto = self.veto_gate.inspect(vacancy, draft, report, now=ref_now)
-            if not veto.allowed:
-                reason = f"PALERMO_VETO: {'; '.join(veto.veto_reasons)}"
-                self._record_transition(
-                    record,
-                    ApplicationState.PAUSED_HUMAN_ACTION,
-                    reason,
-                    now=ref_now,
-                    manual_queue=(vacancy.vacancy_id, reason, vacancy.title, vacancy.hh_url, ref_now),
-                )
-                return PipelineItemResult(
-                    vacancy_id=vacancy.vacancy_id,
-                    title=vacancy.title,
-                    employer_name=vacancy.employer_name,
-                    state=record.state,
-                    resume_id=slot.resume_id,
-                    tier1_score=t1.score,
-                    judge_score=report.deterministic_score,
-                    reason=reason,
-                )
-
-        # 5c. Независимая проверка пакета
-        if self.enable_notary_gate:
-            notary_policy = (
-                dataclasses.replace(self.policy, mode=ExecutionMode.APPROVAL)
-                if (
-                    self.policy.mode is ExecutionMode.AUTO
-                    and not (self.policy.enable_real_apply and self.policy.auto_apply_enabled)
-                )
-                else self.policy
-            )
-            notary_report = verify_application_package(
-                [vacancy], notary_policy, drafts=[draft], profile=profile, now=ref_now
-            )
-            if not notary_report.passed:
-                codes = ", ".join(v.code for v in notary_report.violations if not v.advisory)
-                reason = f"NOTARY_REJECTED: {codes}"
-                self._record_transition(
-                    record,
-                    ApplicationState.PAUSED_HUMAN_ACTION,
-                    reason,
-                    now=ref_now,
-                    manual_queue=(vacancy.vacancy_id, reason, vacancy.title, vacancy.hh_url, ref_now),
-                )
-                return PipelineItemResult(
-                    vacancy_id=vacancy.vacancy_id,
-                    title=vacancy.title,
-                    employer_name=vacancy.employer_name,
-                    state=record.state,
-                    resume_id=slot.resume_id,
-                    tier1_score=t1.score,
-                    judge_score=report.deterministic_score,
-                    reason=reason,
-                )
 
         mode = self.policy.mode
         if review_files is not None and mode is ExecutionMode.AUTO:
@@ -956,27 +906,11 @@ class ApplicationPipeline:
             letter_style=chosen_style,
             selected_fact_ids=selected_fact_ids,
         )
-        if not draft.lint_result.passed:
-            raise ValueError(f"ANTI_SLOP_FAILED: {'; '.join(draft.lint_result.issues)}")
-        if self.policy.enable_palermo_veto:
-            veto = self.veto_gate.inspect(vacancy, draft, report, now=ref_now)
-            if not veto.allowed:
-                raise ValueError(f"PALERMO_VETO: {'; '.join(veto.veto_reasons)}")
-        if self.enable_notary_gate:
-            notary_policy = (
-                dataclasses.replace(self.policy, mode=ExecutionMode.APPROVAL)
-                if (
-                    self.policy.mode is ExecutionMode.AUTO
-                    and not (self.policy.enable_real_apply and self.policy.auto_apply_enabled)
-                )
-                else self.policy
-            )
-            notary_report = verify_application_package(
-                [vacancy], notary_policy, drafts=[draft], profile=profile, now=ref_now
-            )
-            if not notary_report.passed:
-                codes = ", ".join(v.code for v in notary_report.violations if not v.advisory)
-                raise ValueError(f"NOTARY_REJECTED: {codes}")
+        rejection = draft_rejection_reason(
+            vacancy, draft, report, profile, self.policy, now=ref_now, enable_notary_gate=self.enable_notary_gate,
+        )
+        if rejection is not None:
+            raise ValueError(rejection)
         record.report_json = serialize_report(report, selection.candidates, profile, draft)
         record.fit_bucket = report.bucket
         record.cutoff_failed = report.cutoff_failed

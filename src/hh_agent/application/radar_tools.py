@@ -16,6 +16,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from hh_agent.domain.models import (
     ApplicationRecord,
@@ -271,7 +272,7 @@ _RED_FLAG_RULES: tuple[tuple[str, str, float, re.Pattern[str], str], ...] = (
 class VacancyRedFlagDetector:
     """8-факторный детектор скрытых рисков вакансии (паттерн HHBro + ТК РФ ст. 3/64)."""
 
-    def analyze(self, vacancy: Vacancy) -> VacancyRedFlagReport:
+    def analyze(self, vacancy: Vacancy, *, ai_jd: dict[str, Any] | None = None) -> VacancyRedFlagReport:
         text = f"{vacancy.title}\n{vacancy.description}"
         findings: list[RedFlagFinding] = []
         raw_score = 0.0
@@ -335,7 +336,8 @@ class VacancyRedFlagDetector:
                     )
                 )
 
-        ai_jd = detect_ai_inflated_vacancy(vacancy)
+        if ai_jd is None:
+            ai_jd = detect_ai_inflated_vacancy(vacancy)
         if ai_jd["ai_inflated"]:
             raw_score += 0.06
             findings.append(
