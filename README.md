@@ -79,4 +79,4 @@ hh-agent adapt-resume --vacancy-id osint_fintech_fresh --contact-scope email --o
 
 ## Разработка
 
-[Архитектура](ARCHITECTURE.md) · [Реестр проверок](CLAIMS_REGISTRY.md) · [Вклад в проект](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [Поддержка](SUPPORT.md) · [Цитирование](CITATION.cff)
+[План работ](docs/roadmap.md) · [Архитектура](ARCHITECTURE.md) · [Реестр проверок](CLAIMS_REGISTRY.md) · [Вклад в проект](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [Поддержка](SUPPORT.md) · [Цитирование](CITATION.cff)
