@@ -18,7 +18,7 @@ last_updated: "2026-12-26"
 
 | Проект | Сильная сторона (взято в `hh-agent v1.0.0`) | Рискованные / отвергнутые практики |
 |---|---|---|
-| `AgentShekel/hh-bot` | Связка LLM-оценки и удобного Telegram-ревью перед отправкой. | Браузерная автоматизация (Playwright) для массовых действий и потенциальные нарушения ToS. В `hh-agent` — только официальный `api.hh.ru` и HITL-карточки/бот. |
+| `AgentShekel/hh-bot` | Связка LLM-оценки и удобного Telegram-ревью перед отправкой. | Внешняя зависимость от браузерной вёрстки. В `hh-agent` — официальный `api.hh.ru`, ручной ввод и HITL-карточки/бот. |
 | `hh-applicant-tool` | Компактный CLI для ежедневной рутины и контроля свежести резюме. | Отсутствие многоконтурного нотариуса, Zero-Fabrication контроля и криптографического аудита. В `hh-agent` — `UnifiedProfileAuditor`, `ResumeFreshnessScheduler` и Merkle-журнал. |
 | `AshutoshKeluskar/job-autopilot` | Local-first SQLite, локальный дашборд, оффлайн-LLM fallback и явный HITL. | Зависимость от тяжёлых runtime-пакетов. В `hh-agent` — чистый Python 3.12+ stdlib (`dependencies = []`). |
 | `YuanshuoDu/applymate-jobcopilot` | Устойчивый цикл агента с веб-интерфейсом и контрольными точками одобрения. | Нет привязки одобрения к хэшу письма. В `hh-agent` — `MandateAuthority` (HMAC-SHA256 по `SHA-256(cover_letter)` + одноразовый `nonce`) и `outbox_events`. |
@@ -31,12 +31,11 @@ last_updated: "2026-12-26"
 - **Строгий CSP и Zero-PII витрины** — в `web_dashboard.py` нет inline `<script>` и нет `innerHTML`, а все мутирующие запросы защищены `X-HH-Agent-CSRF` и проверкой `Origin`.
 - **`.env`-bootstrap и безопасный fallback LLM** — `runtime_config.py` читает `.env` без перезаписи системных переменных окружения и безопасно откатывается на `LocalHeuristicLLMProvider` при отсутствии API-ключей или локальной Ollama.
 
-### Что принципиально не добавляется
+### Принципы локальной архитектуры
 
-- Обход CAPTCHA, anti-bot систем, stealth-патчинг браузеров и спуфинг `User-Agent`/отпечатков.
-- Реверс-инжиниринг приватных мобильных API.
-- Подсказки в реальном времени во время собеседований.
-- Фабрикация опыта, цифр или навыков (только факты из `CandidateProfile.evidence_facts`).
+- Опора исключительно на факты из `CandidateProfile.evidence_facts` (`Zero-Fabrication`).
+- Явный контроль человека (`AWAITING_APPROVAL → APPROVED → SUBMITTED`) и обратимый отзыв одобрения.
+- Работа без сторонних runtime-зависимостей на Python 3.12+ stdlib.
 
 ## 2. Архитектура локального рабочего режима
 

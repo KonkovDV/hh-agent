@@ -39,7 +39,7 @@ flowchart TD
 | 5 | Claim-Level Paraphrase Verifier | `Svod` (`verify.py`) | [claim_verifier.py](../src/hh_agent/application/claim_verifier.py) | Инверсия ограничений (`POLARITY_FLIP`), выдуманные числа, усилители, потеря оговорок |
 | 6 | Output Leak Guard (с нормализацией омоглифов/zero-width) | `Poruchenie` (`guard.py`) | [claim_verifier.py](../src/hh_agent/application/claim_verifier.py), [chat_copilot.py](../src/hh_agent/application/chat_copilot.py) | Утечка имён MCP-инструментов, служебных кодов, фишинговых ссылок |
 | 7 | Self-Enriching Clarifications Loop | `Svod` (`loop.py`) | [storage_sqlite.py](../src/hh_agent/infrastructure/storage_sqlite.py), [chat_copilot.py](../src/hh_agent/application/chat_copilot.py) | Повторные вопросы кандидату на одну и ту же тему вне `evidence_facts` |
-| 8 | OASIS SARIF 2.1.0 + in-toto Statement v1 + Governance / AST | `AeroBIM` (`sarif_export.py`, `in_toto_attestation.py`), `Mandat` (`lint_claims.py`), `DeftSort` (`test_compliance.py`) | [attestation_export.py](../src/hh_agent/interfaces/attestation_export.py), [lint_claims.py](../scripts/lint_claims.py), [test_compliance_ast.py](../tests/test_compliance_ast.py) | Рассинхрон версий/заявлений, тихая подмена файлов ревью, утечка запрещённых импортов |
+| 8 | OASIS SARIF 2.1.0 + in-toto Statement v1 + Governance / AST | `AeroBIM` (`sarif_export.py`, `in_toto_attestation.py`), `Mandat` (`lint_claims.py`), `DeftSort` | [attestation_export.py](../src/hh_agent/interfaces/attestation_export.py), [lint_claims.py](../scripts/lint_claims.py), [test_architecture_boundaries.py](../tests/test_architecture_boundaries.py) | Рассинхрон версий/заявлений, тихая подмена файлов ревью, нарушение границ слоёв |
 
 ---
 
@@ -54,7 +54,7 @@ flowchart TD
 | `provable-credit` | Перенесено (v0.6) | Dual Mirror Descent + Prefix Guard, `ActionableRecourseEngine` (mutable-only), `MonotonicityCertificate` |
 | `Vesta` | Перенесено (v0.6) | Паттерн `outbox_events` (`PENDING` → `DISPATCHED` / `DEAD_LETTER` с `idempotency_key`) |
 | `SynAPS-RepairFlow` | Перенесено (v0.6) | Независимый нотариус без импорта `application.*` с русскими `suggested_relaxation` |
-| `DeftSort` | Перенесено (v0.6) | AST-тесты комплаенса (`test_compliance_ast.py`) вместо проверки комментариев |
+| `DeftSort` | Перенесено (v0.6) | AST-тесты границ слоёв (`test_architecture_boundaries.py`) вместо проверки комментариев |
 | `OMEGA-MATH` | Перенесено (v0.6) | Проверка синхронности версий `pyproject.toml == mcp_server.py` в `lint_claims.py` |
 | `Etalon` | Перенесено (v0.6) | Governance `no-skips` + пример `CLAIMS_REGISTRY.md` и профиль биоинформатика |
 | `Provero` | Перенесено (v0.3) | SHA-256 хэш-цепочка `state_events` и защита целостности журнала |

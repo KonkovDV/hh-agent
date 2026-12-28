@@ -65,7 +65,7 @@
 - **Интеграция `codex-live`:** добавлен профиль `hh-agent mcp-config --client codex-live` и готовый шаблон [`examples/mcp/codex_live_mcp.toml`](examples/mcp/codex_live_mcp.toml) для подключения ChatGPT Codex CLI к живому `hh-agent mcp-bridge` без хранения секретов.
 - **Мультидоменный синтетический корпус:** [`data/fixtures/sandbox_multidomain.json`](data/fixtures/sandbox_multidomain.json) (`30` синтетических вакансий в `6` доменах, включая `gross/net`, `NegEx`, омоглифы, `prompt injection`, `has_test`, внешний `response_url` и архив).
 - **Property-based, mock-HTTP и MCP-контракт тесты:** [`tests/test_properties_and_contracts_v160.py`](tests/test_properties_and_contracts_v160.py) (рандомизированные инварианты JCS/Merkle, Prefix Guard, PAVA, Conformal, НДФЛ, Bandit; локальный mock `/v1/chat/completions` и `OfficialHHApiClient`; контрактная проверка `24` MCP-инструментов, `6` Zero-PII ресурсов и `4` промптов).
-- **Гексагональная AST-проверка всех слоёв:** `test_hexagonal_layer_boundaries()` в `tests/test_compliance_ast.py`.
+- **Гексагональная AST-проверка всех слоёв:** `test_hexagonal_layer_boundaries()` в `tests/test_architecture_boundaries.py`.
 - **CI Coverage Gate и Release Workflow:** `--cov-fail-under=82` в `.github/workflows/ci.yml` (Python 3.12) и `.github/workflows/release.yml` на теги `v*` (сборка + проверка `py.typed`/`tech_taxonomy.json` + `SHA256SUMS.txt` + `gh release create`).
 - [Словарь](docs/GLOSSARY.md) и [сравнение ранжирования на учебных данных](docs/evaluation.md).
 
@@ -254,7 +254,7 @@
 ## [0.6.0] — 2026-12-26
 
 ### Добавлено
-- Интеграция 8 SOTA-механизмов из `KonkovDV/*`: RFC 8785 JCS + RFC 6962/9162 Merkle-лог (`jcs_merkle.py`), `MandateAuthority` + Outbox (`mandate_outbox.py`), независимый нотариус `OFF == ON` (`notary.py`), Dual Mirror Descent + Prefix Guard + `ActionableRecourseEngine` + проверка монотонности (`online_quota.py`), `ClaimVerifier` + `OutputLeakGuard` + таблица `clarifications` (`claim_verifier.py`), OASIS SARIF 2.1.0 и in-toto Statement v1 (`attestation_export.py`), `scripts/lint_claims.py`, `BANNED_CLAIMS.txt` и `tests/test_compliance_ast.py`.
+- Интеграция 8 SOTA-механизмов из `KonkovDV/*`: RFC 8785 JCS + RFC 6962/9162 Merkle-лог (`jcs_merkle.py`), `MandateAuthority` + Outbox (`mandate_outbox.py`), независимый нотариус `OFF == ON` (`notary.py`), Dual Mirror Descent + Prefix Guard + `ActionableRecourseEngine` + проверка монотонности (`online_quota.py`), `ClaimVerifier` + `OutputLeakGuard` + таблица `clarifications` (`claim_verifier.py`), OASIS SARIF 2.1.0 и in-toto Statement v1 (`attestation_export.py`), `scripts/lint_claims.py`, `BANNED_CLAIMS.txt` и AST-проверка границ слоёв (`tests/test_architecture_boundaries.py`).
 - Документация [`docs/08_KONKOVDV_SOTA_INTEGRATION.md`](docs/08_KONKOVDV_SOTA_INTEGRATION.md).
 
 ## [0.5.0] — 2026-12-26

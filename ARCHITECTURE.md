@@ -20,7 +20,7 @@ flowchart TD
 
 | Слой | Назначение | Инвариант |
 |---|---|---|
-| `src/hh_agent/domain/` | Модели, 16-состоятельный FSM, НДФЛ 13–22%, ИНН ФНС, единые правила профиля (`profile_rules.py`), порты | Полная чистота: не импортирует `application`, `infrastructure`, `interfaces` (`tests/test_compliance_ast.py`) |
+| `src/hh_agent/domain/` | Модели, 16-состоятельный FSM, НДФЛ 13–22%, ИНН ФНС, единые правила профиля (`profile_rules.py`), порты | Полная чистота: не импортирует `application`, `infrastructure`, `interfaces` (`tests/test_architecture_boundaries.py`) |
 | `src/hh_agent/data/` | Версионируемая JSON-таксономия технологий по 7 доменам (`tech_taxonomy.json`) | Загружается через `importlib.resources`, без runtime-зависимостей |
 | `src/hh_agent/safety/` | Независимый нотариус (`notary.py`), HMAC-мандаты и `outbox`, RFC 8785/6962 Merkle, SSRF-guard, rate/circuit limiters | `notary.py` никогда не импортирует `application.*`; `OFF == ON` для `advisory` |
 | `src/hh_agent/application/` | Конвейер `Tier 0 → Tier 1 → SlotSelector → MirrorHHJudge → AntiSlop → Palermo → Notary`, `HH8ReaderDigitalTwin`, `ThompsonSamplingRouter`, `SplitConformalClassifier`, `ZeroFabricationResumeAdapter`, `InterviewPrepEngine` | Zero-Fabrication: только `evidence_facts`; общие доменные правила `profile_rules.py` |

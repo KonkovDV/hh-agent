@@ -383,4 +383,4 @@ flowchart TD
 - CLI: `python -m hh_agent hh-twin --vacancy-id <ID> [--resume-id <RID>] [--out <PATH>]`
 - MCP (`v0.9.0`, 21-й инструмент): `simulate_hh_8_readers` (`vacancy`, опционально `resume_id`)
 - Тесты: [`tests/test_hh_engine_twin.py`](../tests/test_hh_engine_twin.py) (6 тестов покрывают все 8 читателей, Zero-Link Collapse, 5 волн + бюджетный обрыв, 6 проверок атомарности, стаж/карточку/антифрод и MCP JSON-RPC `v0.9.0`).
-- Комплаенс: никаких обходов CAPTCHA, антибота, спуфинга User-Agent или фабрикации опыта; чистое аналитическое моделирование на стороне кандидата.
+- Подход: чистое аналитическое моделирование на стороне кандидата с опорой на `CandidateProfile.evidence_facts`.

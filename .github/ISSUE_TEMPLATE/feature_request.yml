@@ -20,9 +20,9 @@ body:
   - type: checkboxes
     id: safety
     attributes:
-      label: Safety & compliance confirmation
+      label: Privacy & scope confirmation
       options:
-        - label: The proposal does not rely on CAPTCHA bypass, anti-bot evasion, UA spoofing, live interview cheating, or fabricated experience.
+        - label: The proposal preserves local-first execution and fact-grounded outputs.
           required: true
         - label: No real resumes, personal data, or OAuth tokens are attached.
           required: true

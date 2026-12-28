@@ -13,9 +13,9 @@ Check the boxes you actually ran locally (leave unchecked if not applicable):
 - [ ] `python scripts/check_markdown_links.py`
 - [ ] `python scripts/build_site.py --out _site && python scripts/verify_site.py _site && python scripts/lint_claims.py _site`
 
-## Compliance & Invariants
+## Architectural Invariants
 
-- [ ] No CAPTCHA bypass, anti-bot evasion, browser stealth patching, UA spoofing, live interview cheating, or experience fabrication was added.
+- [ ] Hexagonal layer boundaries and notary isolation (`tests/test_architecture_boundaries.py`) pass.
 - [ ] Advisory / LLM outputs never override deterministic verdicts (`OFF == ON` in `safety/notary.py`).
 - [ ] No real resumes, PII, OAuth tokens, `.env`, or SQLite runtime databases were committed.
 - [ ] Documentation does not claim synthetic fixture numbers as real-world hiring rates.

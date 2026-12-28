@@ -15,15 +15,15 @@ last_updated: "2026-12-26"
 2. **GitHub 2025–2026 конкуренты** — `santifer/career-ops`, `srbhr/Resume-Matcher`, `annanannana/AI-Job-Search-Copilot`, `speedyapply/JobSpy`, `konard`, `hh-applicant-tool`, `s3rgeym/hh-auto-apply`, `YAMAKAYAMACO/hh-autoresponder`.
 3. **Экосистема Product Radar** — «К Собесу!», `Workaem`, `Сопровод` / `PreApply`, `re-sume.ru`, `Resumero`, `Резюмеха`, `code-learn`, `HT Platform`, `Interview Boost AI`.
 
-## 1. Сравнительная матрица: что взято и что отвергнуто
+## 1. Сравнительная матрица источников
 
-| Источник | Взято в `hh-agent v1.2.0` | Сознательно отвергнуто |
+| Источник | Взято в `hh-agent v1.2.0` | Не включено в ядро |
 |---|---|---|
 | **`KonkovDV/fsp-talent`** | Направленный граф навыков `SKILL_IMPLIES`, веса доверия по силе доказательства, `career_gap`, `neighbor_edge`, отзывчивость работодателя по нижней границе Уилсона (`z=1.64`, right-censoring `<7д`), квартили ЗП (`MIN_CELL=5`), `fork_span > 3.5×`, МРОТ 2026 (`27 093 ₽`, 429-ФЗ), `funnel_pulse`, `contact_scope`, `RELOCATION_CITY_CREDIT=0.70`, прозрачность `model_text` | Обязательный прокторинг, веб-камера, тяжёлый стек PostgreSQL/Redis/Celery (в `hh-agent` сохранён чистый Python 3.12+ stdlib + SQLite WAL) |
 | **`santifer/career-ops`** | 6-мерная рубрика `1..5` (грейд **`A`–`F`**), пакетный разбор нескольких вакансий (`POST /api/ingest/batch`), фокус на «search, filter, choose» вместо слепого спама | Внешние зависимости Node/Go и неструктурированный парсинг чужих ATS без ограничений |
 | **`srbhr/Resume-Matcher`** | Одноколоночный ATS-экспорт **LaTeX (`.tex`)** с полным экранированием спецсимволов, стандартный **JSON Resume v1** (`jsonresume.org`) и MCP-совместимость | Тяжёлый FastAPI + Next.js рантайм; фабрикация формулировок без привязки к `EvidenceFact` |
 | **`annanannana/AI-Job-Search-Copilot`** | Жёсткий контракт «zero fake metrics» (закреплён в `ClaimVerifier` и `ZeroFabricationResumeAdapter`) | Ручной prompt-only формат без кода, тестов и криптографического журнала |
-| **`s3rgeym/hh-auto-apply`, `YAMAKAYAMACO`** | Напоминание о сохранении очереди `has_test` | Захват browser cookies, рандомизация спам-шаблонов, автоответы на тесты, stealth-браузер |
+| **`s3rgeym/hh-auto-apply`, `YAMAKAYAMACO`** | Напоминание о сохранении очереди `has_test` | Захват browser cookies, рандомизация шаблонов и автоответы на тесты |
 | **Product Radar** (`Workaem`, `Сопровод`, `re-sume.ru`, `Резюмеха`, `code-learn`, `HT Platform`, `Interview Boost AI`) | Клиентская приватность (`model_text` + `contact_scope`), пакетная воронка, оценка `/10`, предварительная тренировка `mock_questions` (расширено с `v0.8.0`) | Подсказки в реальном времени на живом собеседовании (`Interview Boost AI`), фабрикация опыта |
 
 ## 2. Новые модули `v1.2.0` (чистый Python 3.12+ stdlib)

@@ -15,7 +15,7 @@ last_updated: "2026-12-26"
 
 ## Решение
 
-1. **Изолированный нотариус.** Модуль [`src/hh_agent/safety/notary.py`](../../src/hh_agent/safety/notary.py) проверяет пакет отклика fail-closed и **не имеет права импортировать `hh_agent.application.*`**. Инвариант контролируется AST-тестом `tests/test_compliance_ast.py::test_notary_is_isolated_from_application_layer`.
+1. **Изолированный нотариус.** Модуль [`src/hh_agent/safety/notary.py`](../../src/hh_agent/safety/notary.py) проверяет пакет отклика fail-closed и **не имеет права импортировать `hh_agent.application.*`**. Инвариант контролируется AST-тестом `tests/test_architecture_boundaries.py::test_notary_is_isolated_from_application_layer`.
 2. **Инвариант `OFF == ON`.** Включение или выключение советующих (`advisory`) проверок и LLM-подсказок оставляет итоговые `outcome` и `passed` идентичными.
 3. **Детерминированный скор и ветвление.** `MirrorHHJudge` использует LLM только для извлечения структурных вердиктов с дословной цитатой (`quote_names_criterion`); итоговые веса, `cutoff_failed` и `bucket` считаются строго в коде.
 4. **Понижение уровней в SARIF.** При экспорте в OASIS SARIF 2.1.0 ([`attestation_export.py`](../../src/hh_agent/interfaces/attestation_export.py)) советующие замечания понижаются до `none`/`informational` и не выглядят как блокирующие ошибки ядра.

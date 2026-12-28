@@ -10,7 +10,7 @@ Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT lic
 
 - **Job seekers:** checks job requirements against concrete résumé records, flags conflicting dates before replacing a profile, compares offers (including progressive tax net pay), tracks interviews without leaking private notes, and lets you rehearse tough questions beforehand.
 - **People searching under pressure or between jobs:** runs fully offline on Python 3.12+ standard library with zero subscriptions, API keys, or hh.ru API dependency; includes a burnout-safe `calm_pace` regime (`<= 5` vacancies and `<= 45` min/day, blocking sub-minimum-wage and payment-scam listings); asks for clarification instead of showing a misleading `0/10`.
-- **Recruiters and employers:** discourages spray-and-pray spam and generic AI filler, separates personal leadership from team participation, respects employer-group cooldowns, and prohibits live interview cheating or platform bypasses.
+- **Recruiters and employers:** discourages spray-and-pray spam and generic AI filler, separates personal leadership from team participation, and respects employer-group cooldowns.
 - **Career coaches and AI agents (MCP):** exposes evidence-linked review cards and 24 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources.
 
 See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) and the [2025–2026 hh.ru / Habr / `hhru/api` OSINT synthesis (`v1.10.0`, RU)](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md).

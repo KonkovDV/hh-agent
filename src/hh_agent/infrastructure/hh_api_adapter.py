@@ -1,4 +1,4 @@
-"""Официальный адаптер api.hh.ru (OAuth 2.0, rate limit, без обхода CAPTCHA/403)."""
+"""Официальный адаптер api.hh.ru (OAuth 2.0, rate limit, остановка при 403/CAPTCHA)."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ _HH_SCHEDULE_MAP: dict[str, str] = {
 _HH_403_TAXONOMY: dict[str, tuple[str, str]] = {
     "captcha_required": (
         "HH_API_CAPTCHA_REQUIRED",
-        "hh.ru запросил проверку CAPTCHA — откройте сайт вручную в браузере; автоматический обход запрещён.",
+        "hh.ru запросил проверку CAPTCHA — откройте сайт вручную в браузере.",
     ),
     "test_required": (
         "HH_API_TEST_REQUIRED",
@@ -322,7 +322,7 @@ class OfficialHHApiClient:
     """Клиент исключительно для документированного OAuth 2.0 API https://api.hh.ru.
 
     При получении 403 / captcha_required немедленно выбрасывает HumanInterventionRequired
-    (НИКАКОГО обхода защиты, подмены User-Agent или прокси-эвейжна).
+    для ручного действия пользователя.
     """
 
     BASE_URL = "https://api.hh.ru"

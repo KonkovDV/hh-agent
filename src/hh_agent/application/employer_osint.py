@@ -80,7 +80,7 @@ _AI_JD_DOMAIN_CLUSTERS: dict[str, frozenset[str]] = {
     "devops": frozenset({"docker", "kubernetes", "terraform", "ansible", "ci/cd", "gitlab", "github", "jenkins", "linux", "prometheus", "grafana", "helm"}),
     "data_ml": frozenset({"pytorch", "tensorflow", "scikit-learn", "pandas", "numpy", "spark", "airflow", "clickhouse", "dbt", "mlflow", "llm", "nlp"}),
     "databases": frozenset({"postgresql", "mysql", "mongodb", "redis", "kafka", "rabbitmq", "elasticsearch", "oracle", "mssql"}),
-    "qa": frozenset({"pytest", "selenium", "playwright", "jmeter", "postman", "allure"}),
+    "qa": frozenset({"pytest", "jmeter", "postman", "allure", "cypress", "testng"}),
     "bioinfo": frozenset({"wgs", "rna-seq", "cwl", "slurm", "samtools", "bcftools", "htslib"}),
     "erp_1c": frozenset({"1с", "1c", "битрикс", "bitrix"}),
 }
