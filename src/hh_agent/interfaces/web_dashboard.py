@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import hmac
 import html
 import json
 import re
@@ -51,6 +52,7 @@ from hh_agent.application.precision_strategy import (
     PrecisionPortfolioPlanner,
     SearchRegime,
 )
+from hh_agent.application.profile_comparison import compare_profiles
 from hh_agent.application.radar_tools import (
     KanbanTrackerEngine,
     TelegramVacancyParser,
@@ -85,6 +87,7 @@ from hh_agent.infrastructure.interview import saved_interview
 from hh_agent.infrastructure.loaders import load_vacancies
 from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
+    file_revision,
     import_resume_text_to_profile,
     load_runtime_settings,
     save_profile_json,
@@ -958,18 +961,105 @@ _DASHBOARD_JS: Final = """(() => {
     } catch (e) { setStatus("Ошибка сохранения: " + e.message, "err"); }
   });
 
-  document.getElementById("btn-import-profile").addEventListener("click", async () => {
+  const inputResume = document.getElementById("imp-text");
+  const inputFormat = document.getElementById("imp-format");
+  const previewProfile = document.getElementById("btn-profile-preview");
+  const saveProfile = document.getElementById("btn-import-profile");
+  const reviewBox = document.getElementById("imp-out");
+  const resumeInput = () => ({raw_text: inputResume.value, format: inputFormat.value, persist: true});
+  let importRevision = null;
+  let inputVersion = 0;
+  function resetComparison() {
+    importRevision = null;
+    inputVersion += 1;
+    saveProfile.disabled = true;
+    reviewBox.replaceChildren();
+  }
+  inputResume.addEventListener("input", resetComparison);
+  inputFormat.addEventListener("change", resetComparison);
+  document.getElementById("btn-profile-cancel").addEventListener("click", () => {
+    inputResume.value = "";
+    resetComparison();
+    setStatus("Ввод очищен. Текущий профиль сохранён.", "ok");
+  });
+
+  function renderComparison(data) {
+    const result = data.comparison;
+    const summary = profile => (profile.titles.join(", ") || "Без должности") + " · резюме " + profile.slots
+      + " · фактов " + profile.facts + " · стаж в годах " + profile.years;
+    reviewBox.append(el("h3", "", "Что изменится при замене"),
+      el("p", "", "Сейчас — " + summary(result.current)),
+      el("p", "", "После импорта — " + summary(result.proposed)));
+    const labels = {email:"почта", phone:"телефон", telegram:"Telegram", city:"город", education:"образование"};
+    if (result.missing_fields.length) {
+      reviewBox.append(el("p", "err", "В новом профиле пропадут поля — "
+        + result.missing_fields.map(name => labels[name]).join(", ")));
+    }
+    const dates = result.date_changes;
+    if (dates.count) {
+      reviewBox.append(el("h4", "", "Проверьте даты · " + dates.count));
+      const periods = rows => rows.map(d => (d.start || "начало неизвестно") + " — " + (d.end || "конец не указан")).join(", ");
+      for (const item of dates.examples) {
+        reviewBox.append(el("p", "", item.company + " · " + item.role),
+          el("div", "", "Сейчас — " + periods(item.current)), el("div", "", "Будет — " + periods(item.proposed)));
+        if (item.truncated) reviewBox.append(el("small", "", "Длинный список периодов сокращён."));
+      }
+      if (dates.count > dates.examples.length) reviewBox.append(el("small", "", "Показаны первые 25 расхождений."));
+    }
+    const groups = [
+      ["removed", "Исчезнут из профиля"], ["added", "Новые формулировки"],
+      ["shared", "Есть в обоих резюме"], ["duplicates", "Повторяются в новом резюме"]
+    ];
+    for (const [name, title] of groups) {
+      const group = result[name];
+      const details = el("details");
+      details.append(el("summary", "", title + " · " + group.count));
+      details.open = name === "removed" && group.count > 0;
+      if (group.count) {
+        const list = el("ul");
+        for (const text of group.examples) list.append(el("li", "", text));
+        details.append(list);
+        if (group.count > group.examples.length) details.append(el("small", "", "Показаны первые 25 формулировок."));
+      }
+      reviewBox.append(details);
+    }
+    reviewBox.append(el("p", "", "При замене прежние записи не переносятся. Совпадение текста не подтверждает опыт."));
+    if (!data.will_persist) reviewBox.append(el("p", "err", "Профиль изменится только до перезапуска сервера."));
+  }
+
+  previewProfile.addEventListener("click", async () => {
+    resetComparison();
+    const version = inputVersion;
+    previewProfile.disabled = true;
     try {
-      const res = await apiPost("/api/profile/import", {
-        raw_text: document.getElementById("imp-text").value,
-        format: document.getElementById("imp-format").value,
-        persist: true,
-      });
+      const data = await apiPost("/api/profile/preview", resumeInput());
+      if (version !== inputVersion) return;
+      renderComparison(data);
+      importRevision = data.revision;
+      saveProfile.disabled = false;
+      setStatus("Сравнение готово. Профиль пока не изменён.", "ok");
+    } catch (e) {
+      if (version === inputVersion) setStatus("Ошибка сравнения. " + e.message, "err");
+    } finally { previewProfile.disabled = false; }
+  });
+  saveProfile.addEventListener("click", async () => {
+    if (!importRevision) return;
+    const controls = [previewProfile, inputResume, inputFormat, document.getElementById("btn-profile-cancel")];
+    controls.forEach(node => { node.disabled = true; });
+    saveProfile.disabled = true;
+    try {
+      const res = await apiPost("/api/profile/import", {...resumeInput(), revision: importRevision});
+      inputResume.value = "";
+      resetComparison();
       resetPrep();
-      document.getElementById("imp-out").textContent = JSON.stringify(res, null, 2);
-      setStatus("Профиль сохранён (резюме=" + res.slots_count + ", фактов=" + res.facts_count + ")", "ok");
-      await refresh();
-    } catch (e) { setStatus("Ошибка импорта профиля: " + e.message, "err"); }
+      reviewBox.textContent = "Профиль обновлён. Резюме " + res.slots_count + ", фактов " + res.facts_count + ".";
+      setStatus("Проверьте ранее созданные черновики.", "ok");
+    } catch (e) {
+      resetComparison();
+      setStatus("Ошибка импорта. " + e.message, "err");
+      return;
+    } finally { controls.forEach(node => { node.disabled = false; }); }
+    await refresh();
   });
 
   document.getElementById("btn-export-csv").addEventListener("click", () => openProtectedBlob("/api/export/csv", "hh_agent_funnel.csv", true));
@@ -1122,10 +1212,13 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<option value="json">hh.ru JSON</option><option value="text">Markdown / TXT</option></select>'
         '<label for="imp-text">Вставьте текст или JSON. Импорт заменит текущий локальный профиль.</label>'
         '<textarea id="imp-text" placeholder="# ФИО — Python Backend Developer&#10;Город: Москва&#10;Опыт: 4 года&#10;- Разработал сервис на FastAPI..."></textarea>'
-        '<div class="row"><button type="button" class="primary" id="btn-import-profile">Сохранить профиль</button>'
+        '<div class="row"><button type="button" class="primary" id="btn-profile-preview">Сравнить с профилем</button>'
+        '<button type="button" id="btn-profile-cancel">Очистить ввод</button></div>'
+        '<div id="imp-out" class="mb" aria-live="polite"></div>'
+        '<div class="row"><button type="button" class="primary" id="btn-import-profile" disabled>Заменить профиль</button>'
         '<button type="button" id="btn-export-csv">Скачать безопасный CSV</button>'
         '<button type="button" id="btn-export-sarif">Скачать SARIF 2.1.0</button></div>'
-        '<pre id="imp-out"></pre></div>'
+        '</div>'
         '<div class="card mb"><h3>Проверка маскировки контактов</h3>'
         '<label for="pp-text">Текст перед отправкой во внешнюю модель</label>'
         '<textarea id="pp-text" placeholder="Вставьте черновик письма или опыта с контактами..."></textarea>'
@@ -1168,6 +1261,47 @@ class _DashboardRuntime:
         )
         self.mcp_registry = MCPToolRegistry(policy=policy, profile=profile, db_path=self.db_path)
         self.csrf_token = secrets.token_hex(24)
+        self._import_key = secrets.token_bytes(32)
+        self._profile_file_revision = file_revision(self.profile_path) if self.profile_path else None
+
+    def import_profile(self, body: dict[str, Any], *, preview: bool) -> dict[str, Any]:
+        """Подтверждение действительно только для просмотренного ввода и текущей версии."""
+        raw = body.get("raw_text")
+        fmt = body.get("format", "auto")
+        candidate = body.get("candidate_id", "cand_local_001")
+        persist = body.get("persist", True)
+        if not isinstance(raw, str) or not isinstance(fmt, str) or not isinstance(persist, bool):
+            raise ValueError("Проверьте формат резюме и режим сохранения")
+        if not isinstance(candidate, str) or not candidate.strip():
+            raise ValueError("Нужен идентификатор профиля")
+        raw, fmt, candidate = raw.strip(), fmt.strip().lower(), candidate.strip()
+        payload = json.dumps([raw, fmt, candidate, persist], ensure_ascii=False).encode("utf-8")
+        with self.lock:
+            revision = hmac.digest(self._import_key, payload, "sha256").hex()
+            confirmation = body.get("revision")
+            if not preview and (not isinstance(confirmation, str) or not safe_equal_str(confirmation, revision)):
+                raise DraftChangedError("Сначала сравните текущий профиль с новым резюме.")
+            target = self.profile_path if persist else None
+            if target and file_revision(target) != self._profile_file_revision:
+                raise DraftChangedError("Файл профиля изменился вне панели. Перезапустите сервер и повторите сравнение.")
+            proposed = import_resume_text_to_profile(raw, fmt=fmt, candidate_id=candidate)
+            if preview:
+                return {
+                    "comparison": compare_profiles(self.profile, proposed),
+                    "revision": revision, "will_persist": target is not None,
+                }
+            registry = MCPToolRegistry(policy=self.policy, profile=proposed, db_path=self.db_path)
+            if target:
+                save_profile_json(proposed, target, expected_revision=self._profile_file_revision)
+                self._profile_file_revision = file_revision(target)
+            self.profile = proposed
+            self.mcp_registry = registry
+            self._import_key = secrets.token_bytes(32)
+            return {
+                "city": proposed.city, "total_years_experience": proposed.total_years_experience,
+                "slots_count": len(proposed.resume_slots), "facts_count": len(proposed.evidence_facts),
+                "persisted_path": target.name if target else None,
+            }
 
     def _build_pipeline(self, repo: SQLiteStateRepository, *, demo: bool = False) -> ApplicationPipeline:
         mode = "heuristic" if demo else self.llm_mode
@@ -1946,33 +2080,9 @@ def _make_handler(
                     self._send_json(200, {"clarification_id": cid})
                     return
 
-                if path == "/api/profile/import":
-                    raw_text = str(body.get("raw_text") or "").strip()
-                    fmt = str(body.get("format") or "auto").strip().lower()
-                    cand_id = str(body.get("candidate_id") or "cand_local_001").strip()
-                    persist = bool(body.get("persist", True))
-                    new_profile = import_resume_text_to_profile(raw_text, fmt=fmt, candidate_id=cand_id)
-                    persisted_to: str | None = None
-                    with runtime.lock:
-                        if persist and runtime.profile_path is not None:
-                            saved = save_profile_json(new_profile, runtime.profile_path)
-                            persisted_to = Path(saved).name
-                        runtime.profile = new_profile
-                        runtime.mcp_registry = MCPToolRegistry(
-                            policy=runtime.policy,
-                            profile=new_profile,
-                            db_path=runtime.db_path,
-                        )
-                    self._send_json(
-                        200,
-                        {
-                            "city": new_profile.city,
-                            "total_years_experience": new_profile.total_years_experience,
-                            "slots_count": len(new_profile.resume_slots),
-                            "facts_count": len(new_profile.evidence_facts),
-                            "persisted_path": persisted_to,
-                        },
-                    )
+                if path in {"/api/profile/preview", "/api/profile/import"}:
+                    result = runtime.import_profile(body, preview=path.endswith("/preview"))
+                    self._send_json(200, result, {"Cache-Control": "no-store"})
                     return
 
                 if path.startswith("/api/applications/") and path.endswith("/approve"):

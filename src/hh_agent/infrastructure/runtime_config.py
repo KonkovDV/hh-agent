@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
+import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
@@ -17,6 +19,7 @@ from typing import Any
 from hh_agent import __version__
 from hh_agent.application.nlp_guard import extract_positive_tech_terms
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
+from hh_agent.domain.errors import DraftChangedError
 from hh_agent.domain.models import (
     ApplicationPolicy,
     CandidateProfile,
@@ -318,11 +321,23 @@ def import_resume_text_to_profile(
     if not raw:
         raise ValueError("Текст резюме пуст")
     chosen = fmt.strip().lower()
+    if chosen not in {"json", "auto", "text", "md", "markdown", "txt"}:
+        raise ValueError("Выберите hh.ru JSON или текст")
     if chosen == "json" or (chosen == "auto" and raw.startswith("{")):
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("JSON-файл резюме должен содержать объект")
-        return _import_from_hh_json(data, candidate_id=candidate_id)
+        if "resume_slots" in data or "evidence_facts" in data:
+            raise ValueError("Импорт ожидает исходное резюме hh.ru. Файл профиля откройте через --profile.")
+        if not any(data.get(key) for key in ("title", "experience", "skill_set", "key_skills", "professional_roles")):
+            raise ValueError("В резюме hh.ru не найдены должность, опыт или навыки")
+        for key in ("experience", "contact", "professional_roles", "skill_set", "key_skills"):
+            if data.get(key) is not None and not isinstance(data[key], list):
+                raise ValueError(f"В резюме hh.ru поле {key} должно быть списком")
+        try:
+            return _import_from_hh_json(data, candidate_id=candidate_id)
+        except (TypeError, ValueError, AttributeError, OverflowError) as exc:
+            raise ValueError("Проверьте структуру и числовые поля резюме hh.ru") from exc
 
     lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
     title = "Специалист"
@@ -456,13 +471,24 @@ def import_resume_to_profile(
     if suffix == ".docx":
         raw = extract_docx_text(path)
         return import_resume_text_to_profile(raw, fmt="text", candidate_id=candidate_id)
-    raw = path.read_text(encoding="utf-8")
+    raw = path.read_text(encoding="utf-8-sig")
     fmt = "json" if suffix == ".json" else "text"
     return import_resume_text_to_profile(raw, fmt=fmt, candidate_id=candidate_id)
 
 
-def save_profile_json(profile: CandidateProfile, out_path: str | Path) -> Path:
-    """Сериализует `CandidateProfile` обратно в JSON-формат `loaders.load_candidate_profile`."""
+def file_revision(path: str | Path) -> str | None:
+    """Отсутствующий файл отличается от пустого. Остальные ошибки чтения прерывают импорт."""
+    try:
+        with Path(path).open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def save_profile_json(
+    profile: CandidateProfile, out_path: str | Path, *, expected_revision: str | None = None,
+) -> Path:
+    """Создаёт новый файл или заменяет указанную ревизию профиля."""
     payload = {
         "candidate_id": profile.candidate_id,
         "full_name": profile.full_name,
@@ -519,5 +545,22 @@ def save_profile_json(profile: CandidateProfile, out_path: str | Path) -> Path:
     }
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    serialized = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    # Файл рядом с назначением позволяет заменить его за одну операцию, в том числе в Docker.
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", prefix=".profile-", dir=target.parent, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if file_revision(target) != expected_revision:
+            raise DraftChangedError("Файл профиля изменился. Повторите сравнение перед заменой.")
+        os.replace(temporary, target)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return target

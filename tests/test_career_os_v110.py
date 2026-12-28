@@ -310,26 +310,39 @@ def test_career_os_web_ui_resume_import_and_csv_sarif_exports(tmp_path: Path) ->
         csrf = _extract_csrf(base)
         hdrs = {"X-HH-Agent-CSRF": csrf}
 
-        st_imp, _, body_imp = _http_call(
-            f"{base}/api/profile/import",
-            method="POST",
-            body={
-                "format": "text",
-                "persist": True,
-                "raw_text": (
-                    "# Тест Кандидат — Python Developer\n"
-                    "Город: Казань\n"
-                    "Опыт: 5 лет\n"
-                    "- Реализовал API на Python, FastAPI и PostgreSQL.\n"
-                ),
-            },
-            headers=hdrs,
-        )
+        data = {
+            "format": "text",
+            "persist": True,
+            "raw_text": (
+                "# Тест Кандидат — Python Developer\n"
+                "Город: Казань\n"
+                "Опыт: 5 лет\n"
+                "- Реализовал API на Python, FastAPI и PostgreSQL.\n"
+            ),
+        }
+        url = f"{base}/api/profile"
+        assert _http_call(f"{url}/preview", method="POST", body=data)[0] == 403
+        status, response_headers, preview = _http_call(f"{url}/preview", method="POST", body=data, headers=hdrs)
+        assert status == 200 and response_headers["Cache-Control"] == "no-store"
+        assert json.loads(preview)["comparison"]["removed"]["count"] > 0
+        checked = {**data, "revision": json.loads(preview)["revision"]}
+        for invalid in (data, {**checked, "raw_text": "другой ввод"}, {**checked, "persist": False}):
+            assert _http_call(f"{url}/import", method="POST", body=invalid, headers=hdrs)[0] == 409
+        assert not saved_profile.exists()
+        st_imp, _, body_imp = _http_call(f"{url}/import", method="POST", body=checked, headers=hdrs)
         assert st_imp == 200
         imp = json.loads(body_imp)
         assert imp["city"] == "Казань"
         assert imp["total_years_experience"] == 5.0
         assert saved_profile.is_file()
+        assert _http_call(f"{url}/import", method="POST", body=checked, headers=hdrs)[0] == 409
+        status, _, preview = _http_call(f"{url}/preview", method="POST", body=data, headers=hdrs)
+        assert status == 200
+        saved_profile.write_bytes(saved_profile.read_bytes() + b"\n")
+        external = saved_profile.read_bytes()
+        stale = {**data, "revision": json.loads(preview)["revision"]}
+        assert _http_call(f"{url}/import", method="POST", body=stale, headers=hdrs)[0] == 409
+        assert saved_profile.read_bytes() == external
 
         st_csv, csv_hdrs, csv_body = _http_call(f"{base}/api/export/csv")
         assert st_csv == 200
