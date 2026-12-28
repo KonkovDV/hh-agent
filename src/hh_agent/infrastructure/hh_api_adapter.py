@@ -47,6 +47,148 @@ _HH_SCHEDULE_MAP: dict[str, str] = {
     "flyinflyout": "field",
 }
 
+_HH_403_TAXONOMY: dict[str, tuple[str, str]] = {
+    "captcha_required": (
+        "HH_API_CAPTCHA_REQUIRED",
+        "hh.ru запросил проверку CAPTCHA — откройте сайт вручную в браузере; автоматический обход запрещён.",
+    ),
+    "test_required": (
+        "HH_API_TEST_REQUIRED",
+        "Для отклика на вакансию требуется тест работодателя — пройдите тест вручную на hh.ru.",
+    ),
+    "already_applied": (
+        "HH_API_ALREADY_APPLIED",
+        "Отклик по этой связке резюме и вакансии уже существует на hh.ru.",
+    ),
+    "resume_visibility_conflict": (
+        "HH_API_RESUME_VISIBILITY_CONFLICT",
+        "Анонимная вакансия несовместима с резюме в режиме «белый список» — измените видимость или откликнитесь вручную.",
+    ),
+    "in_a_row_limit": (
+        "HH_API_IN_A_ROW_LIMIT",
+        "Достигнут лимит подряд идущих сообщений в переписке — дождитесь ответа работодателя.",
+    ),
+    "overall_limit": (
+        "HH_API_LIMIT_EXCEEDED",
+        "Превышен общий лимит сообщений на hh.ru — сделайте паузу.",
+    ),
+    "limit_exceeded": (
+        "HH_API_LIMIT_EXCEEDED",
+        "Превышен лимит откликов или приглашений на hh.ru — сделайте паузу.",
+    ),
+    "no_invitation": (
+        "HH_API_NO_INVITATION",
+        "Переписка недоступна до получения приглашения работодателя.",
+    ),
+    "invalid_vacancy": (
+        "HH_API_INVALID_VACANCY",
+        "Вакансия скрыта или перенесена в архив на hh.ru.",
+    ),
+    "unavailable_for_archived": (
+        "HH_API_INVALID_VACANCY",
+        "Операция недоступна для архивной вакансии.",
+    ),
+    "resume_not_found": (
+        "HH_API_RESUME_NOT_FOUND",
+        "Резюме скрыто, удалено или не найдено на hh.ru.",
+    ),
+    "edit_forbidden": (
+        "HH_API_EDIT_FORBIDDEN",
+        "Редактирование сообщения запрещено правилами API hh.ru.",
+    ),
+    "api_access_payment": (
+        "HH_API_PAYMENT_REQUIRED",
+        "Метод требует платного тарифа или услуги на стороне hh.ru.",
+    ),
+    "action_must_be_payed": (
+        "HH_API_PAYMENT_REQUIRED",
+        "Действие доступно только при наличии оплаченной услуги на hh.ru.",
+    ),
+    "not_enough_purchased_services": (
+        "HH_API_PAYMENT_REQUIRED",
+        "Недостаточно оплаченных услуг доступа на аккаунте hh.ru.",
+    ),
+    "application_denied": (
+        "HH_API_APPLICATION_DENIED",
+        "Отклик запрещён правилами вакансии или аккаунта — проверьте карточку вручную на hh.ru.",
+    ),
+}
+
+
+def classify_hh_api_error(status_code: int, body: str) -> dict[str, Any]:
+    """Разбирает структурированный ответ ошибок `api.hh.ru` (`hhru/api/docs/errors.md`).
+
+    Все ошибки 403/CAPTCHA/бизнес-ограничений строго не ретраятся (fail-closed).
+    """
+    error_type = ""
+    error_value = ""
+    captcha_url: str | None = None
+    try:
+        parsed = json.loads(body)
+    except (TypeError, ValueError):
+        parsed = None
+
+    if isinstance(parsed, dict):
+        errors = parsed.get("errors")
+        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+            first = errors[0]
+            error_type = str(first.get("type") or "").strip().lower()
+            error_value = str(first.get("value") or "").strip().lower()
+            raw_cap = first.get("captcha_url")
+            if isinstance(raw_cap, str) and raw_cap.strip():
+                captcha_url = raw_cap.strip()
+
+    low_body = body.lower()
+    if "captcha_required" in (error_type, error_value) or "captcha_required" in low_body:
+        code, guidance = _HH_403_TAXONOMY["captcha_required"]
+        return {
+            "status_code": status_code,
+            "code": code,
+            "error_type": error_type or "captcha_required",
+            "error_value": error_value or "captcha_required",
+            "captcha_url": captcha_url,
+            "retryable": False,
+            "human_guidance": guidance,
+        }
+
+    for key in (error_value, error_type):
+        if key and key in _HH_403_TAXONOMY:
+            code, guidance = _HH_403_TAXONOMY[key]
+            return {
+                "status_code": status_code,
+                "code": code,
+                "error_type": error_type,
+                "error_value": error_value,
+                "captcha_url": captcha_url,
+                "retryable": False,
+                "human_guidance": guidance,
+            }
+
+    if status_code == 403:
+        return {
+            "status_code": status_code,
+            "code": "HH_API_FORBIDDEN",
+            "error_type": error_type or "forbidden",
+            "error_value": error_value,
+            "captcha_url": captcha_url,
+            "retryable": False,
+            "human_guidance": (
+                "Доступ к методу ограничен hh.ru (соискательский API с 12.2025, неавторизованный поиск с 04.2026) — "
+                "используйте ручную вставку текста/файла и ручной отклик."
+            ),
+        }
+
+    retryable = status_code in {429, 500, 502, 503, 504}
+    return {
+        "status_code": status_code,
+        "code": f"HH_API_HTTP_{status_code}",
+        "error_type": error_type,
+        "error_value": error_value,
+        "captcha_url": captcha_url,
+        "retryable": retryable,
+        "human_guidance": "Временная ошибка сети/API hh.ru." if retryable else "Проверьте параметры запроса.",
+    }
+
 
 def strip_hh_html(raw: str | None) -> str:
     """Очищает HTML (`<highlighttext>`, `<p>`, `<li>`, `<br>`) и потом декодирует сущности (сохраняет `&lt;b&gt;`)."""
@@ -226,11 +368,18 @@ class OfficialHHApiClient:
                     return payload
             except urllib.error.HTTPError as exc:
                 body = exc.read().decode("utf-8", errors="replace")
-                if exc.code == 403 or "captcha_required" in body.lower():
+                classified = classify_hh_api_error(exc.code, body)
+                if exc.code == 403 or classified["code"] == "HH_API_CAPTCHA_REQUIRED":
                     raise HumanInterventionRequired(
-                        reason=f"HH_API_FORBIDDEN_OR_CAPTCHA (HTTP {exc.code})",
+                        reason=f"HH_API_FORBIDDEN_OR_CAPTCHA:{classified['code']} (HTTP {exc.code})",
                         action_url="https://hh.ru",
-                        details={"body_preview": body[:300]},
+                        details={
+                            "error_code": classified["code"],
+                            "error_type": classified["error_type"],
+                            "error_value": classified["error_value"],
+                            "human_guidance": classified["human_guidance"],
+                            "body_preview": body[:300],
+                        },
                     ) from exc
                 if exc.code in {429, 500, 502, 503, 504} and attempt < self.max_retries - 1:
                     wait = min(16.0, (2 ** attempt) + random.uniform(0.1, 0.5))
@@ -296,6 +445,8 @@ class OfficialHHApiClient:
                 "response_url": item.get("response_url"),
                 "response_letter_required": bool(item.get("response_letter_required", False)),
                 "archived": bool(item.get("archived", False)),
+                "employer_trusted": (item.get("employer") or {}).get("trusted"),
+                "employer_accredited_it": (item.get("employer") or {}).get("accredited_it_employer"),
             }
             vacancies.append(vacancy_from_dict(mapped))
         return vacancies
@@ -321,6 +472,8 @@ class OfficialHHApiClient:
             "response_url": item.get("response_url"),
             "response_letter_required": bool(item.get("response_letter_required", False)),
             "archived": bool(item.get("archived", False)),
+            "employer_trusted": (item.get("employer") or {}).get("trusted"),
+            "employer_accredited_it": (item.get("employer") or {}).get("accredited_it_employer"),
         }
         return vacancy_from_dict(mapped)
 

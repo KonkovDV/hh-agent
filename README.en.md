@@ -13,7 +13,7 @@ Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT lic
 - **Recruiters and employers:** discourages spray-and-pray spam and generic AI filler, separates personal leadership from team participation, respects employer-group cooldowns, and prohibits live interview cheating or platform bypasses.
 - **Career coaches and AI agents (MCP):** exposes evidence-linked review cards and 24 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources.
 
-See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md).
+See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) and the [2025–2026 hh.ru / Habr / `hhru/api` OSINT synthesis (`v1.10.0`, RU)](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md).
 
 ## Quick start
 

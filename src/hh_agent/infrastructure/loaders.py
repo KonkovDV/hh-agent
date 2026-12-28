@@ -346,6 +346,14 @@ def vacancy_from_dict(item: dict[str, Any]) -> Vacancy:
         response_url=item.get("response_url"),
         response_letter_required=bool(item.get("response_letter_required", False)),
         archived=bool(item.get("archived", False)),
+        employer_trusted=(
+            bool(item["employer_trusted"]) if item.get("employer_trusted") is not None else None
+        ),
+        employer_accredited_it=(
+            bool(item["employer_accredited_it"])
+            if item.get("employer_accredited_it") is not None
+            else None
+        ),
     )
 
 

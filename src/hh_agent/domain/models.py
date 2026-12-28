@@ -208,6 +208,8 @@ class Vacancy:
     response_url: str | None = None
     response_letter_required: bool = False
     archived: bool = False
+    employer_trusted: bool | None = None
+    employer_accredited_it: bool | None = None
     # Локальное уточнение не меняет условия исходного объявления при повторном импорте.
     reviewed_requirement: str = field(default="", compare=False)
 
@@ -270,6 +272,7 @@ class JudgeReport:
     verification_lift: float = 0.0
     calibrated_invite_prob: float | None = None
     abstain_borderline: bool = False
+    ungrounded_quotes_rejected: int = 0
 
 
 @dataclass
@@ -381,6 +384,8 @@ class EmployerOSINTDossier:
     recommended_tier: VacancyTier
     expected_value_score: float
     sniper_brief: str
+    employer_trusted: bool | None = None
+    ai_inflated_jd: bool = False
 
 
 @dataclass(frozen=True)

@@ -184,6 +184,22 @@ class LeverageAction:
 
 
 @dataclass(frozen=True)
+class EmployerAIAssistantAudit:
+    """Предполётный прогноз сортировки ИИ-помощником hh.ru (2026: 3 папки и контекст в опыте)."""
+
+    predicted_folder: str  # "podhodit" | "mozhno_rassmotret" | "ne_seychas"
+    predicted_folder_ru: str  # "Подходит" | "Можно рассмотреть" | "Не сейчас"
+    backed_required_skills: tuple[str, ...]
+    unbacked_skill_tags: tuple[str, ...]
+    missing_required_skills: tuple[str, ...]
+    resume_age_hours: float
+    same_day_bump_recommended: bool
+    bump_window_4h_ready: bool
+    auto_triage_blockers: tuple[str, ...]
+    action_hints: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class HH8ReaderReport:
     vacancy_id: str
     resume_id: str
@@ -199,6 +215,7 @@ class HH8ReaderReport:
     weakest_link: str
     highest_leverage_actions: tuple[LeverageAction, ...]
     not_checked: tuple[str, ...]
+    ai_assistant_audit: EmployerAIAssistantAudit | None = None
 
 
 def _clamp01(value: float) -> float:
@@ -905,11 +922,25 @@ class HH8ReaderDigitalTwin:
             key=lambda r: (r.score, 0 if r.status == "blocked" else 1, -delta_map.get(r.reader_id, 0.0), r.reader_id),
         )
 
+        ai_audit = self._audit_employer_ai_assistant(
+            vacancy=vacancy,
+            slot=chosen_slot,
+            profile=profile,
+            judge_report=judge_report,
+            rds=rds,
+            preview=preview,
+            vac_all_tech=vac_all_tech,
+            slot_tech=slot_tech,
+            ref=ref,
+            age_days=age_days,
+        )
+
         not_checked = (
             "employer_hidden_boolean_filters_not_public",
             "judge_budget_queue_position_not_public",
             "external_portfolio_links_not_fetched",
             "actual_recruiter_response_sla_not_observed",
+            "actual_employer_ai_folder_not_visible_to_candidate",
         )
 
         return HH8ReaderReport(
@@ -927,6 +958,119 @@ class HH8ReaderDigitalTwin:
             weakest_link=f"#{weakest.reader_id} {weakest.reader_name} ({weakest.status}, {weakest.score:.2f})",
             highest_leverage_actions=actions,
             not_checked=not_checked,
+            ai_assistant_audit=ai_audit,
+        )
+
+    @staticmethod
+    def _audit_employer_ai_assistant(
+        *,
+        vacancy: Vacancy,
+        slot: ResumeSlot,
+        profile: CandidateProfile,
+        judge_report: JudgeReport,
+        rds: ReverseDeepSearchReport,
+        preview: PreviewCardAudit,
+        vac_all_tech: set[str],
+        slot_tech: set[str],
+        ref: datetime,
+        age_days: float,
+    ) -> EmployerAIAssistantAudit:
+        slot_facts = profile.facts_for_slot(slot)
+        fact_tech: set[str] = set()
+        for fact in slot_facts:
+            fact_tech.update(
+                extract_positive_tech_terms(
+                    f"{fact.exact_claim} {fact.personal_role}",
+                    KNOWN_TECH_TERMS,
+                    SYNONYM_MAP,
+                )
+            )
+            for sk in fact.skills:
+                fact_tech.update(canonicalize_skill_phrase(sk) & KNOWN_TECH_TERMS)
+
+        backed: list[str] = []
+        unbacked_tags: list[str] = []
+        missing: list[str] = []
+        for skill in sorted(vac_all_tech):
+            if skill in fact_tech:
+                backed.append(skill)
+            elif skill in slot_tech:
+                unbacked_tags.append(skill)
+            else:
+                missing.append(skill)
+
+        age_hours = round(max(0.0, (ref - slot.updated_at).total_seconds() / 3600.0), 2)
+        same_day_bump = age_hours > 24.0
+        bump_4h_ready = age_hours >= 4.0
+
+        blockers: list[str] = []
+        if judge_report.cutoff_failed:
+            blockers.append("CUTOFF_VETO")
+        if "MISSING_DESIRED_SALARY" in preview.red_flags:
+            blockers.append("MISSING_DESIRED_SALARY")
+        if "SALARY_ABOVE_RANGE" in preview.red_flags:
+            blockers.append("SALARY_ABOVE_RANGE")
+        if "WORK_FORMAT_MISMATCH" in rds.hard_blockers:
+            blockers.append("WORK_FORMAT_MISMATCH")
+        if age_days > 14.0:
+            blockers.append("STALE_RESUME_GT_14D")
+        if unbacked_tags:
+            blockers.append("UNBACKED_SKILL_TAGS_PRESENT")
+
+        bucket_val = judge_report.bucket.value
+        if (
+            judge_report.cutoff_failed
+            or bucket_val == "SKIP"
+            or "WORK_FORMAT_MISMATCH" in rds.hard_blockers
+            or (len(vac_all_tech) >= 2 and not backed)
+        ):
+            folder = "ne_seychas"
+            folder_ru = "Не сейчас"
+        elif (
+            bucket_val == "STRONG_FIT"
+            and not unbacked_tags
+            and "SALARY_ABOVE_RANGE" not in preview.red_flags
+            and age_days <= 14.0
+        ):
+            folder = "podhodit"
+            folder_ru = "Подходит"
+        else:
+            folder = "mozhno_rassmotret"
+            folder_ru = "Можно рассмотреть"
+
+        hints: list[str] = []
+        if unbacked_tags:
+            hints.append(
+                "Навыки "
+                + ", ".join(unbacked_tags[:6])
+                + " есть только в списке тегов без подтверждения в опыте: ИИ-помощник hh.ru ищет контекст "
+                "применения. Если реально использовали их в работе, добавьте подтверждённый факт с действием."
+            )
+        if same_day_bump:
+            hints.append(
+                f"Резюме не обновлялось {age_hours:.1f} ч — перед ручным откликом на hh.ru нажмите штатную кнопку "
+                "«Поднять в поиске» (бесплатно раз в 4 ч), чтобы не просесть в выдаче свежести."
+            )
+        if "MISSING_DESIRED_SALARY" in preview.red_flags:
+            hints.append(
+                "В слоте не указана желаемая зарплата — авторазбор работодателя может отфильтровать анкету по неполным полям."
+            )
+        if not hints:
+            hints.append(
+                f"Ожидаемая папка ИИ-помощника работодателя: «{folder_ru}». Ключевые навыки подкреплены фактами опыта."
+            )
+
+        return EmployerAIAssistantAudit(
+            predicted_folder=folder,
+            predicted_folder_ru=folder_ru,
+            backed_required_skills=tuple(backed),
+            unbacked_skill_tags=tuple(unbacked_tags),
+            missing_required_skills=tuple(missing),
+            resume_age_hours=age_hours,
+            same_day_bump_recommended=same_day_bump,
+            bump_window_4h_ready=bump_4h_ready,
+            auto_triage_blockers=tuple(blockers),
+            action_hints=tuple(hints),
         )
 
     @staticmethod

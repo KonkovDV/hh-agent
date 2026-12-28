@@ -90,6 +90,22 @@ def _trim_to_words(text: str, max_words: int = 50) -> str:
     return " ".join(words[: max_words - 1]) + "…"
 
 
+def audit_judge_quote_grounding(report: JudgeReport) -> dict[str, int | float | bool]:
+    """Сводка верификации дословных цитат LLM-судьи (Habr 2025/2026: защита от галлюцинаций дешёвых LLM)."""
+    total = len(report.evaluations)
+    positive = sum(1 for ev in report.evaluations if ev.verdict in {Verdict.YES, Verdict.PARTIALLY})
+    rejected = report.ungrounded_quotes_rejected
+    denom = positive + rejected
+    pass_rate = round(positive / denom, 4) if denom > 0 else 1.0
+    return {
+        "total_criteria": total,
+        "positive_verdicts": positive,
+        "ungrounded_quotes_rejected": rejected,
+        "hallucination_detected": rejected > 0,
+        "grounding_pass_rate": pass_rate,
+    }
+
+
 class MirrorHHJudge:
     """Моделирует нейроразбор откликов hh.ru и проводит самоаудит по рубрикам LLM-судьи."""
 
@@ -121,6 +137,7 @@ class MirrorHHJudge:
         evaluations: list[CriterionEvaluation] = []
         rubric_warnings: list[str] = []
         proactive_chat_gaps: list[dict[str, str]] = []
+        ungrounded_quotes_rejected = 0
 
         for req in requirements:
             ev = check_qualification(req, facts, slot, profile)
@@ -133,6 +150,7 @@ class MirrorHHJudge:
             if req.min_years is None and ev.verdict in {Verdict.YES, Verdict.PARTIALLY}:
                 if not ev.cited_fact_ids or not ev.verbatim_quote.strip():
                     flags.append("PRECISION_UNGROUNDED_QUOTE")
+                    ungrounded_quotes_rejected += 1
                     ev.verdict = Verdict.NO
                     ev.verbatim_quote = ""
                     ev.reasoning = f"{ev.reasoning} [аудит precision: снято без цитаты]".strip()
@@ -145,6 +163,7 @@ class MirrorHHJudge:
                     ev.cited_fact_ids = tuple(f.fact_id for f in matching)
                     if not matching:
                         flags.append("PRECISION_UNGROUNDED_QUOTE")
+                        ungrounded_quotes_rejected += 1
                         ev.verdict = Verdict.NO
                         ev.verbatim_quote = ""
                         ev.reasoning = f"{ev.reasoning} [аудит precision: цитата не найдена дословно]".strip()
@@ -160,6 +179,7 @@ class MirrorHHJudge:
                     ):
                         # Короткая цитата могла потерять отрицание, например «не работал с ...».
                         flags.append("LLM01_QUOTE_DOES_NOT_NAME_SKILL")
+                        ungrounded_quotes_rejected += 1
                         ev.verdict = Verdict.NO
                         ev.verbatim_quote = ""
                         ev.reasoning = f"{ev.reasoning} [аудит LLM01: цитата не называет требуемый навык]".strip()
@@ -229,6 +249,7 @@ class MirrorHHJudge:
                 deterministic_score=None, mandatory_pass_ratio=None, cutoff_failed=False, bucket=FitBucket.REVIEW,
                 rubric_warnings=rubric_warnings, summary_50_words=summary, proactive_chat_gaps=proactive_chat_gaps,
                 not_checked=[reason],
+                ungrounded_quotes_rejected=ungrounded_quotes_rejected,
             )
 
         # ADR 0003 (KonkovDV/fsp-talent): подтверждённые навыки (ЭТК/Госуслуги/hh_test) только поднимают (<= +0.03), не штрафуют
@@ -300,4 +321,5 @@ class MirrorHHJudge:
             verification_lift=verification_lift,
             calibrated_invite_prob=calibrated_prob,
             abstain_borderline=abstain,
+            ungrounded_quotes_rejected=ungrounded_quotes_rejected,
         )

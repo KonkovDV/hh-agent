@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import Any
 
 from hh_agent.domain.inn import inn_is_valid
 from hh_agent.domain.models import (
@@ -71,6 +72,61 @@ _TK_RF_RISK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("MARITAL_OR_FAMILY_RESTRICTION", re.compile(r"\b(?:без\s+детей|не\s+замужем|семейн\w+\s+положени\w*)\b", re.IGNORECASE)),
 )
 _STATE_SECRET_EXEMPTION_RE = re.compile(r"(гостайн|5485-1|допуск\s+(?:фсб|1|2|3)\s*форм|опк|режимн\w+\s+предприят)", re.IGNORECASE)
+
+_AI_JD_DOMAIN_CLUSTERS: dict[str, frozenset[str]] = {
+    "backend": frozenset({"python", "fastapi", "django", "flask", "go", "java", "spring", "c#", "dotnet", "php", "laravel", "ruby", "nodejs", "rust", "c++"}),
+    "frontend": frozenset({"javascript", "typescript", "react", "vue", "angular", "next.js", "html", "css"}),
+    "mobile": frozenset({"swift", "kotlin", "flutter", "android", "ios"}),
+    "devops": frozenset({"docker", "kubernetes", "terraform", "ansible", "ci/cd", "gitlab", "github", "jenkins", "linux", "prometheus", "grafana", "helm"}),
+    "data_ml": frozenset({"pytorch", "tensorflow", "scikit-learn", "pandas", "numpy", "spark", "airflow", "clickhouse", "dbt", "mlflow", "llm", "nlp"}),
+    "databases": frozenset({"postgresql", "mysql", "mongodb", "redis", "kafka", "rabbitmq", "elasticsearch", "oracle", "mssql"}),
+    "qa": frozenset({"pytest", "selenium", "playwright", "jmeter", "postman", "allure"}),
+    "bioinfo": frozenset({"wgs", "rna-seq", "cwl", "slurm", "samtools", "bcftools", "htslib"}),
+    "erp_1c": frozenset({"1с", "1c", "битрикс", "bitrix"}),
+}
+_ARCHITECT_TITLE_RE = re.compile(r"\b(architect|архитектор|cto|principal|staff)\b", re.IGNORECASE)
+_GOSUSLUGI_EMPLOYER_RE = re.compile(r"идентифицирован\w*\s+через\s+госуслуг", re.IGNORECASE)
+
+
+def detect_ai_inflated_vacancy(vacancy: Vacancy) -> dict[str, Any]:
+    """Advisory-детектор «ИИ-раздутых» автосгенерированных вакансий (Habr 12.2026).
+
+    Выявляет описания с избыточным набором технологий из разнородных доменов,
+    чтобы кандидат фокусировался на 3–5 ключевых требованиях вместо самоотсева.
+    """
+    text = f"{vacancy.title}\n{' '.join(vacancy.key_skills)}\n{vacancy.description}"
+    pos_terms = extract_positive_tech_terms(text, _INFRA_TERMS, SYNONYM_MAP)
+    for sk in vacancy.key_skills:
+        low_sk = sk.strip().lower()
+        if low_sk in _INFRA_TERMS:
+            pos_terms.add(low_sk)
+
+    domains_hit: list[str] = []
+    for domain_name, vocab in _AI_JD_DOMAIN_CLUSTERS.items():
+        if pos_terms & vocab:
+            domains_hit.append(domain_name)
+
+    is_architect = bool(_ARCHITECT_TITLE_RE.search(vacancy.title))
+    tech_count = len(pos_terms)
+    inflated = (tech_count >= 18) or (not is_architect and tech_count >= 12 and len(domains_hit) >= 4)
+
+    title_terms = sorted(extract_positive_tech_terms(vacancy.title, _INFRA_TERMS, SYNONYM_MAP))
+    if inflated:
+        hint = (
+            f"Вакансия содержит {tech_count} технологий из {len(domains_hit)} доменов "
+            f"({', '.join(domains_hit)}) — вероятна ИИ-автогенерация текста. "
+            "Ориентируйтесь на 3–5 ключевых требований из заголовка и первых абзацев."
+        )
+    else:
+        hint = "Объём стека в описании выглядит сфокусированным."
+
+    return {
+        "ai_inflated": inflated,
+        "tech_count": tech_count,
+        "domains_hit": domains_hit,
+        "core_title_terms": title_terms,
+        "advisory_hint": hint,
+    }
 
 
 class EmployerGroupResolver:
@@ -163,8 +219,13 @@ class EmployerOSINTEngine:
         else:
             ghost_status = GhostJobStatus.ACTIVE_FRESH
 
-        # 4. ИНН (алгоритм ФНС, без сети)
+        # 4. ИНН (алгоритм ФНС, без сети) и 2026-признак доверенного работодателя (Госуслуги/trusted)
         inn_valid = inn_is_valid(inn) if inn is not None else None
+        ai_jd = detect_ai_inflated_vacancy(target)
+        ai_inflated = bool(ai_jd["ai_inflated"])
+        emp_trusted = target.employer_trusted
+        if emp_trusted is None and _GOSUSLUGI_EMPLOYER_RE.search(lower_target):
+            emp_trusted = True
 
         # 5. Интегральный health score и expected value -> Tier S / A / B / C
         health = 0.45
@@ -175,6 +236,8 @@ class EmployerOSINTEngine:
             health += 0.10
         elif inn_valid is False:
             health -= 0.20
+        if emp_trusted is True:
+            health += 0.04
         if ghost_status is GhostJobStatus.GHOST_RISK:
             health -= 0.35
         elif ghost_status is GhostJobStatus.CHRONIC_NICHE_DEFICIT:
@@ -222,4 +285,6 @@ class EmployerOSINTEngine:
             recommended_tier=tier,
             expected_value_score=ev,
             sniper_brief=brief,
+            employer_trusted=emp_trusted,
+            ai_inflated_jd=ai_inflated,
         )

@@ -25,7 +25,7 @@ from hh_agent.domain.models import (
     utc_now,
 )
 
-from .employer_osint import detect_tk_rf_risk_signals
+from .employer_osint import detect_ai_inflated_vacancy, detect_tk_rf_risk_signals
 from .nlp_guard import extract_positive_tech_terms
 from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
 
@@ -334,6 +334,18 @@ class VacancyRedFlagDetector:
                         question_to_ask="Уточните, связаны ли указанные критерии с законными требованиями профессии (ТК РФ ст. 3, 64)?",
                     )
                 )
+
+        ai_jd = detect_ai_inflated_vacancy(vacancy)
+        if ai_jd["ai_inflated"]:
+            raw_score += 0.06
+            findings.append(
+                RedFlagFinding(
+                    code="AI_INFLATED_UNICORN_JD",
+                    severity="info",
+                    evidence=f"tech={ai_jd['tech_count']}, domains={','.join(ai_jd['domains_hit'])}",
+                    question_to_ask="В описании перечислено много инструментов из разных доменов — какие 3–4 навыка реально критичны в первые 3 месяца?",
+                )
+            )
 
         risk_score = round(min(1.0, raw_score), 4)
         level = "HIGH" if risk_score >= 0.45 else ("MEDIUM" if risk_score >= 0.20 else "LOW")
