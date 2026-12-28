@@ -82,7 +82,26 @@ sequenceDiagram
 | `prepare_for_interview` | `vacancy_title?` | `build_interview_prep` → `adapt_resume_ats` → `osint_employer` (строго до интервью) |
 | `audit_hh_profile_8_readers` | `resume_id?` | `audit_unified_profile` → `simulate_hh_8_readers` → `compute_recourse` |
 
-## 5. Готовые конфигурации для агентов
+## 5. Подключение в 1 клик и готовые конфигурации
+
+### Автонастройка Antigravity и OpenAI Codex CLI в 1 шаг
+
+Самый быстрый способ подключить оба локальных агента без ручного редактирования конфигов и без записи `HH_AGENT_MCP_TOKEN` в JSON/TOML:
+
+```powershell
+# Автоматический запуск + автоподключение Antigravity и Codex:
+.\start.bat -ConnectAgents
+
+# Или отдельно к уже работающему локальному Docker / Web-серверу:
+hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env
+
+# Подключение к личному 24/7 HTTPS-серверу (deploy/deploy-vps.sh):
+hh-agent connect-agents --url https://hh.your-domain.example/mcp --env-file .env
+```
+
+Та же кнопка доступна во вкладке **«Старт и Автопилот»** Web Control Center (`POST /api/agents/connect`). Команда обновляет `~/.gemini/antigravity/mcp_config.json` и `~/.codex/config.toml` на запуск через `hh-agent mcp-bridge --env-file .env` и проверяет живое рукопожатие `/mcp` (`24` инструмента).
+
+### Ручная генерация конфигураций для других хостов
 
 Команда генерации с абсолютными путями вашей машины:
 
@@ -93,6 +112,7 @@ hh-agent mcp-config --client vscode
 hh-agent mcp-config --client antigravity
 hh-agent mcp-config --client antigravity-live --host 127.0.0.1 --port 8787 --env-file .env
 hh-agent mcp-config --client codex
+hh-agent mcp-config --client codex-live --host 127.0.0.1 --port 8787 --env-file .env
 hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
 ```
 
@@ -102,6 +122,7 @@ hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
 - `vscode_mcp.json`
 - `antigravity_mcp.json`
 - `antigravity_live_mcp.json` (живой Docker `/mcp` через `hh-agent mcp-bridge`, без секретов в конфиге)
+- `codex_live_mcp.toml` (живой `/mcp` для OpenAI Codex CLI через `hh-agent mcp-bridge`)
 - [`streamable_http_client.py`](../examples/mcp/streamable_http_client.py) — запускаемый stdlib-клиент проверки Streamable HTTP.
 
 ### Запуск Streamable HTTP локально и с токеном

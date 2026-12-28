@@ -8,8 +8,8 @@ CLI, веб-панель и бот работают с общими правил
 
 ```mermaid
 flowchart TD
-    I["interfaces/ — CLI, Web Control Center, MCP stdio/HTTP/bridge, A2A/SARIF/in-toto"] --> A["application/ — pipeline, scoring, twin, bandit, calibration, resume_adapter, prep"]
-    I --> INF["infrastructure/ — SQLite WAL, hh_api_adapter, LLM providers, Telegram, runtime_config"]
+    I["interfaces/ — CLI, Web Control Center, MCP stdio/HTTP/bridge, A2A/SARIF/in-toto"] --> A["application/ — express (1-pass), pipeline, scoring, twin (3 AI folders), bandit, calibration, resume_adapter, prep"]
+    I --> INF["infrastructure/ — SQLite WAL, hh_api_adapter, hh_oauth, autopilot, agent_connect, backup, Gemini 4 router, Telegram"]
     I --> S["safety/ — notary (OFF == ON), mandate_outbox, jcs_merkle, url_guard, circuit_breaker"]
     A --> D["domain/ — models, state_machine (16 states), profile_rules, salary_tax, inn, ports"]
     A --> S
@@ -23,9 +23,10 @@ flowchart TD
 | `src/hh_agent/domain/` | Модели, 16-состоятельный FSM, НДФЛ 13–22%, ИНН ФНС, единые правила профиля (`profile_rules.py`), порты | Полная чистота: не импортирует `application`, `infrastructure`, `interfaces` (`tests/test_architecture_boundaries.py`) |
 | `src/hh_agent/data/` | Версионируемая JSON-таксономия технологий по 7 доменам (`tech_taxonomy.json`) | Загружается через `importlib.resources`, без runtime-зависимостей |
 | `src/hh_agent/safety/` | Независимый нотариус (`notary.py`), HMAC-мандаты и `outbox`, RFC 8785/6962 Merkle, SSRF-guard, rate/circuit limiters | `notary.py` никогда не импортирует `application.*`; `OFF == ON` для `advisory` |
-| `src/hh_agent/application/` | Конвейер `Tier 0 → Tier 1 → SlotSelector → MirrorHHJudge → AntiSlop → Palermo → Notary`, `HH8ReaderDigitalTwin`, `ThompsonSamplingRouter`, `SplitConformalClassifier`, `ZeroFabricationResumeAdapter`, `InterviewPrepEngine` | Zero-Fabrication: только `evidence_facts`; общие доменные правила `profile_rules.py` |
-| `src/hh_agent/infrastructure/` | `SQLiteStateRepository` (WAL, `BEGIN IMMEDIATE`, `PRAGMA user_version = 2`), `OfficialHHApiClient`, `OpenAICompatibleLLMProvider` + `PIIRedactor`, `TelegramNotifier` / `TelegramInteractiveBot`, `runtime_config.py` | Fail-closed на `403`/CAPTCHA, `utf-8-sig` для `.env`, crypto-shredding 152-ФЗ |
-| `src/hh_agent/interfaces/` | `cli.py` (`--version`, `demo`, `redraft`, `serve`, `mcp-bridge`, ...), `web_dashboard.py`, `mcp_server.py` (24 read-only tools), `mcp_http.py` (единый обработчик `/mcp`), `mcp_bridge.py`, `attestation_export.py`, `protocol_2027.py` | Strict CSP, Host `421`, Origin `403`, required `Mcp-Session-Id` `404`, Unicode-safe `safe_equal_str`, `db_path` не раскрывается в `/api/state` и `/health` |
+| `src/hh_agent/application/` | Однопроходный фасад `express.py`, конвейер `Tier 0 → Tier 1 → SlotSelector → MirrorHHJudge → AntiSlop → Palermo → Notary`, `HH8ReaderDigitalTwin` + `EmployerAIAssistantAudit` (3 папки ИИ hh.ru), `ThompsonSamplingRouter`, `SplitConformalClassifier`, `ZeroFabricationResumeAdapter` (HTML/LaTeX/JSON/DOCX + 3-корзинный `keyword_gap_diff`), `PrecisionPortfolioPlanner` (`calm_pace`), `InterviewPrepEngine` | Zero-Fabrication: только `evidence_facts`; общие доменные правила `profile_rules.py`; без дублирования прогонов судьи в `express.py` |
+| `src/hh_agent/infrastructure/` | `SQLiteStateRepository` (WAL, `synchronous=NORMAL`, `temp_store=MEMORY`, `busy_timeout=5000`, `BEGIN IMMEDIATE`, `PRAGMA user_version = 2`), `OfficialHHApiClient` + `classify_hh_api_error()`, `HHOAuthClient` (OAuth 2.0 + `refresh_token`), `OfficialApiSubmitter` (opt-in `POST /negotiations`), `AutopilotController`, `agent_connect.py` (1-click Antigravity/Codex), `backup.py` (WAL-safe backup/restore + E1 ZIP bundle), `OpenAICompatibleLLMProvider` (Gemini 4 `Neon`/`Hydrogen`/`Carbon` + Prefix Caching + 2-failure stop + `PIIRedactor`), `TelegramNotifier` / `TelegramInteractiveBot`, `runtime_config.py` | Fail-closed на `403`/CAPTCHA/`test_required`, `utf-8-sig` для `.env`, без секретов в конфигах агентов, crypto-shredding 152-ФЗ, проверка SHA-256 и Zip-Slip |
+| `src/hh_agent/interfaces/` | `cli.py` (`express`, `readiness`, `autopilot`, `connect-agents`, `backup`, `restore`, `export-bundle`, `serve`, `mcp-bridge`, ...), `web_dashboard.py` (вкладка «Старт и Автопилот», загрузка `.docx`, `/api/express`, `/api/autopilot/*`, `/api/hh/oauth/*`, `/api/agents/*`), `mcp_server.py` (24 read-only tools), `mcp_http.py`, `mcp_bridge.py`, `attestation_export.py`, `protocol_2027.py` | Strict CSP, без inline `<script>` и `innerHTML`, Host `421`, Origin `403`, required `Mcp-Session-Id` `404`, `sanitize_http_header()`, Unicode-safe `safe_equal_str`, `db_path` не раскрывается в `/api/state` и `/health` |
+| `site/` + `deploy/` | Клиентский браузерный анализатор `site/try.html` + `site/try.js` (GitHub Pages) и 1-командный 24/7 HTTPS-стек `deploy/docker-compose.https.yml` + `Caddyfile` + `deploy-vps.sh` | В `try.html` политика `connect-src 'none'` запрещает любые сетевые запросы; в VPS-стеке обязательны авто-TLS, HSTS, `--allowed-host` и Bearer `/mcp` |
 
 ## Поток одобрения (двухшаговый HITL)
 
@@ -39,7 +40,11 @@ flowchart LR
     SUB -->|"WEB outcome + letter_style arm"| BAN["VIEWED / CHAT / INVITED / REJECTED"]
 ```
 
-Локальный `HITLAssistedSubmitter` записывает файлы и всегда возвращает `submitted_now=False`. Встроенные интерфейсы используют его и при `mode=auto`. Отметка `SUBMITTED` фиксирует сообщение пользователя об отправке.
+По умолчанию локальный `HITLAssistedSubmitter` записывает карточки на диск и возвращает `submitted_now=False`, а отметка `SUBMITTED` фиксирует ручную отправку человеком. Опциональный `OfficialApiSubmitter` вызывает документированный `POST /negotiations` только при наличии валидного OAuth 2.0 токена `hh.ru` и явном включении обоих guard-флагов (`enable_real_apply=true` и `auto_apply_enabled=true`), оставаясь строго fail-closed при `403`/CAPTCHA/`test_required`/сетевых обрывах (`C-149`, `C-150`, `C-151`).
+
+## Три уровня запуска и экономия ресурсов
+
+Подробный разбор уровней запуска (5 сек в браузере `site/try.html` → 20 сек локально `start.bat -ConnectAgents` → 2 мин личный 24/7 HTTPS-сервер `deploy/deploy-vps.sh`), 1-проходного движка `Express` и ролевого роутинга Gemini 4 (`Neon`/`Hydrogen`/`Carbon`) приведён в [`docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md`](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) и [`docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md`](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md).
 
 ## Происхождение данных
 

@@ -65,7 +65,11 @@ model = "llama3"
 api_key_env = "LLM_API_KEY"
 timeout_sec = 60
 max_retries = 2
-# reasoning_effort = "low"      # none | minimal | low | medium | high | xhigh (для thinking-моделей)
+# reasoning_effort = "low"      # low | medium | high | xhigh (для Gemini 4 minimal/thinking_budget не используются)
+# Ролевой роутинг Gemini 4 (экономия токенов и квоты, см. docs/22_...):
+# executor_model = "gemini-4-hydrogen"
+# planner_model = "gemini-4-neon"
+# deep_model = "gemini-4-carbon"
 
 [telegram]
 enabled = false

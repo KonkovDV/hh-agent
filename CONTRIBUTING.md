@@ -20,10 +20,12 @@ python -m venv .venv
 
 ```bash
 ruff check src tests scripts
-mypy src/hh_agent
-pytest -v
+mypy --strict src/hh_agent
+pytest -q --cov=hh_agent --cov-fail-under=82
+python scripts/check_mutations.py
 python scripts/lint_claims.py
 python scripts/check_markdown_links.py
+python -S scripts/check_offline.py
 python scripts/build_site.py --out _site
 python scripts/verify_site.py _site
 python scripts/lint_claims.py _site

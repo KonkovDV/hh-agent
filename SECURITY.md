@@ -22,16 +22,22 @@
 | 12 | CSRF / XSS / неавторизованный доступ в Web Control Center | Строгий CSP без inline `<script>`, безопасные DOM API без `innerHTML`, проверка `Host` (`421`), `Origin`, `X-HH-Agent-CSRF` (`safe_equal_str`), таймаут `15.0s`, fail-closed Bearer-токен для не-loopback хостов (включая Docker `--host 0.0.0.0`), безопасный `500 Internal server error` | `tests/test_live_operations_v100.py`, `tests/test_security_audit_hardening_v130.py` |
 | 13 | Подделка одобрений и утечка токена в Telegram HITL | Изоляция по `TG_ADMIN_CHAT_ID` и `TG_ADMIN_USER_ID` (`from.id`), запрет approval-кнопок и `/approve` в группах, одноразовые callback nonce (`ok:<nonce>`/`no:<nonce>`) через `safe_equal_str`, `_poll_lock` (`AlreadyRunningError`), маскирование `bot_token` в текстах ошибок | `tests/test_live_operations_v100.py`, `tests/test_security_audit_hardening_v130.py` |
 | 14 | HTTP Response Splitting и полиномиальный ReDoS в парсере зарплаты | `sanitize_http_header()` отклоняет CR/LF/NUL в заголовках обоих HTTP-серверов, `MCP-Protocol-Version` ограничен allowlist; регулярные выражения рублёвой вилки в `TelegramVacancyParser` линейны без перекрывающихся пробельных квантификаторов | `tests/test_security_hardening_v170.py` |
+| 15 | Zip-Slip, подмена архива бэкапа и рассинхрон пакета отклика | `restore_workspace_backup()` проверяет отсутствие `..`/абсолютных путей (Zip-Slip), сверяет SHA-256 каждого файла и корень Меркла; `build_application_submission_bundle()` (E1) привязывает `.docx`/`.html`/`.json`/письмо к общим `review_revision`/`approval_revision` и возвращает `409` при изменении профиля | `tests/test_launch_readiness_v190.py`, `tests/test_sota_v180_and_fuzz.py` |
+| 16 | OAuth 2.0 CSRF и утечка секретов в конфигах внешних агентов | `HHOAuthClient` проверяет одноразовый CSRF `state` и сохраняет токены через `os.open(..., 0o600)`; `connect_all_agents()` настраивает Antigravity и OpenAI Codex CLI через `hh-agent mcp-bridge --env-file`, не записывая `HH_AGENT_MCP_TOKEN` в JSON/TOML-конфиги | `tests/test_autopilot_oauth_agents_v1110.py` |
+| 17 | Утечка резюме с онлайн-сайта и незащищённый 24/7 VPS | Клиентская страница `site/try.html` принудительно выставляет `connect-src 'none'`, запрещает inline `<script>` и `innerHTML`; стек `deploy/docker-compose.https.yml` + `Caddyfile` обеспечивает авто-TLS, HSTS, `--allowed-host` и fail-closed Bearer `/mcp` | `tests/test_express_and_launch_v1120.py`, `scripts/verify_site.py` |
 
 ## Проверка целостности и приватности (152-ФЗ)
 
 ```bash
+python -m hh_agent readiness --db outputs/hh_agent.db
 python -m hh_agent verify-audit --db outputs/hh_agent.db
 python -m hh_agent verify-consistency --db outputs/hh_agent.db
 python -m hh_agent audit-merkle --db outputs/hh_agent.db --event-id 1
 python -m hh_agent attest-bundle --dir outputs/review_queue --db outputs/hh_agent.db --out outputs/attestation.intoto.json
 python -m hh_agent purge --db outputs/hh_agent.db --retention-days 14
 ```
+
+Поверх ручных проверок в CI выполняется детерминированный security-fuzzing (`510+` входов для парсеров, JCS/Merkle, MCP framing и HTTP/URL-гвардов, `tests/test_sota_v180_and_fuzz.py`, `C-139`) и проверка `5/5` граничных мутаций безопасности (`scripts/check_mutations.py`).
 
 `PIIRedactor` редактирует ФИО, email, телефон и ссылки до обращения к внешним LLM и до записи в Merkle-лог; `purge_expired_data` поддерживает crypto-shredding ключа `retention_hmac_key` без нарушения хэш-цепочки.
 

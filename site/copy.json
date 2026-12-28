@@ -224,12 +224,12 @@
     "en": "Quick start"
   },
   "tryit": {
-    "ru": "Попробуйте на учебном профиле",
-    "en": "Try it with sample data"
+    "ru": "Запустите за 5 секунд или за 20 секунд на ПК",
+    "en": "Try in 5 seconds or launch locally in 20s"
   },
   "first": {
-    "ru": "Распакуйте архив и откройте терминал в папке проекта. Для демо нужен Python 3.12+. Доступ к hh.ru и ключи моделей не требуются.",
-    "en": "Extract the archive and open a terminal in the project folder. The demo needs Python 3.12+. You can try it without an hh.ru account or model keys."
+    "ru": "Экспресс-разбор в браузере (try.html) не требует установки. Для полной версии с DOCX, Автопилотом, Antigravity/Codex MCP или личным 24/7 HTTPS-сервером выберите вкладку справа.",
+    "en": "The browser analyzer (try.html) needs zero setup. For the full version with DOCX export, Autopilot, Antigravity/Codex MCP, or a personal 24/7 HTTPS server, pick a launch option on the right."
   },
   "zip": {
     "ru": "Скачать main · ZIP",
@@ -602,5 +602,17 @@
   "plan_label": {
     "ru": "Стратегия и план развития",
     "en": "Strategy & roadmap"
+  },
+  "launch_arch_label": {
+    "ru": "Архитектура запуска и Express",
+    "en": "Launch architecture & Express (RU)"
+  },
+  "mode_work": {
+    "ru": "Рабочий режим + Antigravity и Codex",
+    "en": "Working mode + Antigravity & Codex"
+  },
+  "mode_demo": {
+    "ru": "Демо на учебных данных",
+    "en": "Demo with synthetic data"
   }
 }

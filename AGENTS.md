@@ -15,29 +15,32 @@
 
 ```bash
 ruff check src tests scripts
-mypy src/hh_agent
-pytest -v
+mypy --strict src/hh_agent
+pytest -q --cov=hh_agent --cov-fail-under=82
+python scripts/check_mutations.py
 python scripts/lint_claims.py
 python scripts/check_markdown_links.py
+python -S scripts/check_offline.py
 python scripts/build_site.py --out _site
 python scripts/verify_site.py _site
 python scripts/lint_claims.py _site
 ```
 
-Для проверки сборки пакета (опционально):
+Для проверки сборки пакета и контрольных сумм:
 
 ```bash
 python -m build --outdir outputs/dist_check
+python scripts/verify_dist.py outputs/dist_check
 ```
 
 ## Архитектурные инварианты
 
 - **Независимость вердикта (`ADR-001`):** `src/hh_agent/safety/notary.py` не импортирует `hh_agent.application.*`; советующие слои не меняют `outcome` / `passed` (`OFF == ON`). В SARIF 2.1.0 замечания уровня `advisory` понижаются до `none`/`informational`.
-- **16-состоятельный ACID FSM:** Все переходы жизненного цикла проходят через `ApplicationStateMachine.transition(...)` и сохраняются через `SQLiteStateRepository.commit_transition_atomic(...)`. Несовпадения ловит `verify-consistency`.
+- **16-состоятельный ACID FSM и быстрый SQLite WAL:** Все переходы жизненного цикла проходят через `ApplicationStateMachine.transition(...)` и сохраняются через `SQLiteStateRepository.commit_transition_atomic(...)` с WAL-прагмами (`synchronous=NORMAL`, `temp_store=MEMORY`, `busy_timeout=5000`, `foreign_keys=ON`). Несовпадения ловит `verify-consistency`, полную готовность перед запуском проверяет `hh-agent readiness`.
 - **HITL по умолчанию и мандаты (`ADR-002`):** Реальная отправка закрыта двойным guard (`enable_real_apply=true` И `auto_apply_enabled=true` И `score >= auto_min_score`). Одобрение обязательно привязывается `MandateAuthority` на всех путях (`approve_draft` / `approve_and_submit`, fail-closed при `None`) и идемпотентным `outbox_events`. Поддерживается двухфазный HITL (`AWAITING_APPROVAL → APPROVED → SUBMITTED`).
 - **Fail-closed при ограничениях `hh.ru`:** Любые `403`, `captcha_required`, `has_test` и внешние `response_url` переводят обработку в `PAUSED_HUMAN_ACTION` / `HumanInterventionRequired` для ручного действия пользователя. Границы 5 гексагональных слоёв и изоляция нотариуса проверяются в `tests/test_architecture_boundaries.py`.
 - **Нулевые runtime-зависимости и Zero-Fabrication (`ADR-003`):** `dependencies = []` в `pyproject.toml` (чистый Python 3.12+ stdlib). Письма, ответы чата и ATS-резюме опираются исключительно на `CandidateProfile.evidence_facts` (`ClaimVerifier`, `AntiSlopLinter`, `ZeroFabricationResumeAdapter`).
-- **Граница MCP и веб-безопасности (`ADR-004`):** Все 24 MCP-инструмента имеют `annotations.readOnlyHint=true`; ресурсы `hh-agent://...` и `/.well-known/agent.json` строго Zero-PII. Web Control Center и MCP HTTP используют строгий CSP (без inline `<script>`), безопасные DOM API (без `innerHTML`), проверку `Host` (`421` против DNS-rebinding), `Origin`, Unicode-safe `compare_digest` для `X-HH-Agent-CSRF` и Bearer-токена, таймаут чтения `15.0s` и fail-closed Bearer-токен для не-loopback хостов (включая Docker `--host 0.0.0.0`).
+- **Граница MCP, веб-безопасности и браузерной витрины (`ADR-004`, `ADR-005`):** Все 24 MCP-инструмента имеют `annotations.readOnlyHint=true`; ресурсы `hh-agent://...` и `/.well-known/agent.json` строго Zero-PII. Web Control Center, MCP HTTP и `site/try.html` используют строгий CSP (без inline `<script>`, в `try.html` — `connect-src 'none'`), безопасные DOM API (без `innerHTML`), проверку `Host` (`421` против DNS-rebinding), `Origin`, `sanitize_http_header()`, Unicode-safe `safe_equal_str` для `X-HH-Agent-CSRF` и Bearer-токена, таймаут чтения `15.0s` и fail-closed Bearer-токен для не-loopback хостов (включая Docker `--host 0.0.0.0` и HTTPS VPS). `agent_connect.py` настраивает Antigravity/Codex без записи секретов в конфиги.
 - **Приватность (152-ФЗ):** `PIIRedactor` редактирует ПДн до записи в Merkle-лог и до вызовов внешних LLM; `ru_cloud_only=true` ограничивает облачные хосты; `purge_expired_data` поддерживает crypto-shredding `retention_hmac_key`.
 - **Синхронность версий (4 места):** `pyproject.toml`, `src/hh_agent/__init__.py`, `src/hh_agent/interfaces/mcp_server.py` (`serverInfo.version`) и `CITATION.cff` должны совпадать (`scripts/lint_claims.py`).
 - **Чистота документации и утверждений:** Все ссылки в `.md` — строго относительные с прямыми слэшами (без `file://` и абсолютных путей Windows). Запрещённые формулировки перечислены в [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt). Числа из `data/fixtures/` и симуляторов нельзя выдавать за статистику живых откликов.

@@ -93,6 +93,8 @@ To reproduce the offline checks, run the commands below from the checkout.
 ```bash
 hh-agent demo --db outputs/demo.db --review-dir outputs/demo_review
 hh-agent express --vacancy-id osint_fintech_fresh
+hh-agent readiness --db outputs/demo.db
+hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env
 hh-agent verify-audit --db outputs/demo.db
 hh-agent verify-consistency --db outputs/demo.db
 hh-agent eval-sandbox --dataset data/fixtures/sandbox_multidomain.json
@@ -108,4 +110,4 @@ The dashboard hosts 24 read-only MCP tools at `/mcp`. Only connect trusted clien
 
 Releases starting from `v1.7.0` (latest: `v1.12.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
 
-[Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 Quota Router (RU)](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Launch Architecture v1.12 (RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [Architecture](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)

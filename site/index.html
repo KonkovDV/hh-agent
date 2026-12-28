@@ -151,14 +151,22 @@
           <button aria-controls="win">Windows</button>
           <button aria-controls="unix">Linux / macOS</button>
           <button aria-controls="docker">Docker</button>
+          <button aria-controls="vps">VPS · HTTPS</button>
           <button aria-controls="offline">{{test}}</button>
         </div>
-        <div class="panel command" id="win"><strong class="fallback">Windows</strong><pre><code>.\start.bat -SeedDemo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
-        <div class="panel command" id="unix"><strong class="fallback">Linux / macOS</strong><pre><code>./start.sh --demo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="win"><strong class="fallback">Windows</strong><pre><code># {{mode_work}}
+.\start.bat -ConnectAgents
+# {{mode_demo}}
+.\start.bat -SeedDemo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="unix"><strong class="fallback">Linux / macOS</strong><pre><code># {{mode_work}}
+./start.sh --connect-agents
+# {{mode_demo}}
+./start.sh --demo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
         <div class="panel command" id="docker"><strong class="fallback">Docker</strong><pre><code># PowerShell
 .\start-docker.ps1
 # Bash
 ./start-docker.sh</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="vps"><strong class="fallback">VPS · HTTPS</strong><pre><code>bash deploy/deploy-vps.sh hh.your-domain.example</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
         <div class="panel command" id="offline"><strong class="fallback">{{test}}</strong><pre><code>python -S scripts/check_offline.py</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
         <p class="small" aria-live="polite" id="copy-status"></p>
         <p>{{url}} <code>http://127.0.0.1:8787/</code>. {{token}}</p>
@@ -252,6 +260,7 @@
         <a href="{{repo}}/blob/main/docs/12_MCP_AGENT_INTEGRATION.md"><span>{{mcp}}</span>{{mcp_tools_count}} ↗</a>
         <p class="small">{{testnote}}</p>
         <a href="{{repo}}/releases/tag/v{{version}}"><span>{{rel_label}}</span>v{{version}} · SLSA ↗</a>
+        <a href="{{repo}}/blob/main/docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md"><span>{{launch_arch_label}}</span>3 tiers · Express ↗</a>
         <a href="{{repo}}/blob/main/docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md"><span>{{plan_label}}</span>2026–2028 ↗</a>
         <a href="evidence-summary.json"><span>{{manifest}}</span>JSON ↗</a>
       </div>
