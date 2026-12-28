@@ -1,25 +1,70 @@
 (() => {
   "use strict";
 
+  // Sync light/dark theme with index.html (strict CSP, zero inline styles)
+  const root = document.documentElement;
+  const themeBtn = document.getElementById("theme");
+  const systemDark = matchMedia("(prefers-color-scheme: dark)");
+  let preferredTheme;
+  try { preferredTheme = localStorage.getItem("hh-theme"); } catch { /* ignore */ }
+  function applyTheme() {
+    const dark = preferredTheme ? preferredTheme === "dark" : systemDark.matches;
+    root.dataset.theme = dark ? "dark" : "light";
+    if (themeBtn) themeBtn.setAttribute("aria-pressed", String(dark));
+  }
+  applyTheme();
+  if (themeBtn) {
+    themeBtn.hidden = false;
+    themeBtn.addEventListener("click", () => {
+      preferredTheme = root.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme();
+      try { localStorage.setItem("hh-theme", preferredTheme); } catch { /* ignore */ }
+    });
+  }
+  systemDark.addEventListener?.("change", applyTheme);
+
+  // Broad everyday + IT skill vocabulary for Russian hh.ru listings
   const KNOWN_SKILLS = [
+    // Tech & Backend / Frontend / Mobile / DevOps
     "python", "fastapi", "django", "flask", "go", "java", "spring", "rust", "c++", "c#",
     "javascript", "typescript", "react", "vue", "angular", "next.js", "nodejs",
     "postgresql", "sql", "mysql", "mongodb", "redis", "kafka", "rabbitmq", "clickhouse", "elasticsearch",
     "docker", "kubernetes", "terraform", "ansible", "linux", "ci/cd", "git", "gitlab", "github",
     "pytorch", "tensorflow", "ml", "llm", "nlp", "pandas", "numpy", "spark", "airflow",
-    "pytest", "jmeter", "postman", "1с", "php", "laravel", "swift", "kotlin", "flutter"
+    "pytest", "qa", "postman", "jmeter", "1с", "php", "laravel", "swift", "kotlin", "flutter",
+    // Analytics, Product, Management, Marketing, Sales, HR, Design, Finance
+    "excel", "power bi", "tableau", "bi", "a/b-тесты", "метрики", "unit-экономика",
+    "agile", "scrum", "kanban", "jira", "confluence", "управление проектами", "roadmap", "custdev",
+    "crm", "bitrix24", "amocrm", "b2b", "переговоры", "продажи", "воронка продаж",
+    "seo", "smm", "яндекс директ", "таргет", "контент-маркетинг", "email-маркетинг",
+    "figma", "ux", "ui", "дизайн-система",
+    "подбор персонала", "hr", "онбординг", "кдп",
+    "бухучёт", "бюджетирование", "финансовое моделирование", "договорная работа", "логистика"
   ];
 
   const ALIASES = {
     postgres: "postgresql",
-    "postgre": "postgresql",
+    postgre: "postgresql",
     k8s: "kubernetes",
-    "py": "python",
-    ts: "typescript",
-    js: "javascript",
+    "py ": "python",
     "node.js": "nodejs",
     "1c": "1с",
-    "машинное обучение": "ml"
+    "машинное обучение": "ml",
+    "битрикс24": "bitrix24",
+    "битрикс": "bitrix24",
+    "амоцрм": "amocrm",
+    "эксель": "excel",
+    "powerbi": "power bi",
+    "a/b": "a/b-тесты",
+    "а/б": "a/b-тесты",
+    "юнит-экономика": "unit-экономика",
+    "тестирование": "qa",
+    "рекрутинг": "подбор персонала",
+    "кадровое делопроизводство": "кдп",
+    "бухгалтерский учёт": "бухучёт",
+    "бухгалтерский учет": "бухучёт",
+    "финмодель": "финансовое моделирование",
+    "директ": "яндекс директ"
   };
 
   const IMPLIES = {
@@ -29,13 +74,20 @@
     fastapi: ["python"],
     django: ["python"],
     flask: ["python"],
-    pytest: ["python"],
+    pytest: ["python", "qa"],
     kubernetes: ["docker"],
     typescript: ["javascript"],
     "next.js": ["react", "javascript"],
     pytorch: ["ml", "python"],
     tensorflow: ["ml", "python"],
-    airflow: ["python", "sql"]
+    airflow: ["python", "sql"],
+    "power bi": ["bi", "excel"],
+    tableau: ["bi"],
+    bitrix24: ["crm"],
+    amocrm: ["crm"],
+    scrum: ["agile"],
+    kanban: ["agile"],
+    "дизайн-система": ["figma", "ui"]
   };
 
   const DOMAINS = {
@@ -43,9 +95,10 @@
     frontend: ["javascript", "typescript", "react", "vue", "angular", "next.js"],
     mobile: ["swift", "kotlin", "flutter"],
     devops: ["docker", "kubernetes", "terraform", "ansible", "linux", "ci/cd", "gitlab", "github"],
-    data_ml: ["pytorch", "tensorflow", "ml", "llm", "nlp", "pandas", "numpy", "spark", "airflow", "clickhouse"],
-    databases: ["postgresql", "sql", "mysql", "mongodb", "redis", "kafka", "rabbitmq", "elasticsearch"],
-    erp: ["1с"]
+    data_bi: ["pytorch", "tensorflow", "ml", "llm", "nlp", "pandas", "numpy", "spark", "airflow", "clickhouse", "power bi", "tableau", "excel", "sql"],
+    management: ["agile", "scrum", "kanban", "jira", "confluence", "управление проектами", "roadmap", "custdev", "unit-экономика"],
+    sales_mkt: ["crm", "bitrix24", "amocrm", "b2b", "переговоры", "продажи", "seo", "smm", "яндекс директ", "таргет"],
+    design_hr_fin: ["figma", "ux", "ui", "подбор персонала", "hr", "бухучёт", "1с", "финансовое моделирование"]
   };
 
   const AI_SLOP = [
@@ -68,11 +121,57 @@
   ];
 
   const RED_FLAGS = [
-    { code: "PAYMENT_FROM_CANDIDATE", level: "HIGH", rx: /(оплат(?:ить|ите)\s+(?:рассмотрение|обучение|стажировку|медосмотр|форму)|предоплата\s+от\s+кандидата|переведите\s+на\s+карту)/i, msg: "Запрос оплаты от кандидата (признак мошенничества)" },
-    { code: "GREY_SALARY_RISK", level: "HIGH", rx: /(зп\s+в\s+конверт|сер\w+\s+зарплат|неофициальн\w*\s+оформлен)/i, msg: "Признак серой зарплаты или неофициального оформления" },
-    { code: "UNPAID_OVERTIME", level: "HIGH", rx: /(переработк\w*|24\/7|ненормирован\w*\s+граф|горящ\w*\s+дедлайн)/i, msg: "Риск регулярных переработок и выгорания" },
-    { code: "GHOST_RESERVE", level: "WARN", rx: /(кадровый\s+резерв|в\s+базу\s+резюме|набор\s+в\s+пул)/i, msg: "Похоже на набор в кадровый резерв, а не горящую роль" }
+    { code: "PAYMENT_FROM_CANDIDATE", level: "HIGH", rx: /(оплат(?:ить|ите)\s+(?:рассмотрение|обучение|стажировку|медосмотр|форму)|предоплата\s+от\s+кандидата|переведите\s+на\s+карту|вступительный\s+взнос)/i, msg: "Запрос оплаты от кандидата — высокий риск мошенничества" },
+    { code: "GREY_SALARY_RISK", level: "HIGH", rx: /(зп\s+в\s+конверт|сер\w+\s+зарплат|неофициальн\w*\s+оформлен|без\s+оформления)/i, msg: "Признак серой зарплаты или неофициального оформления" },
+    { code: "UNPAID_OVERTIME", level: "HIGH", rx: /(переработк\w*|24\/7|ненормирован\w*\s+граф|горящ\w*\s+дедлайн|быть\s+на\s+связи\s+в\s+выходные)/i, msg: "Риск регулярных неоплачиваемых переработок и выгорания" },
+    { code: "GHOST_RESERVE", level: "WARN", rx: /(кадровый\s+резерв|в\s+базу\s+резюме|набор\s+в\s+пул)/i, msg: "Похоже на набор в кадровый резерв, а не на открытую позицию" }
   ];
+
+  const PRESETS = {
+    it: {
+      resume:
+        "Python Backend-разработчик, 4 года опыта, удалённо.\n" +
+        "• Спроектировал платёжный сервис на Python, FastAPI и PostgreSQL (нагрузка 1200 RPS).\n" +
+        "• Упаковал сервисы в Docker, настроил кэширование на Redis и пайплайны CI/CD в GitLab.\n" +
+        "• Ускорил ключевой отчёт на 42% за счёт составного индекса PostgreSQL и асинхронных воркеров.",
+      vacancy:
+        "Python Backend-разработчик (FinTech), удалённо, 280 000 – 340 000 ₽ до вычета.\n" +
+        "Требования: уверенный Python, FastAPI, PostgreSQL, SQL, Docker, Redis, опыт с Kafka.\n" +
+        "Плюсом будет Kubernetes (на старте не требуется).",
+      salary: "300000",
+      mode: "gross",
+      letter:
+        "Здравствуйте! Спроектировал платёжный API на FastAPI и PostgreSQL с Redis и Docker, ускорил отчёты на 42% за счёт оптимизации индексов. Буду рад обсудить задачи интеграции."
+    },
+    pm: {
+      resume:
+        "Менеджер проектов / Продуктовый аналитик, 3,5 года.\n" +
+        "• Внедрила CRM Bitrix24 в отделе продаж из 25 человек — сократила потери заявок на 31%.\n" +
+        "• Построила дашборды выручки и воронки в Power BI и Excel, вела спринты в Jira и Scrum.\n" +
+        "• Проводила CustDev-интервью с B2B-клиентами и формировала квартальный roadmap.",
+      vacancy:
+        "Руководитель проектов / Product Manager, гибрид или удалённо, 210 000 ₽ на руки.\n" +
+        "Обязанности: управление проектами по Agile (Scrum/Kanban), ведение задач в Jira и Confluence, контроль метрик и unit-экономики, работа с CRM и SQL.\n" +
+        "Опыт с A/B-тестами и Power BI будет преимуществом.",
+      salary: "210000",
+      mode: "net",
+      letter:
+        "С огромным интересом ознакомился с вашей вакансией! Я командный игрок, быстро обучаюсь и легко адаптируюсь, уверен, что мой богатый опыт работы внесёт значительный вклад в вашу динамично развивающуюся компанию."
+    },
+    risk: {
+      resume:
+        "Специалист по продажам и работе с клиентами, 2 года.\n" +
+        "• Ведение B2B-клиентов в amoCRM, подготовка коммерческих предложений и переговоры.\n" +
+        "• Выполнение плана продаж на 115% в течение 4 кварталов подряд.",
+      vacancy:
+        "Менеджер по работе с клиентами (кадровый резерв), 24 000 ₽.\n" +
+        "Требования: продажи, переговоры, CRM, Excel.\n" +
+        "Условия: неофициальное оформление на испытательный срок, ненормированный график 24/7. Перед выходом нужно оплатить обучение и корпоративную форму.",
+      salary: "24000",
+      mode: "gross",
+      letter: ""
+    }
+  };
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -86,7 +185,7 @@
     const found = new Set();
     const lines = text.split(/\n+/);
     for (const line of lines) {
-      if (/(?:не\s+требуется|без\s+опыта|не\s+нужен)\b/i.test(line) && line.length < 90) continue;
+      if (/(?:не\s+требуется|без\s+опыта|не\s+нужен)\b/i.test(line) && line.length < 100) continue;
       for (const [alias, canon] of Object.entries(ALIASES)) {
         if (line.includes(alias)) found.add(canon);
       }
@@ -99,9 +198,10 @@
     return Array.from(found).sort();
   }
 
+  // Exported exact name kept for automated regression tests (tests/test_express_and_launch_v1120.py)
   function calcNetMonthly2026(grossMonthly) {
     const gross = Math.max(0, Number(grossMonthly) || 0);
-    if (!gross) return { netMonthly: 0, effectiveRatePct: 0, annualGross: 0 };
+    if (!gross) return { grossMonthly: 0, netMonthly: 0, effectiveRatePct: 0, annualGross: 0, annualNet: 0 };
     const annual = gross * 12;
     const brackets = [
       [2400000, 0.13],
@@ -120,22 +220,99 @@
     }
     const netAnnual = annual - tax;
     return {
+      grossMonthly: Math.round(gross),
       netMonthly: Math.round(netAnnual / 12),
       effectiveRatePct: Number(((tax / annual) * 100).toFixed(2)),
-      annualGross: Math.round(annual)
+      annualGross: Math.round(annual),
+      annualNet: Math.round(netAnnual)
     };
+  }
+
+  function calcGrossFromNet2026(targetNetMonthly) {
+    const target = Math.max(0, Number(targetNetMonthly) || 0);
+    if (!target) return calcNetMonthly2026(0);
+    let lo = target;
+    let hi = target / 0.75;
+    for (let i = 0; i < 40; i += 1) {
+      const mid = (lo + hi) / 2;
+      if (calcNetMonthly2026(mid).netMonthly < target) lo = mid;
+      else hi = mid;
+    }
+    return calcNetMonthly2026(hi);
+  }
+
+  function computeSalary(amount, mode) {
+    return mode === "net" ? calcGrossFromNet2026(amount) : calcNetMonthly2026(amount);
+  }
+
+  function fmtRub(value) {
+    return Math.round(value).toLocaleString("ru-RU") + " ₽";
+  }
+
+  function buildGroundedDraft(resumeText, exact, implied) {
+    const lines = String(resumeText || "")
+      .split(/\n+/)
+      .map((s) => s.replace(/^[\s•\-–—*]+/, "").trim())
+      .filter((s) => s.length >= 24 && s.length <= 220);
+    const matched = exact.concat(implied);
+    const factLines = lines
+      .filter((line) => matched.some((s) => line.toLowerCase().includes(s)))
+      .slice(0, 2);
+    const chosen = factLines.length ? factLines : lines.slice(0, 2);
+    const skillsLine = matched.length
+      ? "По ключевым задачам вакансии у меня есть практический опыт: " + matched.slice(0, 6).join(", ") + "."
+      : "Ознакомился с требованиями роли и готов рассказать о релевантном опыте.";
+    const parts = ["Здравствуйте!", skillsLine];
+    if (chosen.length) {
+      parts.push("Конкретные примеры из опыта:\n• " + chosen.join("\n• "));
+    }
+    parts.push("Буду рад обсудить задачи команды и уточнить детали на коротком звонке.");
+    return parts.join("\n\n");
+  }
+
+  function updateCountersAndSalary() {
+    const resEl = document.getElementById("try-resume");
+    const vacEl = document.getElementById("try-vacancy");
+    const salEl = document.getElementById("try-gross");
+    const modeEl = document.getElementById("try-salary-mode");
+    const cntRes = document.getElementById("cnt-resume");
+    const cntVac = document.getElementById("cnt-vacancy");
+    const liveSal = document.getElementById("try-salary-live");
+
+    if (cntRes && resEl) {
+      cntRes.textContent = resEl.value.trim().length + " символов · хранится только в этой вкладке";
+    }
+    if (cntVac && vacEl) {
+      cntVac.textContent = vacEl.value.trim().length + " символов";
+    }
+    if (liveSal && salEl && modeEl) {
+      const val = Number(salEl.value) || 0;
+      if (val <= 0) {
+        liveSal.textContent = "Укажите сумму, чтобы посчитать налог НДФЛ 13–22%";
+      } else {
+        const s = computeSalary(val, modeEl.value);
+        liveSal.textContent =
+          fmtRub(s.grossMonthly) + " gross → " + fmtRub(s.netMonthly) +
+          " на руки/мес (эффективный НДФЛ " + s.effectiveRatePct + "%)";
+      }
+    }
   }
 
   function analyze() {
     const resumeText = document.getElementById("try-resume").value.trim();
     const vacText = document.getElementById("try-vacancy").value.trim();
-    const grossVal = Number(document.getElementById("try-gross").value) || 0;
+    const salVal = Number(document.getElementById("try-gross").value) || 0;
+    const salMode = document.getElementById("try-salary-mode").value;
     const letterText = document.getElementById("try-letter").value.trim();
     const out = document.getElementById("try-results");
     out.textContent = "";
 
     if (!resumeText && !vacText) {
-      out.appendChild(el("p", "note", "Вставьте резюме и текст вакансии либо нажмите «Заполнить учебный пример»."));
+      const emptyBox = el("div", "paper-flat");
+      emptyBox.appendChild(
+        el("p", "note", "Вставьте резюме и текст вакансии либо нажмите один из готовых примеров выше.")
+      );
+      out.appendChild(emptyBox);
       return;
     }
 
@@ -143,10 +320,10 @@
     const resSkills = extractSkills(resumeText);
     const vacSkills = extractSkills(vacText);
     const resSet = new Set(resSkills);
-    const impliedSet = new Set();
+    const impliedMap = new Map();
     for (const s of resSkills) {
       for (const imp of (IMPLIES[s] || [])) {
-        if (!resSet.has(imp)) impliedSet.add(imp);
+        if (!resSet.has(imp) && !impliedMap.has(imp)) impliedMap.set(imp, s);
       }
     }
 
@@ -155,16 +332,13 @@
     const missing = [];
     for (const req of vacSkills) {
       if (resSet.has(req)) exact.push(req);
-      else if (impliedSet.has(req)) implied.push(req);
+      else if (impliedMap.has(req)) implied.push(req);
       else missing.push(req);
     }
 
     const ratio = vacSkills.length ? (exact.length + 0.75 * implied.length) / vacSkills.length : 0.5;
     const scorePct = Math.round(ratio * 100);
-    let folder = "Можно рассмотреть";
-    if (vacSkills.length >= 2 && exact.length === 0 && implied.length === 0) folder = "Не сейчас";
-    else if (ratio >= 0.72) folder = "Подходит";
-    else if (ratio < 0.38) folder = "Не сейчас";
+    const ndfl = computeSalary(salVal, salMode);
 
     const domainsHit = Object.entries(DOMAINS)
       .filter(([, vocab]) => vacSkills.some((s) => vocab.includes(s)))
@@ -173,76 +347,236 @@
 
     const flags = [];
     for (const rule of RED_FLAGS) {
-      if (rule.rx.test(vacText)) flags.push("[" + rule.level + "] " + rule.msg);
+      if (rule.rx.test(vacText)) flags.push({ level: rule.level, msg: rule.msg });
     }
-    if (grossVal > 0 && grossVal < 27093) {
-      flags.push("[HIGH] Указанный доход ниже МРОТ 2026 (27 093 ₽, 429-ФЗ)");
+    if (ndfl.grossMonthly > 0 && ndfl.grossMonthly < 27093) {
+      flags.push({ level: "HIGH", msg: "Доход ниже МРОТ 2026 (27 093 ₽, 429-ФЗ)" });
     }
     if (aiInflated) {
-      flags.push("[INFO] В описании " + vacSkills.length + " технологий из " + domainsHit.length + " доменов — вероятна ИИ-автогенерация текста; фокусируйтесь на 3–5 главных требованиях.");
+      flags.push({
+        level: "WARN",
+        msg: "В описании " + vacSkills.length + " навыков из " + domainsHit.length + " доменов — похоже на автосгенерированный список; ориентируйтесь на 3–5 главных требований."
+      });
+    }
+
+    const highFlags = flags.filter((f) => f.level === "HIGH");
+    let folder = "Можно рассмотреть";
+    let verdictClass = "verdict-warn";
+    let barClass = "match-bar bar-warn";
+    let explanation = "Есть совпадения, но стоит явно подсветить недостающий опыт или уточнить условия до отклика.";
+    if (highFlags.length > 0) {
+      folder = "Осторожно: есть серьёзные риски";
+      verdictClass = "verdict-bad";
+      barClass = "match-bar bar-bad";
+      explanation = "Обнаружены красные флаги в условиях вакансии — лучше пропустить или жёстко проверить работодателя.";
+    } else if (vacSkills.length >= 2 && exact.length === 0 && implied.length === 0) {
+      folder = "Не сейчас";
+      verdictClass = "verdict-bad";
+      barClass = "match-bar bar-bad";
+      explanation = "Ключевые требования вакансии пока не отражены в тексте резюме.";
+    } else if (ratio >= 0.72) {
+      folder = "Подходит";
+      verdictClass = "verdict-good";
+      barClass = "match-bar";
+      explanation = "Отличное попадание в требования — высокий шанс пройти первичный разбор ИИ hh.ru.";
+    } else if (ratio < 0.38) {
+      folder = "Не сейчас";
+      verdictClass = "verdict-bad";
+      barClass = "match-bar bar-bad";
+      explanation = "Слишком много пробелов по требованиям — лучше сфокусироваться на более близких ролях.";
     }
 
     const slopHits = letterText
       ? AI_SLOP.filter((p) => letterText.toLowerCase().includes(p))
       : [];
-    const ndfl = calcNetMonthly2026(grossVal);
     const elapsedMs = Math.max(0.1, performance.now() - t0).toFixed(1);
 
-    const head = el("div", "verdict");
-    head.appendChild(el("strong", "", "Прогноз папки ИИ hh.ru: «" + folder + "»"));
-    head.appendChild(el("span", "mono", scorePct + "/100 · " + elapsedMs + " мс"));
-    out.appendChild(head);
+    const shell = el("div", "res-shell");
 
-    const list = el("ul");
-    list.appendChild(el("li", "", "Точные совпадения (" + exact.length + "): " + (exact.join(", ") || "нет")));
-    list.appendChild(el("li", "", "Покрыто через граф смежных навыков (" + implied.length + "): " + (implied.join(", ") || "нет")));
-    list.appendChild(el("li", "", "Пробелы в тексте резюме (" + missing.length + "): " + (missing.join(", ") || "нет")));
-    if (grossVal > 0) {
-      list.appendChild(el("li", "", "НДФЛ 2025–2026 (13–22%): " + grossVal.toLocaleString("ru-RU") + " ₽ gross ≈ " + ndfl.netMonthly.toLocaleString("ru-RU") + " ₽/мес на руки (эффективная ставка " + ndfl.effectiveRatePct + "%)"));
-    }
-    if (flags.length) {
-      list.appendChild(el("li", "", "Риски и сигналы (" + flags.length + "): " + flags.join(" · ")));
+    // 1. Big visual verdict banner
+    const banner = el("div", "res-banner " + verdictClass);
+    const bannerLeft = el("div");
+    bannerLeft.appendChild(el("h2", "", "Прогноз папки ИИ hh.ru: «" + folder + "»"));
+    bannerLeft.appendChild(el("p", "", explanation));
+    const bannerRight = el("div", "res-score-box");
+    bannerRight.appendChild(el("span", "res-score-big", scorePct + "%"));
+    bannerRight.appendChild(el("span", "res-score-sub", "совпадение навыков"));
+    banner.append(bannerLeft, bannerRight);
+    shell.appendChild(banner);
+
+    const bar = el("progress", barClass);
+    bar.max = 100;
+    bar.value = scorePct;
+    bar.setAttribute("aria-label", "Процент совпадения навыков: " + scorePct + "%");
+    shell.appendChild(bar);
+
+    // 2. 3 KPI Cards
+    const kpi = el("div", "kpi-grid");
+    const k1 = el("div", "kpi-card");
+    k1.appendChild(el("small", "", "Навыки из вакансии"));
+    k1.appendChild(el("strong", "", (exact.length + implied.length) + " из " + vacSkills.length));
+    k1.appendChild(el("span", "", "Точных: " + exact.length + " · смежных: " + implied.length + " · пробелов: " + missing.length));
+
+    const k2 = el("div", "kpi-card");
+    k2.appendChild(el("small", "", "Зарплата на руки (НДФЛ 13–22%)"));
+    k2.appendChild(el("strong", "", ndfl.netMonthly > 0 ? fmtRub(ndfl.netMonthly) + "/мес" : "Не указана"));
+    k2.appendChild(
+      el(
+        "span",
+        "",
+        ndfl.grossMonthly > 0
+          ? "До вычета " + fmtRub(ndfl.grossMonthly) + " · ставка " + ndfl.effectiveRatePct + "% · " + fmtRub(ndfl.annualNet) + "/год"
+          : "Укажите сумму выше для расчёта налога"
+      )
+    );
+
+    const k3 = el("div", "kpi-card");
+    k3.appendChild(el("small", "", "Риски и чистота письма"));
+    k3.appendChild(el("strong", "", flags.length === 0 ? "Рисков не найдено" : "Найдено сигналов: " + flags.length));
+    k3.appendChild(
+      el(
+        "span",
+        "",
+        letterText
+          ? (slopHits.length ? "ИИ-штампов в письме: " + slopHits.length : "Письмо без шаблонных фраз")
+          : "Шаблон письма готов ниже"
+      )
+    );
+    kpi.append(k1, k2, k3);
+    shell.appendChild(kpi);
+
+    // 3. Skills breakdown + Risks & Actions side-by-side
+    const detailGrid = el("div", "res-grid");
+
+    const skillBox = el("div", "res-box");
+    skillBox.appendChild(el("h3", "", "Разбор навыков по фактам"));
+    if (vacSkills.length === 0) {
+      skillBox.appendChild(el("p", "note", "Явных названий технологий или инструментов не распознано — добавьте больше конкретных требований из вакансии."));
     } else {
-      list.appendChild(el("li", "", "Красные флаги вакансии: не обнаружены"));
+      const chipWrap = el("div", "chips");
+      for (const s of exact) chipWrap.appendChild(el("span", "chip chip-ok", "✓ " + s));
+      for (const s of implied) chipWrap.appendChild(el("span", "chip chip-info", "≈ " + s + " (через " + impliedMap.get(s) + ")"));
+      for (const s of missing) chipWrap.appendChild(el("span", "chip chip-miss", "+ " + s));
+      skillBox.appendChild(chipWrap);
+      if (missing.length > 0) {
+        skillBox.appendChild(
+          el("p", "small", "Совет: если вы реально работали с навыками со знаком «+», опишите их в примерах задач в резюме, а не просто добавляйте в теги.")
+        );
+      }
     }
-    if (letterText) {
-      list.appendChild(
-        el(
-          "li",
-          "",
-          slopHits.length
-            ? "Anti-Slop проверка письма: найдены ИИ-штампы (" + slopHits.join(", ") + ")"
-            : "Anti-Slop проверка письма: штампы 2026 года не найдены (длина " + letterText.length + " симв.)"
-        )
-      );
+
+    const riskBox = el("div", "res-box");
+    riskBox.appendChild(el("h3", "", "Предупреждения и следующие шаги"));
+    if (flags.length > 0) {
+      const ul = el("ul", "alert-list");
+      for (const f of flags) {
+        ul.appendChild(el("li", f.level === "HIGH" ? "alert-high" : "alert-warn", f.msg));
+      }
+      riskBox.appendChild(ul);
+    } else {
+      riskBox.appendChild(el("p", "note", "Красных флагов в описании вакансии не обнаружено."));
     }
-    out.appendChild(list);
+
+    if (letterText && slopHits.length > 0) {
+      riskBox.appendChild(el("p", "small alert-warn", "Найдены шаблонные фразы в письме: «" + slopHits.join("», «") + "». Лучше заменить их 1–2 конкретными результатами."));
+    }
+
+    const actions = [];
+    if (highFlags.length > 0) {
+      actions.push("Не отправляйте предоплату и уточните официальное оформление по ТК РФ до собеседования.");
+    } else if (ratio >= 0.72) {
+      actions.push("Перед откликом нажмите «Поднять в поиске» на hh.ru, чтобы резюме было свежим.");
+    }
+    if (missing.length > 0) {
+      actions.push("Проверьте пробелы (" + missing.slice(0, 3).join(", ") + ") — укажите реальный опыт, если он есть.");
+    }
+    actions.push("Перечитайте черновик письма ниже, поправьте под себя и отправьте отклик на hh.ru вручную.");
+
+    const actList = el("ol", "action-list");
+    for (const step of actions.slice(0, 3)) actList.appendChild(el("li", "", step));
+    riskBox.appendChild(actList);
+
+    detailGrid.append(skillBox, riskBox);
+    shell.appendChild(detailGrid);
+
+    // 4. Clean grounded cover letter helper
+    const draftBox = el("div", "draft-box");
+    const draftHead = el("div", "draft-head");
+    draftHead.appendChild(el("h3", "", letterText && slopHits.length === 0 ? "Ваше письмо прошло проверку Anti-Slop" : "Чистый черновик письма по вашим фактам"));
+    const draftTextValue = letterText && slopHits.length === 0 ? letterText : buildGroundedDraft(resumeText, exact, implied);
+    const copyBtn = el("button", "btn sm", "Скопировать письмо");
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(draftTextValue);
+        copyBtn.textContent = "Скопировано ✓";
+        setTimeout(() => { copyBtn.textContent = "Скопировать письмо"; }, 1800);
+      } catch {
+        copyBtn.textContent = "Выделите текст ниже";
+      }
+    });
+    draftHead.appendChild(copyBtn);
+    draftBox.appendChild(draftHead);
+    draftBox.appendChild(el("div", "draft-text", draftTextValue));
+    shell.appendChild(draftBox);
+
+    // 5. Privacy footer
+    const foot = el("div", "privacy-foot");
+    foot.appendChild(el("span", "", "Посчитано локально в браузере за " + elapsedMs + " мс · сеть заблокирована (connect-src 'none')"));
+    foot.appendChild(el("span", "", "Оценка эвристическая — решение всегда за вами"));
+    shell.appendChild(foot);
+
+    out.appendChild(shell);
   }
 
-  function fillDemo() {
-    document.getElementById("try-resume").value =
-      "Senior Python Backend Developer, Москва, удалённо.\n" +
-      "- Спроектировал и запустил платёжный API на Python, FastAPI и PostgreSQL.\n" +
-      "- Настроил Docker-контейнеры, Redis-кэширование и CI/CD в GitLab.\n" +
-      "- Сократил p95 ответа на 42% за счёт оптимизации индексов и асинхронных воркеров.";
-    document.getElementById("try-vacancy").value =
-      "Python Backend Developer (FinTech), удалённо, 280 000 – 340 000 ₽ gross.\n" +
-      "Требования: Python, FastAPI, PostgreSQL, SQL, Docker, Redis, Kafka.\n" +
-      "Опыт с Kubernetes будет плюсом (не требуется на старте).";
-    document.getElementById("try-gross").value = "300000";
-    document.getElementById("try-letter").value =
-      "Здравствуйте! Спроектировал платёжный API на FastAPI и PostgreSQL с Redis и Docker, ускорил p95 на 42%. Могу подробнее рассказать о задачах интеграции.";
+  function applyPreset(key) {
+    const p = PRESETS[key] || PRESETS.it;
+    document.getElementById("try-resume").value = p.resume;
+    document.getElementById("try-vacancy").value = p.vacancy;
+    document.getElementById("try-gross").value = p.salary;
+    document.getElementById("try-salary-mode").value = p.mode;
+    document.getElementById("try-letter").value = p.letter;
+    updateCountersAndSalary();
     analyze();
   }
 
-  document.getElementById("try-demo-btn").addEventListener("click", fillDemo);
+  // Local-only file reading via FileReader (zero network calls)
+  const fileInput = document.getElementById("try-resume-file");
+  if (fileInput) {
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        document.getElementById("try-resume").value = String(reader.result || "").slice(0, 25000);
+        updateCountersAndSalary();
+        if (document.getElementById("try-vacancy").value.trim()) analyze();
+      };
+      reader.readAsText(file, "utf-8");
+    });
+  }
+
+  document.getElementById("preset-it").addEventListener("click", () => applyPreset("it"));
+  document.getElementById("preset-pm").addEventListener("click", () => applyPreset("pm"));
+  document.getElementById("preset-risk").addEventListener("click", () => applyPreset("risk"));
+  document.getElementById("try-demo-btn").addEventListener("click", () => applyPreset("it"));
   document.getElementById("try-run-btn").addEventListener("click", analyze);
   document.getElementById("try-clear-btn").addEventListener("click", () => {
     document.getElementById("try-resume").value = "";
     document.getElementById("try-vacancy").value = "";
     document.getElementById("try-letter").value = "";
+    updateCountersAndSalary();
     const out = document.getElementById("try-results");
     out.textContent = "";
-    out.appendChild(el("p", "note", "Поля очищены."));
+    const box = el("div", "paper-flat");
+    box.appendChild(el("p", "note", "Поля очищены. Вставьте свой текст или нажмите любой готовый пример выше."));
+    out.appendChild(box);
   });
+
+  for (const id of ["try-resume", "try-vacancy", "try-gross", "try-salary-mode"]) {
+    const node = document.getElementById(id);
+    if (node) node.addEventListener("input", updateCountersAndSalary);
+    if (node) node.addEventListener("change", updateCountersAndSalary);
+  }
+  updateCountersAndSalary();
 })();

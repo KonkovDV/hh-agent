@@ -24,23 +24,26 @@
 </head>
 <body>
   <a class="skip" href="#main">{{skip}}</a>
-  <header class="wrap bar" id="top">
-    <a class="brand" href="#top"><img width="34" height="34" src="assets/icon.svg" alt="">hh-agent</a>
-    <nav aria-label="{{nav}}">
-      <a href="#cases">{{check}}</a>
-      <a href="#interview">{{practice}}</a>
-      <a href="#quickstart">{{install}}</a>
-      <a href="try.html">{{try_online}}</a>
-      <a href="#demos">{{examples}}</a>
-    </nav>
-    <div class="tools">
-      <a id="lang-toggle" href="{{target}}" lang="{{other}}" hreflang="{{other}}" aria-label="{{other_name}}">{{switch_lang}}</a>
-      <button id="theme" hidden aria-label="{{theme}}" aria-pressed="false">
-        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M12 3a9 9 0 0 1 0 18z"/></svg>
-      </button>
-      <a class="repo" href="{{repo}}">GitHub <span aria-hidden="true">↗</span></a>
-    </div>
-  </header>
+  <div class="topbar">
+    <header class="wrap bar" id="top">
+      <a class="brand" href="#top"><img width="32" height="32" src="assets/icon.svg" alt="">hh-agent</a>
+      <nav aria-label="{{nav}}">
+        <a href="#how">{{flow}}</a>
+        <a class="nav-cta" href="try.html">{{try_online}}</a>
+        <a href="#quickstart">{{install}}</a>
+        <a href="#faq">{{faq_nav}}</a>
+        <a href="#demos">{{examples}}</a>
+      </nav>
+      <div class="tools">
+        <a id="lang-toggle" class="lang-btn" href="{{target}}" lang="{{other}}" hreflang="{{other}}" aria-label="{{other_name}}">{{switch_lang}}</a>
+        <button id="theme" hidden aria-label="{{theme}}" aria-pressed="false">
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M12 3a9 9 0 0 1 0 18z"/></svg>
+        </button>
+        <a class="repo" href="{{repo}}">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </header>
+  </div>
+
   <main id="main">
     <div class="wrap hero">
       <div class="intro">
@@ -48,12 +51,16 @@
         <h1>{{headline}} <em>{{headend}}</em></h1>
         <p class="lead">{{summary}}</p>
         <div class="row">
-          <a class="btn primary" href="try.html">{{try_online}} <span aria-hidden="true">↗</span></a>
+          <a class="btn primary" href="try.html">{{try_cta}} <span aria-hidden="true">↗</span></a>
           <a class="btn" href="#quickstart">{{launch}} <span aria-hidden="true">↓</span></a>
-          <a class="btn" href="demo/resume-ats.html">{{cv}} <span aria-hidden="true">↗</span></a>
         </div>
-        <p class="caption">Python 3.12+ <b>·</b> {{deps}} <b>·</b> MIT</p>
+        <div class="trust-bar" aria-label="{{privacy}}">
+          <span class="trust-pill">{{trust0}}</span>
+          <span class="trust-pill">{{trust1}}</span>
+          <span class="trust-pill">{{trust2}}</span>
+        </div>
       </div>
+
       <section id="cases" class="paper explorer" data-switch>
         <div class="ribbon"><span class="eyebrow">{{sample}}</span><span class="mono">№ 01</span></div>
         <h2>{{job}}</h2>
@@ -85,29 +92,95 @@
         <div class="paper-foot"><span>{{hint}}</span><a href="demo/training.json">{{source}} ↗</a></div>
       </section>
     </div>
-    <section class="wrap steps" id="architecture" aria-label="{{flow}}">
-      <div><span class="mono">01 /</span><h2>{{step01}}</h2><p>{{about01}}</p></div>
-      <div><span class="mono">02 /</span><h2>{{step02}}</h2><p>{{about02}}</p></div>
-      <div><span class="mono">03 /</span><h2>{{step03}}</h2><p>{{about03}}</p></div>
+
+    <section class="wrap steps" id="how" aria-label="{{flow}}">
+      <article class="step-card"><span class="step-num">01</span><h3>{{step01}}</h3><p>{{about01}}</p></article>
+      <article class="step-card"><span class="step-num">02</span><h3>{{step02}}</h3><p>{{about02}}</p></article>
+      <article class="step-card"><span class="step-num">03</span><h3>{{step03}}</h3><p>{{about03}}</p></article>
+      <article class="step-card"><span class="step-num">04</span><h3>{{step04}}</h3><p>{{about04}}</p></article>
     </section>
-    <section class="wrap block" id="perspectives">
-      <p class="eyebrow">{{roles_cap}}</p>
-      <h2>{{roles_title}}</h2>
-      <p class="sub">{{roles_sub}}</p>
-      <div class="roles">
-        <article class="role-card"><span class="mono">01 · {{role0_tag}}</span><h3>{{role0_title}}</h3><p>{{role0_body}}</p></article>
-        <article class="role-card"><span class="mono">02 · {{role1_tag}}</span><h3>{{role1_title}}</h3><p>{{role1_body}}</p></article>
-        <article class="role-card"><span class="mono">03 · {{role2_tag}}</span><h3>{{role2_title}}</h3><p>{{role2_body}}</p></article>
-        <article class="role-card"><span class="mono">04 · {{role3_tag}}</span><h3>{{role3_title}}</h3><p>{{role3_body}}</p></article>
+
+    <section class="wrap block" id="quickstart">
+      <p class="eyebrow">{{startcap}}</p>
+      <h2>{{tryit}}</h2>
+      <p class="sub">{{first}}</p>
+
+      <div class="mode-grid">
+        <article class="mode-card featured">
+          <span class="mode-badge">{{tier1_badge}}</span>
+          <h3>{{tier1_title}}</h3>
+          <p>{{tier1_desc}}</p>
+          <ul class="mode-list">
+            <li>{{tier1_p1}}</li>
+            <li>{{tier1_p2}}</li>
+            <li>{{tier1_p3}}</li>
+          </ul>
+          <div class="mode-foot">
+            <a class="btn primary" href="try.html">{{tier1_btn}} <span aria-hidden="true">↗</span></a>
+          </div>
+        </article>
+
+        <article class="mode-card">
+          <span class="mode-badge">{{tier2_badge}}</span>
+          <h3>{{tier2_title}}</h3>
+          <p>{{tier2_desc}}</p>
+          <ul class="mode-list">
+            <li>{{tier2_p1}}</li>
+            <li>{{tier2_p2}}</li>
+            <li>{{tier2_p3}}</li>
+          </ul>
+          <div class="mode-foot">
+            <a class="btn" href="{{repo}}/archive/refs/heads/main.zip">{{zip}} ↓</a>
+          </div>
+        </article>
+
+        <article class="mode-card">
+          <span class="mode-badge">{{tier3_badge}}</span>
+          <h3>{{tier3_title}}</h3>
+          <p>{{tier3_desc}}</p>
+          <ul class="mode-list">
+            <li>{{tier3_p1}}</li>
+            <li>{{tier3_p2}}</li>
+            <li>{{tier3_p3}}</li>
+          </ul>
+          <div class="mode-foot">
+            <a class="btn" href="{{repo}}/blob/main/docs/operations.md">{{guide}} ↗</a>
+          </div>
+        </article>
       </div>
-      <div class="row">
-        <a class="btn" href="{{repo}}/blob/main/docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md">{{plan_link}} ↗</a>
-        <a href="{{repo}}/releases/tag/v{{version}}">{{release_link}} v{{version}} ↗</a>
+
+      <div class="paper terminal terminal-wrap" data-switch>
+        <p class="label" id="cmd-label">{{cmd_heading}}</p>
+        <div class="tabs" aria-labelledby="cmd-label" hidden>
+          <button aria-controls="win">Windows</button>
+          <button aria-controls="unix">Linux / macOS</button>
+          <button aria-controls="docker">Docker</button>
+          <button aria-controls="vps">VPS · HTTPS</button>
+          <button aria-controls="offline">{{test}}</button>
+        </div>
+        <div class="panel command" id="win"><strong class="fallback">Windows</strong><pre><code># {{mode_work}}
+.\start.bat -ConnectAgents
+# {{mode_demo}}
+.\start.bat -SeedDemo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="unix"><strong class="fallback">Linux / macOS</strong><pre><code># {{mode_work}}
+./start.sh --connect-agents
+# {{mode_demo}}
+./start.sh --demo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="docker"><strong class="fallback">Docker</strong><pre><code># PowerShell
+.\start-docker.ps1
+# Bash
+./start-docker.sh</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="vps"><strong class="fallback">VPS · HTTPS</strong><pre><code>bash deploy/deploy-vps.sh hh.your-domain.example</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="offline"><strong class="fallback">{{test}}</strong><pre><code>python -S scripts/check_offline.py</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <p class="small" aria-live="polite" id="copy-status"></p>
+        <p class="small">{{url}} <code>http://127.0.0.1:8787/</code>. {{token}} {{store}}</p>
       </div>
     </section>
+
     <section class="training" id="interview">
       <div class="wrap duo">
-        <div><p class="eyebrow">{{trainer}}</p>
+        <div>
+          <p class="eyebrow">{{trainer}}</p>
           <h2>{{ask}}</h2>
           <p>{{ask_note}}</p>
           <p>{{role_note}}</p>
@@ -136,41 +209,27 @@
         </div>
       </div>
     </section>
-    <section class="wrap block duo" id="quickstart">
-      <div>
-        <p class="eyebrow">{{startcap}}</p>
-        <h2>{{tryit}}</h2>
-        <p>{{first}}</p>
-        <div class="row">
-          <a class="btn primary" href="{{repo}}/archive/refs/heads/main.zip">{{zip}} ↓</a>
-          <a href="{{repo}}/blob/main/docs/operations.md">{{guide}} ↗</a>
-        </div>
+
+    <section class="wrap block" id="perspectives">
+      <p class="eyebrow">{{roles_cap}}</p>
+      <h2>{{roles_title}}</h2>
+      <p class="sub">{{roles_sub}}</p>
+      <div class="roles">
+        <article class="role-card"><span class="mono">01 · {{role0_tag}}</span><h3>{{role0_title}}</h3><p>{{role0_body}}</p></article>
+        <article class="role-card"><span class="mono">02 · {{role1_tag}}</span><h3>{{role1_title}}</h3><p>{{role1_body}}</p></article>
+        <article class="role-card"><span class="mono">03 · {{role2_tag}}</span><h3>{{role2_title}}</h3><p>{{role2_body}}</p></article>
+        <article class="role-card"><span class="mono">04 · {{role3_tag}}</span><h3>{{role3_title}}</h3><p>{{role3_body}}</p></article>
       </div>
-      <div class="paper terminal" data-switch>
-        <div class="tabs" aria-label="{{os}}" hidden>
-          <button aria-controls="win">Windows</button>
-          <button aria-controls="unix">Linux / macOS</button>
-          <button aria-controls="docker">Docker</button>
-          <button aria-controls="vps">VPS · HTTPS</button>
-          <button aria-controls="offline">{{test}}</button>
-        </div>
-        <div class="panel command" id="win"><strong class="fallback">Windows</strong><pre><code># {{mode_work}}
-.\start.bat -ConnectAgents
-# {{mode_demo}}
-.\start.bat -SeedDemo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
-        <div class="panel command" id="unix"><strong class="fallback">Linux / macOS</strong><pre><code># {{mode_work}}
-./start.sh --connect-agents
-# {{mode_demo}}
-./start.sh --demo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
-        <div class="panel command" id="docker"><strong class="fallback">Docker</strong><pre><code># PowerShell
-.\start-docker.ps1
-# Bash
-./start-docker.sh</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
-        <div class="panel command" id="vps"><strong class="fallback">VPS · HTTPS</strong><pre><code>bash deploy/deploy-vps.sh hh.your-domain.example</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
-        <div class="panel command" id="offline"><strong class="fallback">{{test}}</strong><pre><code>python -S scripts/check_offline.py</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
-        <p class="small" aria-live="polite" id="copy-status"></p>
-        <p>{{url}} <code>http://127.0.0.1:8787/</code>. {{token}}</p>
-        <p class="small">{{store}}</p>
+    </section>
+
+    <section class="wrap block" id="faq">
+      <p class="eyebrow">{{faq_cap}}</p>
+      <h2>{{faq_title}}</h2>
+      <div class="faq-grid">
+        <article class="faq-card"><h3>{{faq1_q}}</h3><p>{{faq1_a}}</p></article>
+        <article class="faq-card"><h3>{{faq2_q}}</h3><p>{{faq2_a}}</p></article>
+        <article class="faq-card"><h3>{{faq3_q}}</h3><p>{{faq3_a}}</p></article>
+        <article class="faq-card"><h3>{{faq4_q}}</h3><p>{{faq4_a}}</p></article>
       </div>
     </section>
 
@@ -209,10 +268,10 @@
         <summary>{{sim}}</summary>
         <p>{{toy}}</p>
         <div class="row">
-          <button class="btn" id="preset-fintech">{{preset_fintech}}</button>
-          <button class="btn" id="preset-hidden">{{preset_hidden}}</button>
-          <button class="btn" id="preset-stale">{{preset_stale}}</button>
-          <button class="btn" id="preset-cutoff">{{preset_cutoff}}</button>
+          <button class="btn sm" id="preset-fintech">{{preset_fintech}}</button>
+          <button class="btn sm" id="preset-hidden">{{preset_hidden}}</button>
+          <button class="btn sm" id="preset-stale">{{preset_stale}}</button>
+          <button class="btn sm" id="preset-cutoff">{{preset_cutoff}}</button>
         </div>
         <div class="duo">
           <div class="controls">
@@ -266,9 +325,11 @@
       </div>
     </section>
   </main>
+
   <footer class="wrap bar">
     <a class="brand" href="#top">hh-agent ↑</a>
     <span>main · {{package}} {{version}} · MIT</span>
+    <a href="try.html">{{try_online}}</a>
     <a href="{{repo}}/blob/main/CHANGELOG.md">{{changes}}</a>
     <a href="{{repo}}/blob/main/SECURITY.md">{{security}}</a>
     <a href="{{repo}}/tree/main/docs">{{docs}} ↗</a>

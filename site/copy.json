@@ -1,11 +1,11 @@
 {
   "title": {
-    "ru": "hh-agent — резюме, отклики и подготовка к собеседованию",
-    "en": "hh-agent — résumé review, applications and interview practice"
+    "ru": "hh-agent — проверка вакансий, резюме и писем для hh.ru",
+    "en": "hh-agent — honest job check, résumé review & interview prep for hh.ru"
   },
   "desc": {
-    "ru": "Локальный помощник для hh.ru. Сверьте требования с резюме, проверьте письмо и потренируйтесь отвечать на вопросы. Два учебных примера без регистрации.",
-    "en": "A local assistant for hh.ru. Check a job against your résumé, review the evidence in a cover letter and practise interview answers. Try two examples without signing in."
+    "ru": "Бесплатный помощник для поиска работы на hh.ru. За 5 секунд в браузере проверит вакансию, посчитает зарплату на руки (НДФЛ 13–22%), найдёт риски и поможет собрать письмо на реальных фактах.",
+    "en": "Free job search assistant for hh.ru. Check a listing in 5 seconds in your browser: skills match, net salary after progressive tax, red flags and evidence-based cover letters."
   },
   "skip": {
     "ru": "К содержанию",
@@ -15,25 +15,25 @@
     "ru": "Разделы страницы",
     "en": "Page sections"
   },
-  "check": {
-    "ru": "Вакансия",
-    "en": "Job review"
+  "try_online": {
+    "ru": "Проверить вакансию",
+    "en": "Check a job"
   },
-  "practice": {
-    "ru": "Собеседование",
-    "en": "Interview"
+  "try_cta": {
+    "ru": "Проверить вакансию за 5 сек",
+    "en": "Check a job in 5 seconds"
   },
   "install": {
-    "ru": "Запуск",
-    "en": "Setup"
+    "ru": "Как запустить",
+    "en": "Get started"
   },
-  "try_online": {
-    "ru": "Попробовать в браузере",
-    "en": "Try in browser"
+  "faq_nav": {
+    "ru": "Вопросы",
+    "en": "FAQ"
   },
   "examples": {
     "ru": "Примеры",
-    "en": "Examples"
+    "en": "Proof"
   },
   "target": {
     "ru": "en.html",
@@ -52,268 +52,464 @@
     "en": "RU"
   },
   "theme": {
-    "ru": "Тёмная тема",
-    "en": "Dark theme"
+    "ru": "Переключить светлую и тёмную тему",
+    "en": "Toggle light and dark theme"
   },
   "local": {
-    "ru": "Локальный помощник для hh.ru",
-    "en": "Local assistant for hh.ru"
+    "ru": "Бесплатный помощник для поиска работы",
+    "en": "Free local assistant for job seekers"
   },
   "headline": {
     "ru": "Подходит ли вам",
-    "en": "Does this job"
+    "en": "Is this job"
   },
   "headend": {
-    "ru": "вакансия?",
-    "en": "fit you?"
+    "ru": "эта вакансия?",
+    "en": "worth applying to?"
   },
   "summary": {
-    "ru": "Сверьте требования с резюме, выберите примеры для письма и подготовьтесь к разговору. Каждый вывод можно проверить по исходной записи. Отклик отправляете вы.",
-    "en": "Check the requirements against your résumé. Choose examples for your cover letter and prepare for the interview. Review the source of each claim. You send the application."
+    "ru": "Вставьте описание с hh.ru — сразу увидите совпадение навыков, зарплату на руки, красные флаги и черновик письма на ваших реальных фактах. Без спама, подписок и регистрации.",
+    "en": "Paste a listing from hh.ru to see your real skills match, net salary, hidden red flags and a cover letter grounded in your actual experience. No spam, subscriptions or sign-ups."
   },
   "launch": {
-    "ru": "Запустить у себя",
-    "en": "Run locally"
+    "ru": "Все способы запуска",
+    "en": "All launch options"
   },
-  "cv": {
-    "ru": "Пример резюме",
-    "en": "Sample résumé"
+  "trust0": {
+    "ru": "Данные не уходят на сервер",
+    "en": "Your data stays in your browser"
   },
-  "deps": {
-    "ru": "Стандартная библиотека",
-    "en": "Standard library"
+  "trust1": {
+    "ru": "Бесплатно · без регистрации",
+    "en": "Free · no account needed"
+  },
+  "trust2": {
+    "ru": "Отклик отправляете только вы",
+    "en": "You stay in control of every reply"
   },
   "sample": {
-    "ru": "Учебная вакансия",
-    "en": "Sample job"
+    "ru": "Как работает проверка",
+    "en": "Live example"
   },
   "job": {
     "ru": "Python-разработчик",
     "en": "Python developer"
   },
   "facts": {
-    "ru": "В резюме есть проекты на Python и PostgreSQL. Сведения о дипломе отсутствуют.",
-    "en": "The résumé lists Python and PostgreSQL projects. It does not mention a degree."
+    "ru": "В резюме есть опыт с Python и PostgreSQL, но ничего не сказано про диплом.",
+    "en": "The résumé lists Python and PostgreSQL projects, without mentioning a degree."
   },
   "degree": {
-    "ru": "Измените требование к образованию",
-    "en": "Change the degree requirement"
+    "ru": "Попробуйте изменить требование в вакансии:",
+    "en": "Try switching the vacancy requirement:"
   },
   "req": {
-    "ru": "Обязательно",
+    "ru": "Диплом обязателен",
     "en": "Required"
   },
   "opt": {
     "ru": "Будет плюсом",
-    "en": "Preferred"
+    "en": "Nice to have"
   },
   "ignore": {
     "ru": "Не требуется",
     "en": "Not required"
   },
   "required_result": {
-    "ru": "Уточнить",
-    "en": "Check needed"
+    "ru": "Сначала уточнит у вас",
+    "en": "Asks you first"
   },
   "required_note": {
-    "ru": "Есть ли у вас высшее образование? Пока это неизвестно, письмо остаётся на паузе.",
-    "en": "Do you have a degree? The draft is on hold until you clarify."
+    "ru": "Вместо ложного «0 баллов» программа честно спросит, есть ли у вас диплом, и придержит письмо.",
+    "en": "Instead of guessing or showing a false 0, the app asks whether you have a degree and holds the draft."
   },
   "optional_result": {
-    "ru": "На проверку",
-    "en": "Ready for review"
+    "ru": "Можно откликаться",
+    "en": "Ready to review"
   },
   "optional_note": {
-    "ru": "Навыки совпали. Диплом даёт преимущество, но его отсутствие в резюме не блокирует черновик.",
-    "en": "The skills match. A degree is a plus, so leaving it out does not block the draft."
+    "ru": "Ключевые навыки совпали. Отсутствие диплома не мешает подготовить сильный отклик.",
+    "en": "Core skills match. Leaving out a degree does not block the application."
   },
   "ignored_result": {
-    "ru": "На проверку",
-    "en": "Ready for review"
+    "ru": "Отличное совпадение",
+    "en": "Strong match"
   },
   "ignored_note": {
-    "ru": "Оба навыка есть в профиле. Образование исключено из расчёта.",
-    "en": "Both skills appear in the profile. Education is excluded from scoring."
+    "ru": "Отрицание «не требуется» понято правильно — диплом исключён из расчёта.",
+    "en": "The negation «not required» is understood properly, so education is excluded."
   },
   "hint": {
-    "ru": "Оценка совпадения условий",
-    "en": "Requirement match score"
+    "ru": "Честный балл по фактам",
+    "en": "Evidence-based match score"
   },
   "source": {
-    "ru": "Исходные данные",
-    "en": "Source data"
+    "ru": "Исходный расчёт",
+    "en": "Raw JSON proof"
   },
   "flow": {
-    "ru": "Порядок работы",
+    "ru": "Как это работает",
     "en": "How it works"
   },
   "step01": {
-    "ru": "Сверьте условия",
-    "en": "Check the job"
+    "ru": "Вставьте вакансию",
+    "en": "Paste a listing"
   },
   "about01": {
-    "ru": "Вставьте текст вакансии. Проверьте зарплату, город и формат. Для обязательного условия без подтверждения появится вопрос.",
-    "en": "Paste the listing and check pay, location and work setup. A missing fact about a mandatory qualification prompts a question."
+    "ru": "Скопируйте описание с hh.ru или пост из Telegram. Вводить пароль от аккаунта не нужно.",
+    "en": "Copy text from hh.ru or a Telegram job post. No account login required."
   },
   "step02": {
-    "ru": "Проверьте письмо",
-    "en": "Review the letter"
+    "ru": "Посмотрите честный разбор",
+    "en": "See the honest checkup"
   },
   "about02": {
-    "ru": "Раскройте исходные фразы из резюме. Уберите лишние примеры, перечитайте текст и одобрите черновик.",
-    "en": "Open the supporting quotes from your résumé. Remove examples, review the result and approve the draft."
+    "ru": "Увидите совпадение навыков, пробелы, зарплату на руки (НДФЛ 13–22%) и предупреждения о рисках.",
+    "en": "Instantly see matching skills, gaps, net pay after progressive tax, and red-flag warnings."
   },
   "step03": {
-    "ru": "Отметьте отправку",
-    "en": "Record submission"
+    "ru": "Получите письмо без штампов",
+    "en": "Review a grounded letter"
   },
   "about03": {
-    "ru": "Отправьте отклик на сайте вакансии. Вернитесь в панель и отметьте отправку. На доске видны следующие этапы.",
-    "en": "Apply on the job site. Return to the dashboard to record that you applied. Track replies and invitations on the board."
+    "ru": "Каждое утверждение берётся только из вашего опыта. Лишние примеры убираются в один клик.",
+    "en": "Every claim comes strictly from your real résumé facts — zero AI fluff or made-up skills."
+  },
+  "step04": {
+    "ru": "Откликнитесь и подготовьтесь",
+    "en": "Apply & practise"
+  },
+  "about04": {
+    "ru": "Вы сами отправляете отклик на hh.ru, отмечаете статус на доске и репетируете сложные вопросы.",
+    "en": "Submit on the job site yourself, track replies on your board, and rehearse tough interview questions."
+  },
+  "startcap": {
+    "ru": "Три простых варианта",
+    "en": "Three easy ways to start"
+  },
+  "tryit": {
+    "ru": "Выберите, как вам удобнее начать",
+    "en": "Pick the option that fits you best"
+  },
+  "first": {
+    "ru": "Можно начать прямо сейчас в браузере за 5 секунд, скачать полную бесплатную версию на ПК или развернуть свой сервер с ИИ-агентами.",
+    "en": "Start right now in your browser in 5 seconds, run the full free desktop version locally, or deploy your own private HTTPS server with AI agents."
+  },
+  "tier1_badge": {
+    "ru": "Рекомендуем · 5 секунд",
+    "en": "Fastest · 5 seconds"
+  },
+  "tier1_title": {
+    "ru": "Прямо в браузере",
+    "en": "Right in your browser"
+  },
+  "tier1_desc": {
+    "ru": "Ничего не нужно скачивать или устанавливать. Всё считается на вашем устройстве — браузер блокирует сеть.",
+    "en": "Zero downloads, zero installation. Everything runs inside your tab with network requests blocked."
+  },
+  "tier1_p1": {
+    "ru": "Разбор навыков и прогноз 3 папок ИИ hh.ru",
+    "en": "Skills graph match & hh.ru 3-folder estimate"
+  },
+  "tier1_p2": {
+    "ru": "Калькулятор НДФЛ 13–22% (gross ↔ на руки)",
+    "en": "Progressive 13–22% tax calculator (gross ↔ net)"
+  },
+  "tier1_p3": {
+    "ru": "Красные флаги, Anti-Slop и шаблон письма",
+    "en": "Red flags, Anti-Slop check & clean letter helper"
+  },
+  "tier1_btn": {
+    "ru": "Открыть проверку сейчас",
+    "en": "Open browser checkup"
+  },
+  "tier2_badge": {
+    "ru": "Полная версия · 20 секунд",
+    "en": "Full desktop app · 20s"
+  },
+  "tier2_title": {
+    "ru": "На вашем компьютере",
+    "en": "On your computer"
+  },
+  "tier2_desc": {
+    "ru": "Полноценная рабочая панель в браузере для системного поиска работы без подписок и ограничений.",
+    "en": "Complete local web dashboard for organized job hunting with zero subscriptions or cloud lock-in."
+  },
+  "tier2_p1": {
+    "ru": "Загрузка .docx резюме и экспорт под вакансию",
+    "en": "Import .docx résumés & export tailored DOCX/PDF"
+  },
+  "tier2_p2": {
+    "ru": "Канбан откликов, календарь и тренажёр интервью",
+    "en": "Application board, interview calendar & mock trainer"
+  },
+  "tier2_p3": {
+    "ru": "Режим «Спокойный темп» без выгорания",
+    "en": "Burnout-safe «Calm pace» daily planning"
+  },
+  "tier3_badge": {
+    "ru": "Продвинутый · Docker / ИИ",
+    "en": "Power users · Docker / AI"
+  },
+  "tier3_title": {
+    "ru": "ИИ-агенты и свой 24/7 сервер",
+    "en": "AI agents & private 24/7 VPS"
+  },
+  "tier3_desc": {
+    "ru": "Для тех, кто хочет подключить Antigravity, Codex CLI, OAuth 2.0, Telegram или открыть панель с телефона.",
+    "en": "Connect Antigravity and Codex CLI in one click, run official OAuth 2.0, Telegram notifications or a personal HTTPS server."
+  },
+  "tier3_p1": {
+    "ru": "Автоподключение Antigravity и Codex (24 MCP)",
+    "en": "1-click Antigravity & Codex setup (24 MCP tools)"
+  },
+  "tier3_p2": {
+    "ru": "Фоновый Автопилот и роутинг квот Gemini 4",
+    "en": "Background Autopilot & Gemini 4 quota router"
+  },
+  "tier3_p3": {
+    "ru": "Личный HTTPS-сайт за 2 минуты (Docker + Caddy)",
+    "en": "Personal 24/7 HTTPS server in 2 min (Docker + Caddy)"
+  },
+  "zip": {
+    "ru": "Скачать архив (ZIP)",
+    "en": "Download archive (ZIP)"
+  },
+  "guide": {
+    "ru": "Подробная инструкция",
+    "en": "Full setup guide (RU)"
+  },
+  "cmd_heading": {
+    "ru": "Команды запуска на компьютере или сервере (нужен Python 3.12+ или Docker):",
+    "en": "Commands to launch on your computer or server (requires Python 3.12+ or Docker):"
+  },
+  "test": {
+    "ru": "Проверка без установки",
+    "en": "Offline check"
+  },
+  "copy": {
+    "ru": "Скопировать",
+    "en": "Copy"
+  },
+  "url": {
+    "ru": "После запуска откройте в браузере",
+    "en": "After launch open"
+  },
+  "token": {
+    "ru": "Если панель попросит код доступа — возьмите HH_AGENT_MCP_TOKEN из файла .env.",
+    "en": "If prompted, enter HH_AGENT_MCP_TOKEN from your local .env file."
+  },
+  "store": {
+    "ru": "Деморежим хранит учебные данные отдельно и не трогает ваш личный профиль.",
+    "en": "Demo mode stores sample data separately and never overwrites your personal profile."
+  },
+  "mode_work": {
+    "ru": "Рабочий режим + автоподключение Antigravity и Codex",
+    "en": "Working mode + 1-click Antigravity & Codex setup"
+  },
+  "mode_demo": {
+    "ru": "Учебный деморежим на готовых примерах",
+    "en": "Demo mode with synthetic sample jobs"
   },
   "trainer": {
-    "ru": "Тренажёр интервью",
+    "ru": "Подготовка к собеседованию",
     "en": "Interview practice"
   },
   "ask": {
-    "ru": "Зачем выбрали именно этот индекс?",
+    "ru": "Почему вы выбрали именно это решение?",
     "en": "Why did you choose that index?"
   },
   "ask_note": {
-    "ru": "Один вопрос о PostgreSQL и два ответа. Сравните, как меняется разбор, когда кандидат объясняет цену решения и способ проверки.",
-    "en": "One PostgreSQL question, two answers. Compare the feedback when the candidate explains the trade-off and the verification method."
+    "ru": "Сравните два ответа на один вопрос. Программа учит объяснять цену решения и способ проверки вместо общих фраз про «ускорили на 99%».",
+    "en": "Compare two answers to one question. The trainer rewards explaining trade-offs and verification instead of vague percentage claims."
   },
   "role_note": {
-    "ru": "В локальной панели можно выбрать рекрутера, руководителя, технического специалиста или шесть задач по инженерии ИИ.",
-    "en": "Try the local dashboard for recruiter, manager and technical interviews or six AI engineering scenarios."
+    "ru": "В полной версии на ПК доступны 4 роли собеседников (HR, руководитель, техспец, AI-инженерия) и повторные попытки с разбором прогресса.",
+    "en": "The local dashboard includes 4 interviewer roles (recruiter, manager, technical, AI engineering) and side-by-side retry comparisons."
   },
   "more": {
-    "ru": "Как устроена тренировка",
-    "en": "Practice guide (RU)"
+    "ru": "Как устроен тренажёр",
+    "en": "Interview trainer guide (RU)"
   },
   "compare": {
     "ru": "Сравнить ответы",
     "en": "Compare answers"
   },
   "short": {
-    "ru": "С процентом",
-    "en": "With a percentage"
+    "ru": "Слабый ответ (общие слова)",
+    "en": "Generic answer"
   },
   "long": {
-    "ru": "С объяснением",
-    "en": "With reasoning"
+    "ru": "Сильный ответ (с фактами)",
+    "en": "Specific answer"
   },
   "generic_why": {
-    "ru": "Есть контекст, действие и результат. Неясно, как измерили эффект и чем пришлось пожертвовать.",
-    "en": "Context, action and outcome are present. The trade-off and method of measurement are unclear."
+    "ru": "Непонятно, что именно измеряли, какая была исходная точка и чем пришлось пожертвовать.",
+    "en": "Context and outcome are vague — missing baseline, measurement method, and trade-offs."
   },
   "specific_why": {
-    "ru": "Указаны задача, выбор, результат, компромисс и способ проверки.",
-    "en": "The answer covers context, choice, outcome, trade-off and verification."
+    "ru": "Названы конкретная задача, выбор решения, компромисс по записи и способ проверки.",
+    "en": "Clearly states the task, concrete choice, write-cost trade-off, and verification method."
   },
   "score": {
-    "ru": "Балл описывает структуру учебного ответа. Он не подтверждает навык или цифры.",
-    "en": "Scores reflect the structure of the original Russian answers. They do not verify skills or figures."
+    "ru": "Оценка показывает структуру ответа на учебном примере и помогает подготовиться до реальной встречи.",
+    "en": "Scores evaluate answer structure on a synthetic prompt to help you prepare before the real call."
   },
-  "copy": {
-    "ru": "Скопировать",
-    "en": "Copy"
+  "roles_cap": {
+    "ru": "Кому это помогает",
+    "en": "Who it helps"
   },
-  "startcap": {
-    "ru": "Быстрый старт",
-    "en": "Quick start"
+  "roles_title": {
+    "ru": "Честный поиск работы выгоден всем",
+    "en": "Honest job search benefits everyone"
   },
-  "tryit": {
-    "ru": "Запустите за 5 секунд или за 20 секунд на ПК",
-    "en": "Try in 5 seconds or launch locally in 20s"
+  "roles_sub": {
+    "ru": "Вместо 200 слепых автооткликов и шаблонных писем hh-agent помогает точечно находить сильные вакансии и бережёт время кандидата и рекрутера.",
+    "en": "Instead of 200 blind auto-applies and generic filler, hh-agent focuses on high-fit roles and respects both the candidate's and recruiter's time."
   },
-  "first": {
-    "ru": "Экспресс-разбор в браузере (try.html) не требует установки. Для полной версии с DOCX, Автопилотом, Antigravity/Codex MCP или личным 24/7 HTTPS-сервером выберите вкладку справа.",
-    "en": "The browser analyzer (try.html) needs zero setup. For the full version with DOCX export, Autopilot, Antigravity/Codex MCP, or a personal 24/7 HTTPS server, pick a launch option on the right."
+  "role0_tag": {
+    "ru": "Соискателю",
+    "en": "Job seeker"
   },
-  "zip": {
-    "ru": "Скачать main · ZIP",
-    "en": "Download main · ZIP"
+  "role0_title": {
+    "ru": "Ясность вместо хаоса",
+    "en": "Clarity instead of chaos"
   },
-  "guide": {
-    "ru": "Настройка",
-    "en": "Setup guide"
+  "role0_body": {
+    "ru": "Понятный разбор вакансии, чистая зарплата на руки, резюме без выдумок и удобный учёт всех встреч и офферов.",
+    "en": "Clear job breakdown, real net pay after taxes, grounded résumés, and calm tracking of meetings and offers."
   },
-  "os": {
-    "ru": "Как запустить",
-    "en": "Launch options"
+  "role1_tag": {
+    "ru": "В сложном поиске",
+    "en": "Between jobs"
   },
-  "test": {
-    "ru": "Проверка",
-    "en": "Check"
+  "role1_title": {
+    "ru": "Ноль подписок и бережный темп",
+    "en": "Zero cost & calm pace"
   },
-  "url": {
-    "ru": "Адрес панели",
-    "en": "Dashboard"
+  "role1_body": {
+    "ru": "Полностью бесплатно и оффлайн. Режим «Спокойный темп» ограничивает нагрузку и предупреждает о вакансиях ниже МРОТ или с оплатой от кандидата.",
+    "en": "100% free and offline-capable. Calm-pace mode prevents burnout and flags sub-minimum-wage or scam listings."
   },
-  "token": {
-    "ru": "Если потребуется, введите HH_AGENT_MCP_TOKEN из локального файла .env.",
-    "en": "If prompted, enter HH_AGENT_MCP_TOKEN from your local .env file."
+  "role2_tag": {
+    "ru": "HR и командам",
+    "en": "HR & hiring teams"
   },
-  "store": {
-    "ru": "Для своего профиля уберите флаг демо. Docker использует отдельный том. Команда check_offline.py проверяет примеры без запуска сервера.",
-    "en": "Omit the demo flag for your own profile. Docker uses a separate volume. The check_offline.py command tests examples without starting a server."
+  "role2_title": {
+    "ru": "Реальный опыт вместо ИИ-спама",
+    "en": "Real signal instead of spam"
+  },
+  "role2_body": {
+    "ru": "Отличает личное участие от руководства, убирает шаблонные ИИ-штампы из писем и соблюдает паузы по компаниям.",
+    "en": "Separates team participation from leadership, strips AI filler clichés, and respects employer cooldowns."
+  },
+  "role3_tag": {
+    "ru": "ИИ и разработчикам",
+    "en": "AI & engineers"
+  },
+  "role3_title": {
+    "ru": "Прозрачность и 24 MCP-инструмента",
+    "en": "Verifiable code & 24 MCP tools"
+  },
+  "role3_body": {
+    "ru": "Чистый Python 3.12+ без внешних зависимостей, изолированный нотариус OFF == ON, журнал Merkle и подписанные релизы SLSA.",
+    "en": "Zero-dependency Python 3.12+ stdlib, isolated OFF == ON notary, Merkle audit trail and SLSA Provenance releases."
+  },
+  "faq_cap": {
+    "ru": "Частые вопросы",
+    "en": "Frequently asked questions"
+  },
+  "faq_title": {
+    "ru": "Коротко о главном",
+    "en": "Plain answers before you start"
+  },
+  "faq1_q": {
+    "ru": "Нужно ли вводить пароль от hh.ru?",
+    "en": "Do I need to enter my hh.ru password?"
+  },
+  "faq1_a": {
+    "ru": "Нет. Для проверки в браузере и базовой работы на компьютере достаточно просто скопировать текст вакансии. Официальный OAuth 2.0 нужен только продвинутым пользователям с собственным доступом к API.",
+    "en": "No. Both the browser tool and local desktop app work by simply pasting vacancy text. Official OAuth 2.0 is strictly optional."
+  },
+  "faq2_q": {
+    "ru": "Уходит ли моё резюме на чужие серверы?",
+    "en": "Does my résumé get uploaded to a server?"
+  },
+  "faq2_a": {
+    "ru": "Нет. На странице проверки в браузере действует жёсткая политика connect-src 'none' — браузер технически запрещает любые сетевые запросы. В версии на ПК данные лежат только в вашей локальной папке.",
+    "en": "No. The browser checkup enforces CSP connect-src 'none', so your browser blocks every outbound request. The desktop app keeps all files strictly on your device."
+  },
+  "faq3_q": {
+    "ru": "Это бесплатно? Нужны ли ключи ChatGPT или Gemini?",
+    "en": "Is it free? Do I need ChatGPT or Gemini keys?"
+  },
+  "faq3_a": {
+    "ru": "Проект полностью бесплатный с открытым исходным кодом (MIT). Базовый анализ, НДФЛ, адаптация резюме в DOCX и проверка писем работают вообще без ИИ-ключей и без интернета.",
+    "en": "It is 100% free and open-source (MIT). Job analysis, net salary math, DOCX adaptation, and cover letter checks work offline with zero paid API keys."
+  },
+  "faq4_q": {
+    "ru": "Программа сама рассылает отклики без моего ведома?",
+    "en": "Will it auto-spam employers behind my back?"
+  },
+  "faq4_a": {
+    "ru": "Нет. По умолчанию все автоматические отправки выключены. Вы всегда читаете черновик письма, видите использованные факты и сами решаете, откликаться ли на вакансию.",
+    "en": "Never. Auto-submission is disabled by default. You review every supporting fact and draft letter and stay in complete control."
   },
   "casecap": {
-    "ru": "Примеры из репозитория",
-    "en": "Repository examples"
+    "ru": "Открытая проверка под капотом",
+    "en": "Open proof & interactive examples"
   },
   "files": {
-    "ru": "Посмотрите результат до установки",
-    "en": "Preview the output"
+    "ru": "Посмотрите готовые примеры файлов",
+    "en": "Inspect sample outputs before installing"
   },
   "synth": {
-    "ru": "Все примеры ниже используют вымышленные данные. Оценки отражают правила программы. Они не предсказывают решение работодателя.",
-    "en": "All examples below use synthetic data. Scores describe the rules in this project. They cannot predict an employer’s decision."
+    "ru": "Ниже — реальные артефакты, собранные из кода текущего коммита на вымышленных данных. Нажмите на любой файл или раскройте симулятор.",
+    "en": "Real artifacts generated from this exact commit using synthetic fixtures. Open any file or expand the interactive simulator below."
   },
   "file0": {
-    "ru": "Резюме для одной вакансии",
-    "en": "Tailored résumé"
+    "ru": "Пример резюме под вакансию",
+    "en": "Tailored résumé (ATS)"
   },
   "file1": {
-    "ru": "Доска откликов",
-    "en": "Application board"
+    "ru": "Пример доски откликов (Канбан)",
+    "en": "Application board (Kanban)"
   },
   "file2": {
-    "ru": "Требования и ответы",
-    "en": "Requirements and answers"
+    "ru": "Разбор требований и ответов",
+    "en": "Requirements & answers"
   },
   "file3": {
-    "ru": "Проверка переезда",
-    "en": "Relocation check"
+    "ru": "Сравнение условий и переезда",
+    "en": "Offer & relocation check"
   },
   "file4": {
-    "ru": "Расширение поиска",
-    "en": "Search expansion"
+    "ru": "Расширение поиска по навыкам",
+    "en": "Skill search expansion"
   },
   "file5": {
-    "ru": "Пример разбора вакансии",
-    "en": "Vacancy breakdown"
+    "ru": "Разбор вакансии (хороший матч)",
+    "en": "Vacancy breakdown (good fit)"
   },
   "file6": {
-    "ru": "Причины остановки",
-    "en": "Reasons to pause"
+    "ru": "Причины паузы и скрытого резюме",
+    "en": "Visibility & pause reasons"
   },
   "file7": {
-    "ru": "Карточка агента",
-    "en": "Agent card"
+    "ru": "Карточка ИИ-агента (без ПДн)",
+    "en": "Zero-PII AI agent card"
   },
   "file8": {
-    "ru": "Отчёт проверки",
-    "en": "Audit report"
+    "ru": "Отчёт независимой проверки",
+    "en": "Independent audit report"
   },
   "ranking": {
-    "ru": "Насколько хорошо упорядочены вакансии",
-    "en": "How well are the vacancies ranked?"
+    "ru": "Подробная математика: качество сортировки и стратегии откликов",
+    "en": "Under the hood: ranking metrics & strategy simulation"
   },
   "metric": {
-    "ru": "nDCG@5 показывает, насколько порядок первых пяти позиций близок к учебной разметке. Единица — идеальный порядок. Проверьте результат на обоих наборах.",
-    "en": "nDCG@5 compares the top five positions with the reference labels. A value of one indicates an ideal ordering. Check both sets."
+    "ru": "nDCG@5 показывает, насколько порядок первых пяти позиций близок к учебной разметке (1.000 — идеальный порядок). Проверьте оба набора данных.",
+    "en": "nDCG@5 compares the top five positions with reference labels (1.000 = ideal order). Both datasets are shown honestly."
   },
   "ds": {
     "ru": "Выборка",
@@ -336,24 +532,24 @@
     "en": "Multiple roles"
   },
   "method": {
-    "ru": "Методика",
-    "en": "Methodology"
+    "ru": "Методика оценки",
+    "en": "Evaluation methodology"
   },
   "strategies": {
     "ru": "Моделирование стратегий",
     "en": "Strategy simulation"
   },
   "sim": {
-    "ru": "Как условия меняют оценку резюме",
-    "en": "How profile settings affect a score"
+    "ru": "Интерактивный симулятор: как настройки резюме влияют на просмотры на hh.ru",
+    "en": "Interactive simulator: how résumé settings affect visibility on hh.ru"
   },
   "toy": {
-    "ru": "Измените видимость и сравните два пути. Поиск зависит от того, видит ли работодатель резюме. Отклик уже доставлен. Это упрощённая модель с условными коэффициентами.",
-    "en": "Change visibility to compare two paths. Discovery depends on employers seeing your résumé. A submitted application has already reached them. These are illustrative scores from a simplified model."
+    "ru": "Попробуйте выключить видимость резюме или свежесть за 42 дня — сразу видно, как обнуляется входящий поиск, даже если отклик доставлен. Учебная модель.",
+    "en": "Toggle résumé visibility or 42-day freshness to see how inbound employer search drops to zero even when direct applications still arrive. Illustrative model."
   },
   "preset_fintech": {
-    "ru": "Видимое",
-    "en": "Visible"
+    "ru": "Видимое резюме",
+    "en": "Public résumé"
   },
   "preset_hidden": {
     "ru": "Скрытое",
@@ -361,14 +557,14 @@
   },
   "preset_stale": {
     "ru": "Давно не обновлялось",
-    "en": "Stale"
+    "en": "Stale (>42d)"
   },
   "preset_cutoff": {
-    "ru": "Есть отсечка",
+    "ru": "Не пройден порог",
     "en": "Threshold missed"
   },
   "chk_visible": {
-    "ru": "Резюме видно всем",
+    "ru": "Резюме видно всем работодателям",
     "en": "Public résumé"
   },
   "chk_fresh": {
@@ -389,11 +585,11 @@
   },
   "chk_cutoff": {
     "ru": "Порог не пройден",
-    "en": "Failed a threshold"
+    "en": "Failed a hard threshold"
   },
   "slide_waves": {
     "ru": "Совпавшие этапы поиска",
-    "en": "Matching search stages"
+    "en": "Matching search waves"
   },
   "slide_dilution": {
     "ru": "Доля лишних навыков, %",
@@ -416,56 +612,56 @@
     "en": "Search"
   },
   "total": {
-    "ru": "Вместе",
+    "ru": "Итого",
     "en": "Combined"
   },
   "privacy": {
-    "ru": "Контроль данных",
-    "en": "Data controls"
+    "ru": "Контроль данных и доверие",
+    "en": "Privacy & verifiable trust"
   },
   "control": {
     "ru": "Что остаётся у вас",
-    "en": "What stays local"
+    "en": "What stays on your device"
   },
   "data": {
-    "ru": "В локальном режиме профиль, история и заметки хранятся на вашем устройстве. При подключении Telegram или облачной модели часть данных уходит выбранному сервису. Маскировка контактов снижает риск раскрытия.",
-    "en": "Local mode stores your profile, history and notes on your device. Telegram or a cloud model will receive data if you enable them. Contact masking reduces exposure."
+    "ru": "В браузерной проверке данные не покидают вкладку. В локальном режиме профиль, история и заметки хранятся только на вашем компьютере. Внешние модели и Telegram включаются только по вашему желанию.",
+    "en": "The browser checkup never leaves your tab. Local desktop mode keeps your profile, history, and notes strictly on your computer. Cloud LLMs and Telegram are strictly opt-in."
   },
   "limits": {
-    "ru": "Программа сверяет текст с вашими записями. Подлинность опыта проверяет работодатель. При тесте, CAPTCHA или внешней форме действие остаётся за вами.",
-    "en": "The app checks text against your records. Employers verify your experience. Tests, CAPTCHAs and external forms require your involvement."
+    "ru": "Программа сверяет текст с вашими записями и не выдумывает опыт. Тесты работодателей, CAPTCHA и внешние анкеты всегда остаются за человеком.",
+    "en": "The app checks text against your real records without fabricating skills. Employer tests, CAPTCHAs, and external forms always remain in human hands."
   },
   "limitslink": {
-    "ru": "Границы проекта",
+    "ru": "Честные границы проекта",
     "en": "Project limitations"
   },
   "verify": {
-    "ru": "Как перепроверить сборку",
-    "en": "Verify the build"
+    "ru": "Открытые доказательства для инженеров",
+    "en": "Open engineering proof"
   },
   "runs": {
-    "ru": "Запуски тестов и проверки",
-    "en": "Test runs and checks"
+    "ru": "Автоматические прогоны проверок",
+    "en": "Automated CI checks"
   },
   "tf": {
-    "ru": "Функции test_* в исходниках",
-    "en": "Source functions named test_*"
+    "ru": "Тестовых функций в коде",
+    "en": "Test functions in source"
   },
   "claims": {
-    "ru": "Утверждения с тестами",
+    "ru": "Проверяемых утверждений",
     "en": "Claims linked to tests"
   },
   "mcp": {
-    "ru": "Инструменты MCP для чтения",
+    "ru": "Read-only инструментов MCP",
     "en": "Read-only MCP tools"
   },
   "testnote": {
-    "ru": "В pytest одна функция может выполняться с несколькими наборами параметров. Число пройденных сценариев смотрите в Actions.",
-    "en": "A single test function can generate several cases. See Actions for executed totals."
+    "ru": "Одна тестовая функция может запускать несколько сценариев; полное число пройденных проверок открыто в GitHub Actions.",
+    "en": "A single test function can run multiple parameterized cases; full execution totals are public in GitHub Actions."
   },
   "manifest": {
-    "ru": "Сводка по учебным данным",
-    "en": "Sample data summary"
+    "ru": "Сводка сборки (JSON)",
+    "en": "Build evidence summary"
   },
   "package": {
     "ru": "пакет",
@@ -520,80 +716,12 @@
     "en": "Utility"
   },
   "stratcap": {
-    "ru": "Что меняется при разном числе откликов",
-    "en": "Changing the number of applications"
+    "ru": "Почему 15–20 адресных откликов работают лучше 200 слепых",
+    "en": "Why 15–20 targeted applications beat 200 blind ones"
   },
   "modelnote": {
     "ru": "Результаты симуляции зависят от выбранных параметров. В JSON можно проверить значения для каждой стратегии.",
-    "en": "These results depend on simulation settings. See the JSON for each strategy’s metrics."
-  },
-  "roles_cap": {
-    "ru": "Зачем такой подход",
-    "en": "Why this design"
-  },
-  "roles_title": {
-    "ru": "Прозрачность выгодна всем сторонам найма",
-    "en": "Honest evidence helps every side of hiring"
-  },
-  "roles_sub": {
-    "ru": "Вместо массовых автооткликов и шаблонных писем hh-agent связывает каждое утверждение с исходным опытом, защищает от токсичных объявлений и оставляет финальное решение за человеком.",
-    "en": "Instead of bulk auto-applies and generic filler, hh-agent ties every claim to source experience, flags toxic listings and keeps final approval with the human."
-  },
-  "role0_tag": {
-    "ru": "Соискатель",
-    "en": "Job seeker"
-  },
-  "role0_title": {
-    "ru": "Факты и офферы без хаоса",
-    "en": "Verified claims, clear offers"
-  },
-  "role0_body": {
-    "ru": "Сравнение резюме до замены, чистый расчёт НДФЛ 13–22%, календарь встреч без утечки заметок и отзыв одобрения до отправки.",
-    "en": "Diff résumés before replacing, compare net offers, track interviews without leaking private notes and revoke approvals before sending."
-  },
-  "role1_tag": {
-    "ru": "Без работы",
-    "en": "Between jobs"
-  },
-  "role1_title": {
-    "ru": "Ноль подписок и защита от выгорания",
-    "en": "Zero cost, burnout-safe pace"
-  },
-  "role1_body": {
-    "ru": "Работает полностью оффлайн без ключей LLM и API hh.ru. Отсекает вакансии ниже МРОТ и с признаками обмана; при пробеле просит уточнение вместо ложного 0/10.",
-    "en": "Runs fully offline without paid keys or hh.ru API access. Flags sub-minimum-wage or scam listings and asks for details instead of a false 0/10."
-  },
-  "role2_tag": {
-    "ru": "HR и бизнес",
-    "en": "HR & employers"
-  },
-  "role2_title": {
-    "ru": "Сигнал вместо спама",
-    "en": "Signal instead of spam"
-  },
-  "role2_body": {
-    "ru": "Никакой фабрикации навыков, паузы по холдингу работодателя, разделение участия и руководства, строгий запрет подсказок во время собеседования.",
-    "en": "No fabricated skills, employer-group cooldowns, clear distinction between participation and leadership, and no live interview cheating."
-  },
-  "role3_tag": {
-    "ru": "ИИ и MCP",
-    "en": "AI & MCP"
-  },
-  "role3_title": {
-    "ru": "ИИ советует — человек решает",
-    "en": "AI advises, human decides"
-  },
-  "role3_body": {
-    "ru": "Независимый нотариус OFF == ON, 24 строго read-only инструмента MCP (2025-11-25) без ПДн, журнал Merkle и проверяемые выпуски SLSA.",
-    "en": "Isolated OFF == ON notary, 24 strictly read-only Zero-PII MCP (2025-11-25) tools, Merkle audit trail and SLSA Provenance releases."
-  },
-  "plan_link": {
-    "ru": "Системный разбор и план SOTA 2026–2028",
-    "en": "7-perspective SOTA 2026–2028 plan (RU)"
-  },
-  "release_link": {
-    "ru": "Выпуск и SLSA Provenance",
-    "en": "Release & SLSA Provenance"
+    "en": "Simulation outputs depend on model assumptions; inspect the JSON for full per-strategy parameters."
   },
   "rel_label": {
     "ru": "Актуальный релиз и аттестация",
@@ -606,13 +734,5 @@
   "launch_arch_label": {
     "ru": "Архитектура запуска и Express",
     "en": "Launch architecture & Express (RU)"
-  },
-  "mode_work": {
-    "ru": "Рабочий режим + Antigravity и Codex",
-    "en": "Working mode + Antigravity & Codex"
-  },
-  "mode_demo": {
-    "ru": "Демо на учебных данных",
-    "en": "Demo with synthetic data"
   }
 }

@@ -4,74 +4,131 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>hh-agent v{{version}} — Экспресс-проверка вакансии в браузере (без сервера)</title>
-  <meta name="description" content="Мгновенная проверка вакансии hh.ru, навыков, НДФЛ 13–22%, красных флагов и письма прямо в браузере без отправки данных на сервер.">
+  <title>Проверка вакансии за 5 секунд — hh-agent v{{version}}</title>
+  <meta name="description" content="Бесплатная проверка вакансии hh.ru прямо в браузере: навыки, прогноз 3 папок ИИ, калькулятор НДФЛ 13–22%, красные флаги и проверка письма без отправки данных на сервер.">
   <link rel="canonical" href="{{site}}try.html">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <script defer src="try.js"></script>
 </head>
 <body>
-  <a class="skip" href="#main">К проверке</a>
-  <header class="wrap bar" id="top">
-    <a class="brand" href="index.html"><img width="34" height="34" src="assets/icon.svg" alt="">hh-agent</a>
-    <nav aria-label="Навигация">
-      <a href="index.html">Обзор</a>
-      <a href="en.html">English</a>
-      <a href="index.html#quickstart">Полная версия (Автопилот + MCP)</a>
-    </nav>
-    <div class="tools">
-      <a class="repo" href="{{repo}}">GitHub <span aria-hidden="true">↗</span></a>
-    </div>
-  </header>
+  <a class="skip" href="#main">К проверке вакансии</a>
+  <div class="topbar">
+    <header class="wrap bar" id="top">
+      <a class="brand" href="index.html"><img width="32" height="32" src="assets/icon.svg" alt="">hh-agent</a>
+      <nav aria-label="Навигация">
+        <a href="index.html">Главная</a>
+        <a href="index.html#how">Как работает</a>
+        <a href="index.html#quickstart">Версия на ПК</a>
+        <a href="en.html">English</a>
+      </nav>
+      <div class="tools">
+        <button id="theme" hidden aria-label="Переключить светлую и тёмную тему" aria-pressed="false">
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M12 3a9 9 0 0 1 0 18z"/></svg>
+        </button>
+        <a class="repo" href="{{repo}}">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </header>
+  </div>
 
-  <main id="main" class="wrap">
-    <section class="paper" aria-labelledby="try-title">
-      <div class="ribbon"><span class="eyebrow">100% в браузере · connect-src 'none'</span><span class="mono">v{{version}}</span></div>
-      <h1 id="try-title">Экспресс-разбор вакансии за 5 секунд</h1>
-      <p class="lead">Без установки, регистрации и сервера. Политика браузера <code class="mono">connect-src 'none'</code> технически запрещает сетевые запросы — текст вашего резюме и вакансии остаётся только в этой вкладке.</p>
+  <main id="main" class="wrap try-main">
+    <section class="try-hero" aria-labelledby="try-title">
+      <p class="eyebrow"><span class="dot"></span>100% в вашем браузере · connect-src 'none'</p>
+      <h1 id="try-title">Проверьте вакансию за 5 секунд</h1>
+      <p class="lead">Вставьте описание с hh.ru и краткий текст своего резюме — сразу увидите совпадение навыков, зарплату на руки (НДФЛ 13–22%), скрытые риски и черновик письма без штампов. Данные никуда не отправляются.</p>
+
+      <div class="preset-bar" role="group" aria-label="Готовые примеры для быстрой проверки">
+        <span class="preset-label">Попробовать готовый пример:</span>
+        <button type="button" class="btn chip-btn" id="preset-it">IT / Python-разработчик</button>
+        <button type="button" class="btn chip-btn" id="preset-pm">Менеджер / Аналитик</button>
+        <button type="button" class="btn chip-btn" id="preset-risk">Подозрительная вакансия</button>
+      </div>
+    </section>
+
+    <section aria-label="Ввод данных для проверки">
+      <div class="grid">
+        <div class="field-card">
+          <div class="field-head">
+            <label class="label" for="try-resume">1. Ваше резюме или список достижений</label>
+            <label class="file-pick" for="try-resume-file">Загрузить .txt / .md</label>
+            <input class="sr-only" id="try-resume-file" type="file" accept=".txt,.md,.json,text/plain">
+          </div>
+          <textarea id="try-resume" rows="9" placeholder="Вставьте резюме или 3–5 главных фактов вашего опыта. Например:
+• Руководил запуском CRM (Bitrix24) и аналитикой в Power BI
+• Python, FastAPI, PostgreSQL — сократил время ответа API на 40%"></textarea>
+          <p class="field-meta" id="cnt-resume">0 символов · хранится только в этой вкладке</p>
+        </div>
+
+        <div class="field-card">
+          <div class="field-head">
+            <label class="label" for="try-vacancy">2. Текст вакансии (скопируйте с hh.ru)</label>
+            <span class="field-meta" id="cnt-vacancy">0 символов</span>
+          </div>
+          <textarea id="try-vacancy" rows="9" placeholder="Скопируйте требования, обязанности и условия из объявления на hh.ru или из поста в Telegram..."></textarea>
+          <p class="field-meta">Поддерживаются IT, аналитика, менеджмент, маркетинг, продажи, HR, дизайн, 1С</p>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="field-card">
+          <div class="field-head">
+            <label class="label" for="try-gross">3. Калькулятор зарплаты (НДФЛ 13–22%)</label>
+            <span class="field-meta">НК РФ ст. 224 (2025–2026)</span>
+          </div>
+          <div class="salary-row">
+            <div>
+              <input id="try-gross" type="number" min="0" step="10000" value="250000" placeholder="Например, 250000">
+            </div>
+            <div>
+              <label class="sr-only" for="try-salary-mode">Режим расчёта зарплаты</label>
+              <select id="try-salary-mode">
+                <option value="gross">До вычета (gross) → на руки</option>
+                <option value="net">На руки (net) → до вычета</option>
+              </select>
+            </div>
+          </div>
+          <p class="field-meta" id="try-salary-live">Введите сумму — пересчёт обновится сразу</p>
+        </div>
+
+        <div class="field-card">
+          <div class="field-head">
+            <label class="label" for="try-letter">4. Черновик письма (необязательно)</label>
+            <span class="field-meta">Проверка на ИИ-штампы</span>
+          </div>
+          <textarea class="compact" id="try-letter" rows="3" placeholder="Вставьте своё сопроводительное письмо — проверим на шаблонные фразы. Если оставить пустым, соберём аккуратный шаблон по вашим фактам."></textarea>
+        </div>
+      </div>
 
       <div class="row">
-        <button type="button" class="btn primary" id="try-demo-btn">Заполнить учебный пример</button>
-        <button type="button" class="btn" id="try-run-btn">Разобрать сейчас</button>
-        <button type="button" class="btn" id="try-clear-btn">Очистить</button>
+        <button type="button" class="btn primary" id="try-run-btn">Разобрать вакансию сейчас</button>
+        <button type="button" class="btn" id="try-demo-btn">Показать учебный пример</button>
+        <button type="button" class="btn" id="try-clear-btn">Очистить поля</button>
       </div>
+    </section>
 
-      <div class="grid">
-        <div>
-          <label class="label" for="try-resume">Ваше резюме / ключевые факты опыта</label>
-          <textarea id="try-resume" rows="9" placeholder="Например: Python Backend, 4 года. Разработал сервис на FastAPI и PostgreSQL, настроил Docker и CI/CD..."></textarea>
-        </div>
-        <div>
-          <label class="label" for="try-vacancy">Текст вакансии (Ctrl+C с hh.ru)</label>
-          <textarea id="try-vacancy" rows="9" placeholder="Вставьте описание вакансии, требования и вилку зарплаты..."></textarea>
-        </div>
+    <section id="try-results" aria-live="polite" aria-label="Результат проверки">
+      <div class="paper-flat">
+        <p class="note">Выберите любой готовый пример выше или вставьте свой текст и нажмите <strong>«Разобрать вакансию сейчас»</strong> — результат появится мгновенно.</p>
       </div>
+    </section>
 
-      <div class="grid">
-        <div>
-          <label class="label" for="try-gross">Зарплата gross в месяц, ₽ (расчёт НДФЛ 13–22%)</label>
-          <input id="try-gross" type="number" min="0" step="10000" value="280000">
-        </div>
-        <div>
-          <label class="label" for="try-letter">Черновик письма (необязательно — проверка на ИИ-штампы)</label>
-          <textarea id="try-letter" rows="3" placeholder="Вставьте черновик сопроводительного письма для проверки Anti-Slop..."></textarea>
-        </div>
-      </div>
-
-      <div id="try-results" class="paper" aria-live="polite">
-        <p class="note">Нажмите «Заполнить учебный пример» или вставьте свои тексты и нажмите «Разобрать сейчас».</p>
-      </div>
-
-      <div class="paper">
-        <h2>Нужны Автопилот, экспорт DOCX, SQLite-история, Antigravity и Codex?</h2>
-        <p>Полная локальная или 24/7 HTTPS-версия работает на Python 3.12+ stdlib без подписок: <code class="mono">.\start.bat -ConnectAgents</code> (Windows), <code class="mono">./start.sh --connect-agents</code> (Linux/macOS) или личный HTTPS-сервер <code class="mono">deploy/deploy-vps.sh</code>.</p>
-        <div class="row">
-          <a class="btn primary" href="index.html#quickstart">Запустить полную версию</a>
-          <a class="btn" href="{{repo}}/releases/latest">Скачать релиз v{{version}} ↗</a>
-        </div>
+    <section class="try-upgrade" aria-labelledby="upgrade-title">
+      <p class="eyebrow">Нужно больше возможностей?</p>
+      <h2 id="upgrade-title">Полная версия на компьютере — бесплатно и без подписок</h2>
+      <p>Локальная панель умеет загружать резюме из <code class="mono">.docx</code>, адаптировать резюме под каждую вакансию, вести доску откликов и календарь встреч, тренировать ответы к собеседованию и подключать Antigravity / Codex CLI.</p>
+      <div class="row">
+        <a class="btn primary" href="index.html#quickstart">Как запустить за 20 секунд</a>
+        <a class="btn" href="{{repo}}/releases/latest">Скачать релиз v{{version}} ↗</a>
+        <a class="btn" href="index.html">Вернуться на главную</a>
       </div>
     </section>
   </main>
+
+  <footer class="wrap bar">
+    <a class="brand" href="index.html">hh-agent</a>
+    <span>v{{version}} · 100% локально в браузере · MIT</span>
+    <a href="{{repo}}/blob/main/LIMITS.md">Ограничения</a>
+    <a href="{{repo}}/blob/main/SECURITY.md">Безопасность</a>
+  </footer>
 </body>
 </html>

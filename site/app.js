@@ -71,12 +71,15 @@
   }
   if (navigator.clipboard?.writeText) {
     for (const button of document.querySelectorAll(".copy")) {
+      const defaultLabel = button.textContent;
       button.hidden = false;
       button.addEventListener("click", async () => {
         const feedback = byId("copy-status");
         try {
           await navigator.clipboard.writeText(button.parentElement.querySelector("code").textContent);
           feedback.textContent = en ? "Command copied" : "Команда скопирована";
+          button.textContent = en ? "Copied ✓" : "Скопировано ✓";
+          setTimeout(() => { button.textContent = defaultLabel; }, 1800);
         } catch {
           feedback.textContent = en ? "Select and copy the command manually." : "Выделите и скопируйте команду вручную.";
         }
