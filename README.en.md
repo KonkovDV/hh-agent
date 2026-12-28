@@ -6,6 +6,15 @@
 
 Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT license](LICENSE).
 
+## Who it is for and why it works
+
+- **Job seekers:** checks job requirements against concrete résumé records, flags conflicting dates before replacing a profile, compares offers (including progressive tax net pay), tracks interviews without leaking private notes, and lets you rehearse tough questions beforehand.
+- **People searching under pressure or between jobs:** runs fully offline on Python 3.12+ standard library with zero subscriptions, API keys, or hh.ru API dependency; flags sub-minimum-wage, wide-fork, scam, and stale listings; asks for clarification instead of showing a misleading `0/10` when criteria cannot be parsed.
+- **Recruiters and employers:** discourages spray-and-pray spam and generic AI filler, separates personal leadership from team participation, respects employer-group cooldowns, and prohibits live interview cheating or platform bypasses.
+- **Career coaches and AI agents (MCP):** exposes evidence-linked review cards and 24 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources.
+
+See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md).
+
 ## Quick start
 
 Run one of these commands from the repository root. The demo uses synthetic vacancies and requires no account, API access or language model.
@@ -88,4 +97,6 @@ Profile labels describe where claims came from. The software cannot establish wh
 
 The dashboard hosts 24 read-only MCP tools at `/mcp`. Only connect trusted clients. External language models and Telegram can transmit data outside your computer. Review the [configuration](config/config.example.toml) and [environment variables](.env.example) first.
 
-[Operations](docs/operations.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+Releases starting from `v1.7.0` are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
+
+[Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)

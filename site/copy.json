@@ -522,5 +522,81 @@
   "modelnote": {
     "ru": "Результаты симуляции зависят от выбранных параметров. В JSON можно проверить значения для каждой стратегии.",
     "en": "These results depend on simulation settings. See the JSON for each strategy’s metrics."
+  },
+  "roles_cap": {
+    "ru": "Зачем такой подход",
+    "en": "Why this design"
+  },
+  "roles_title": {
+    "ru": "Прозрачность выгодна всем сторонам найма",
+    "en": "Honest evidence helps every side of hiring"
+  },
+  "roles_sub": {
+    "ru": "Вместо массовых автооткликов и шаблонных писем hh-agent связывает каждое утверждение с исходным опытом, защищает от токсичных объявлений и оставляет финальное решение за человеком.",
+    "en": "Instead of bulk auto-applies and generic filler, hh-agent ties every claim to source experience, flags toxic listings and keeps final approval with the human."
+  },
+  "role0_tag": {
+    "ru": "Соискатель",
+    "en": "Job seeker"
+  },
+  "role0_title": {
+    "ru": "Факты и офферы без хаоса",
+    "en": "Verified claims, clear offers"
+  },
+  "role0_body": {
+    "ru": "Сравнение резюме до замены, чистый расчёт НДФЛ 13–22%, календарь встреч без утечки заметок и отзыв одобрения до отправки.",
+    "en": "Diff résumés before replacing, compare net offers, track interviews without leaking private notes and revoke approvals before sending."
+  },
+  "role1_tag": {
+    "ru": "Без работы",
+    "en": "Between jobs"
+  },
+  "role1_title": {
+    "ru": "Ноль подписок и защита от выгорания",
+    "en": "Zero cost, burnout-safe pace"
+  },
+  "role1_body": {
+    "ru": "Работает полностью оффлайн без ключей LLM и API hh.ru. Отсекает вакансии ниже МРОТ и с признаками обмана; при пробеле просит уточнение вместо ложного 0/10.",
+    "en": "Runs fully offline without paid keys or hh.ru API access. Flags sub-minimum-wage or scam listings and asks for details instead of a false 0/10."
+  },
+  "role2_tag": {
+    "ru": "HR и бизнес",
+    "en": "HR & employers"
+  },
+  "role2_title": {
+    "ru": "Сигнал вместо спама",
+    "en": "Signal instead of spam"
+  },
+  "role2_body": {
+    "ru": "Никакой фабрикации навыков, паузы по холдингу работодателя, разделение участия и руководства, строгий запрет подсказок во время собеседования.",
+    "en": "No fabricated skills, employer-group cooldowns, clear distinction between participation and leadership, and no live interview cheating."
+  },
+  "role3_tag": {
+    "ru": "ИИ и MCP",
+    "en": "AI & MCP"
+  },
+  "role3_title": {
+    "ru": "ИИ советует — человек решает",
+    "en": "AI advises, human decides"
+  },
+  "role3_body": {
+    "ru": "Независимый нотариус OFF == ON, 24 строго read-only инструмента MCP (2025-11-25) без ПДн, журнал Merkle и проверяемые выпуски SLSA.",
+    "en": "Isolated OFF == ON notary, 24 strictly read-only Zero-PII MCP (2025-11-25) tools, Merkle audit trail and SLSA Provenance releases."
+  },
+  "plan_link": {
+    "ru": "Системный разбор и план SOTA 2026–2028",
+    "en": "7-perspective SOTA 2026–2028 plan (RU)"
+  },
+  "release_link": {
+    "ru": "Выпуск и SLSA Provenance",
+    "en": "Release & SLSA Provenance"
+  },
+  "rel_label": {
+    "ru": "Актуальный релиз и аттестация",
+    "en": "Current release & attestation"
+  },
+  "plan_label": {
+    "ru": "Стратегия и план развития",
+    "en": "Strategy & roadmap"
   }
 }

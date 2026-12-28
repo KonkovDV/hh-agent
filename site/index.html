@@ -88,6 +88,21 @@
       <div><span class="mono">02 /</span><h2>{{step02}}</h2><p>{{about02}}</p></div>
       <div><span class="mono">03 /</span><h2>{{step03}}</h2><p>{{about03}}</p></div>
     </section>
+    <section class="wrap block" id="perspectives">
+      <p class="eyebrow">{{roles_cap}}</p>
+      <h2>{{roles_title}}</h2>
+      <p class="sub">{{roles_sub}}</p>
+      <div class="roles">
+        <article class="role-card"><span class="mono">01 · {{role0_tag}}</span><h3>{{role0_title}}</h3><p>{{role0_body}}</p></article>
+        <article class="role-card"><span class="mono">02 · {{role1_tag}}</span><h3>{{role1_title}}</h3><p>{{role1_body}}</p></article>
+        <article class="role-card"><span class="mono">03 · {{role2_tag}}</span><h3>{{role2_title}}</h3><p>{{role2_body}}</p></article>
+        <article class="role-card"><span class="mono">04 · {{role3_tag}}</span><h3>{{role3_title}}</h3><p>{{role3_body}}</p></article>
+      </div>
+      <div class="row">
+        <a class="btn" href="{{repo}}/blob/main/docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md">{{plan_link}} ↗</a>
+        <a href="{{repo}}/releases/tag/v{{version}}">{{release_link}} v{{version}} ↗</a>
+      </div>
+    </section>
     <section class="training" id="interview">
       <div class="wrap duo">
         <div><p class="eyebrow">{{trainer}}</p>
@@ -234,6 +249,8 @@
         <a href="{{repo}}/blob/main/CLAIMS_REGISTRY.md"><span>{{claims}}</span>{{claims_count}} ↗</a>
         <a href="{{repo}}/blob/main/docs/12_MCP_AGENT_INTEGRATION.md"><span>{{mcp}}</span>{{mcp_tools_count}} ↗</a>
         <p class="small">{{testnote}}</p>
+        <a href="{{repo}}/releases/tag/v{{version}}"><span>{{rel_label}}</span>v{{version}} · SLSA ↗</a>
+        <a href="{{repo}}/blob/main/docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md"><span>{{plan_label}}</span>2026–2028 ↗</a>
         <a href="evidence-summary.json"><span>{{manifest}}</span>JSON ↗</a>
       </div>
     </section>
