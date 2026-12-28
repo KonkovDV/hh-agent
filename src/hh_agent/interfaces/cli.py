@@ -15,6 +15,7 @@ from pathlib import Path
 
 from hh_agent import __version__
 from hh_agent.application.ats_templates import (
+    build_application_submission_bundle,
     export_adapted_resume_docx,
     export_adapted_resume_json_resume,
     export_adapted_resume_latex,
@@ -55,7 +56,7 @@ from hh_agent.application.radar_tools import (
     TelegramVacancyParser,
     VacancyRedFlagDetector,
 )
-from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
+from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem, SandboxMetrics
 from hh_agent.application.scheduler import CycleRunner
@@ -73,6 +74,7 @@ from hh_agent.domain.models import (
     parse_iso_dt,
     utc_now,
 )
+from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup
 from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource, OfficialHHApiClient
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import (
@@ -105,6 +107,7 @@ from hh_agent.safety import (
     ChallengeCooldown,
     CircuitBreaker,
     MandateAuthority,
+    NotaryViolation,
     PacingController,
     PacingProfile,
     RollingDailyLimiter,
@@ -1148,6 +1151,7 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
         return 1
     scope_list = args.contact_scope.split(",") if args.contact_scope is not None else None
     pkg = ZeroFabricationResumeAdapter().adapt(target, profile, now=ref_now, contact_channels=scope_list)
+    gap_diff = compute_keyword_gap_diff(target, profile, now=ref_now)
     if args.out_html:
         out = Path(args.out_html)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1187,6 +1191,7 @@ def _cmd_adapt_resume(args: argparse.Namespace) -> int:
             "truth_grounded": pkg.truth_grounded,
             "ungrounded_rejected": list(pkg.ungrounded_rejected),
             "prioritized_skills": list(pkg.prioritized_skills),
+            "keyword_gap_diff": gap_diff,
             "ats_score": {
                 "total_score_10": pkg.ats_score.total_score_10,
                 "keyword_coverage_10": pkg.ats_score.keyword_coverage_10,
@@ -1218,6 +1223,114 @@ def _cmd_rollback_profile(args: argparse.Namespace) -> int:
     result = rollback_profile_snapshot(args.profile, args.snapshot_id)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
+
+
+def _cmd_backup(args: argparse.Namespace) -> int:
+    result = export_workspace_backup(args.db, args.out, profile_path=args.profile)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    result = restore_workspace_backup(args.file, args.db, profile_path=args.profile)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_export_bundle(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    scope_list = args.contact_scope.split(",") if args.contact_scope is not None else None
+    with SQLiteStateRepository(args.db) as repo:
+        vac = repo.get_vacancy(args.vacancy_id)
+        rec = repo.get_application(args.vacancy_id)
+    if vac is None or rec is None:
+        print(f"Карточка отклика {args.vacancy_id} не найдена в {args.db}", file=sys.stderr)
+        return 1
+    zip_bytes, manifest = build_application_submission_bundle(
+        rec, vac, profile, contact_channels=scope_list,
+    )
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(zip_bytes)
+    print(json.dumps({"out_zip": str(out.resolve()), "manifest": manifest}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_readiness(args: argparse.Namespace) -> int:
+    """Единая Go/No-Go проверка готовности локального контура к запуску (Zero-PII JSON)."""
+    policy = load_policy(args.policy)
+    settings = load_runtime_settings(args.policy)
+    profile = load_candidate_profile(args.profile)
+    findings = UnifiedProfileAuditor().audit(profile)
+    blockers: list[str] = []
+    if not profile.resume_slots:
+        blockers.append("PROFILE_HAS_NO_SLOTS")
+    if not policy.pause_on_test or not policy.pause_on_external_url:
+        blockers.append("SAFETY_PAUSES_DISABLED")
+    if policy.enable_real_apply and policy.auto_apply_enabled:
+        blockers.append("DUAL_GUARD_AUTO_APPLY_ARMED")
+
+    db_status: dict[str, object] = {"exists": False}
+    if args.db and Path(args.db).is_file():
+        with SQLiteStateRepository(args.db) as repo:
+            chain_ok, chain_cnt, _ = repo.verify_audit_chain()
+            cons_ok, mismatches = repo.verify_state_event_consistency()
+            merkle_hex, tree_size = repo.get_audit_merkle_root()
+        db_status = {
+            "exists": True,
+            "audit_chain_ok": chain_ok,
+            "audit_events": chain_cnt if chain_ok else None,
+            "state_event_consistency_ok": cons_ok,
+            "mismatches": mismatches,
+            "merkle_root_sha256": merkle_hex,
+            "merkle_tree_size": tree_size,
+        }
+        if not chain_ok:
+            blockers.append("AUDIT_CHAIN_CORRUPTED")
+        if not cons_ok:
+            blockers.append("STATE_EVENT_SPLIT_BRAIN")
+
+    # Быстрая самопроверка инварианта нотариуса OFF == ON (даже при severity="error", advisory=True)
+    probe = NotaryViolation(
+        code="READINESS_ADVISORY",
+        severity="error",
+        target_id="self_check",
+        message="advisory probe",
+        suggested_relaxation="",
+        advisory=True,
+    )
+    verdict_off = verify_application_package([], policy, advisory_notes=())
+    verdict_on = verify_application_package([], policy, advisory_notes=(probe,))
+    notary_ok = verdict_off.outcome == verdict_on.outcome and verdict_off.passed == verdict_on.passed
+    if not notary_ok:
+        blockers.append("NOTARY_OFF_EQUALS_ON_VIOLATED")
+
+    payload = {
+        "version": __version__,
+        "ready": not blockers,
+        "blockers": blockers,
+        "policy": {
+            "mode": policy.mode.value,
+            "enable_real_apply": policy.enable_real_apply,
+            "auto_apply_enabled": policy.auto_apply_enabled,
+            "pause_on_test": policy.pause_on_test,
+            "pause_on_external_url": policy.pause_on_external_url,
+            "ru_cloud_only": policy.ru_cloud_only,
+        },
+        "profile": {
+            "slots_count": len(profile.resume_slots),
+            "facts_count": len(profile.evidence_facts),
+            "snapshots_count": len(list_profile_snapshots(args.profile)),
+            "audit_findings": len(findings),
+            "audit_codes": [f.code for f in findings],
+        },
+        "llm_configured": settings.llm_explicitly_configured,
+        "llm_model": settings.llm_model,
+        "notary_off_equals_on": notary_ok,
+        "db": db_status,
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if not blockers else 1
 
 
 def _cmd_prep_interview(args: argparse.Namespace) -> int:
@@ -1851,6 +1964,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_rb.add_argument("--profile", default=LOCAL_PROFILE_PATH)
     p_rb.add_argument("--snapshot-id", required=True)
     p_rb.set_defaults(func=_cmd_rollback_profile)
+
+    p_bk = sub.add_parser("backup", help="Создать проверенный WAL-safe ZIP бэкап базы SQLite и профиля")
+    p_bk.add_argument("--db", default=DEFAULT_DB_PATH)
+    p_bk.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_bk.add_argument("--out", default="outputs/hh_agent_backup.zip")
+    p_bk.set_defaults(func=_cmd_backup)
+
+    p_rs = sub.add_parser("restore", help="Проверить SHA-256/Merkle и атомарно восстановить базу и профиль из ZIP")
+    p_rs.add_argument("--file", required=True)
+    p_rs.add_argument("--db", default=DEFAULT_DB_PATH)
+    p_rs.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_rs.set_defaults(func=_cmd_restore)
+
+    p_bnd = sub.add_parser("export-bundle", help="Выгрузить синхронизированный пакет отклика (DOCX+HTML+JSON+письмо+manifest)")
+    p_bnd.add_argument("--vacancy-id", required=True)
+    p_bnd.add_argument("--db", default=DEFAULT_DB_PATH)
+    p_bnd.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_bnd.add_argument("--contact-scope", help="Подмножество каналов: email,telegram,phone,github")
+    p_bnd.add_argument("--out", default="outputs/application_bundle.zip")
+    p_bnd.set_defaults(func=_cmd_export_bundle)
+
+    p_rdy = sub.add_parser("readiness", help="Единая Go/No-Go проверка готовности контура к запуску (Zero-PII JSON)")
+    p_rdy.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_rdy.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_rdy.add_argument("--db", default=DEFAULT_DB_PATH)
+    p_rdy.set_defaults(func=_cmd_readiness)
 
     p_prep = sub.add_parser("prep-interview", help="Пакет подготовки к собеседованию: Topic Map, STAR, мок-вопросы, ЗП («Предсобес»)")
     p_prep.add_argument("--vacancy-id", required=True)

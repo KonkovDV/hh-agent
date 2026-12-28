@@ -7,6 +7,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from hh_agent.domain.models import (
     CandidateProfile,
@@ -20,13 +21,17 @@ from hh_agent.domain.profile_rules import has_multi_role_title
 from .cover_letter import AI_SLOP_PHRASES
 from .market_intelligence import select_contact_scope
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE
+from .nlp_guard import extract_positive_tech_terms
 from .requirements import extract_requirements
 from .scoring import (
     KNOWN_TECH_TERMS,
+    SYNONYM_MAP,
+    TECH_TOKEN_RE,
     ResumeSlotSelector,
     canonicalize_skill_phrase,
     tokenize_tech,
 )
+from .skill_graph import SKILL_IMPLIES
 
 _METRIC_RE = re.compile(r"(?:\b\d+(?:[.,]\d+)?\s*(?:%|мс|ms|сек|s|ч|дн|раз|x|х|млн|тыс|k|р\b|₽|\+)|\b\d{2,}\b)", re.IGNORECASE)
 _BUREAUCRATESE: tuple[str, ...] = (
@@ -333,3 +338,70 @@ class ZeroFabricationResumeAdapter:
             f"<h2>Опыт работы</h2><ul>{''.join(items)}</ul>"
             "</body></html>\n"
         )
+
+
+def compute_keyword_gap_diff(
+    vacancy: Vacancy,
+    profile: CandidateProfile,
+    *,
+    slot: ResumeSlot | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """3-корзинный разбор ключевых слов (exact / transferable via SKILL_IMPLIES / genuine gaps) + title alignment."""
+    chosen = slot or ResumeSlotSelector().select(vacancy, profile, now=now).selected_slot
+    reqs = extract_requirements(vacancy)
+    vac_terms: set[str] = set()
+    for req in reqs:
+        vac_terms.update(req.required_skills)
+    if not vac_terms:
+        vac_terms = extract_positive_tech_terms(
+            f"{vacancy.title}\n{' '.join(vacancy.key_skills)}\n{vacancy.description}",
+            KNOWN_TECH_TERMS,
+            SYNONYM_MAP,
+        )
+
+    facts = profile.facts_for_slot(chosen)
+    cand_terms: set[str] = set()
+    for sk in chosen.key_skills:
+        cand_terms.update(extract_positive_tech_terms(sk, KNOWN_TECH_TERMS, SYNONYM_MAP))
+    for fact in facts:
+        for sk in fact.skills:
+            cand_terms.update(extract_positive_tech_terms(sk, KNOWN_TECH_TERMS, SYNONYM_MAP))
+        cand_terms.update(extract_positive_tech_terms(fact.exact_claim, KNOWN_TECH_TERMS, SYNONYM_MAP))
+
+    exact: list[str] = []
+    transferable: list[dict[str, Any]] = []
+    genuine_gaps: list[str] = []
+    for term in sorted(vac_terms):
+        if term in cand_terms:
+            exact.append(term)
+            continue
+        best_via: str | None = None
+        best_weight = 0.0
+        for owned in sorted(cand_terms):
+            weight = SKILL_IMPLIES.get(owned, {}).get(term, 0.0)
+            if weight > best_weight:
+                best_weight = weight
+                best_via = owned
+        if best_via is not None and best_weight >= 0.45:
+            transferable.append({"skill": term, "via": best_via, "weight": round(best_weight, 2)})
+        else:
+            genuine_gaps.append(term)
+
+    vac_title_tokens = set(TECH_TOKEN_RE.findall(vacancy.title.casefold().replace("-", " ")))
+    slot_title_tokens = set(TECH_TOKEN_RE.findall(chosen.title.casefold().replace("-", " ")))
+    matched_title = sorted(vac_title_tokens & slot_title_tokens)
+    missing_title = sorted(vac_title_tokens - slot_title_tokens)
+    title_ratio = round(len(matched_title) / len(vac_title_tokens), 3) if vac_title_tokens else 0.0
+
+    return {
+        "base_resume_id": chosen.resume_id,
+        "exact_matches": exact,
+        "transferable_implied": transferable,
+        "genuine_gaps": genuine_gaps,
+        "title_alignment": {
+            "ratio": title_ratio,
+            "matched_terms": matched_title,
+            "missing_terms": missing_title,
+        },
+    }

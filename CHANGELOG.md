@@ -1,5 +1,12 @@
 # История изменений
 
+## [1.9.0] — 2026-12-29
+
+- **Портативный WAL-safe бэкап и верифицированное восстановление (`backup.py`, практики Reactive Resume / JobOps):** добавлены `export_workspace_backup()` / `restore_workspace_backup()`, CLI `backup` / `restore` и Web `GET /api/workspace/backup` с онлайн-копированием SQLite Backup API, манифестом SHA-256, сверкой корня Меркла и защитой от Zip-Slip (`C-140`).
+- **Синхронизированный пакет отклика (`E1`, практики `AienTech/dossier`):** `build_application_submission_bundle()`, CLI `export-bundle` и Web `GET /api/applications/{id}/bundle?channels=...` собирают в один ZIP-пакет `resume.docx`, `resume.html`, `resume.json`, `cover_letter.txt` и `bundle_manifest.json` с общими `review_revision`/`approval_revision`, SHA-256 и fail-closed отказом (`409`) при изменении профиля (`C-141`).
+- **3-корзинный Keyword Gap Diff и `title_alignment` (практики `Resume-Matcher` / `OpenResume`):** `compute_keyword_gap_diff()` разделяет точные совпадения, переносимые навыки через граф `SKILL_IMPLIES` и реальные пробелы плюс совпадение заголовка роли; выводится в `adapt-resume` и Web `/api/ats-preview` (`C-142`).
+- **Единая Go/No-Go проверка запуска `hh-agent readiness` и обновление Web UI:** добавлена Zero-PII самопроверка перед запуском (guard-флаги, аудит профиля, целостность SQLite/Merkle, нотариус `OFF == ON`), а в веб-панель добавлены кнопки скачивания `.docx`, `.zip`-бэкапа и выбор режима `calm_pace` (`C-143`); версия синхронизирована в 4 точках на `1.9.0`, реестр расширен до `C-143`.
+
 ## [1.8.0] — 2026-12-29
 
 - **Одноколоночный экспорт `.docx` на чистом stdlib (`E2`):** `export_adapted_resume_docx()`, CLI `adapt-resume --out-docx` и Web `GET /api/resume-docx/<id>?channels=...` создают детерминированный OOXML-файл с поддержкой кириллицы, XML-экранированием и строгой фильтрацией выбранных контактов (`C-136`).

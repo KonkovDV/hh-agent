@@ -97,6 +97,6 @@ Profile labels describe where claims came from. The software cannot establish wh
 
 The dashboard hosts 24 read-only MCP tools at `/mcp`. Only connect trusted clients. External language models and Telegram can transmit data outside your computer. Review the [configuration](config/config.example.toml) and [environment variables](.env.example) first.
 
-Releases starting from `v1.7.0` (latest: `v1.8.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
+Releases starting from `v1.7.0` (latest: `v1.9.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
 
 [Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)

@@ -142,7 +142,18 @@ hh-agent redraft --vacancy-id VACANCY_ID --db outputs/hh_agent.db --policy confi
 hh-agent adapt-resume --vacancy-id osint_fintech_fresh --contact-scope email --out-html outputs/cv.html --out-tex outputs/cv.tex --out-json-resume outputs/cv.json --out-docx outputs/cv.docx
 ```
 
-Пример использует вымышленный профиль. Для своих данных укажите `--profile` и `--vacancies`. В API параметр `?channels=email` работает для HTML, LaTeX, JSON и одноколоночного DOCX (`GET /api/resume-docx/{id}?channels=email`). Пустое значение `?channels=` скрывает все каналы. Выбор не меняет имя, город или произвольный текст в описании опыта. Для бережного дневного ритма без выгорания доступен режим `hh-agent plan-day --regime calm_pace` (до 5 вакансий и `<= 45` минут ревью, с блокировкой вакансий ниже МРОТ и с оплатой от кандидата).
+Пример использует вымышленный профиль. Для своих данных укажите `--profile` и `--vacancies`. В API параметр `?channels=email` работает для HTML, LaTeX, JSON, одноколоночного DOCX (`GET /api/resume-docx/{id}?channels=email`) и синхронизированного пакета отклика (`GET /api/applications/{id}/bundle?channels=email`). Пустое значение `?channels=` скрывает все каналы. Выбор не меняет имя, город или произвольный текст в описании опыта. Для бережного дневного ритма без выгорания доступен режим `hh-agent plan-day --regime calm_pace` (до 5 вакансий и `<= 45` минут ревью, с блокировкой вакансий ниже МРОТ и с оплатой от кандидата).
+
+### Резервное копирование, пакет отклика и проверка готовности
+
+```bash
+hh-agent readiness --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
+hh-agent export-bundle --vacancy-id VACANCY_ID --db outputs/hh_agent.db --profile data/private/candidate_profile.json --contact-scope email --out outputs/bundle.zip
+hh-agent backup --db outputs/hh_agent.db --profile data/private/candidate_profile.json --out outputs/hh_agent_backup.zip
+hh-agent restore --file outputs/hh_agent_backup.zip --db outputs/hh_agent.db --profile data/private/candidate_profile.json
+```
+
+В веб-панели выгрузка проверенного WAL-safe архива доступна через кнопку **Скачать бэкап (.zip)** (`GET /api/workspace/backup`). При восстановлении сверяются SHA-256 всех файлов, корень дерева Меркла и отсутствие недопустимых путей (Zip-Slip).
 
 ## Docker Compose
 

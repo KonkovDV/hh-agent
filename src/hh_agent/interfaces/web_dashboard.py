@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from hh_agent import __version__
 from hh_agent.application.ats_templates import (
+    build_application_submission_bundle,
     export_adapted_resume_docx,
     export_adapted_resume_json_resume,
     export_adapted_resume_latex,
@@ -59,7 +60,7 @@ from hh_agent.application.radar_tools import (
     TelegramVacancyParser,
     VacancyRedFlagDetector,
 )
-from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
+from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.search_lab import compare_search
 from hh_agent.application.search_review import calendar_entry, compare_stages, mark_overlaps, meeting_values
@@ -83,6 +84,7 @@ from hh_agent.domain.models import (
     utc_now,
 )
 from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateMachine
+from hh_agent.infrastructure.backup import export_workspace_backup
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
 from hh_agent.infrastructure.interview import saved_interview
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_vacancies
@@ -949,6 +951,10 @@ _DASHBOARD_JS: Final = """(() => {
     const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
     if (vid) openProtectedBlob(resumeUrl("json", vid), "resume_" + vid + ".json", true);
   });
+  document.getElementById("btn-dl-docx").addEventListener("click", () => {
+    const vid = document.getElementById("twin-vac-id").value.trim() || document.getElementById("twin-vac-select").value;
+    if (vid) openProtectedBlob(resumeUrl("docx", vid), "resume_" + vid + ".docx", true);
+  });
 
   document.getElementById("btn-run-prep").addEventListener("click", () => {
     const vid = document.getElementById("prep-vac-id").value.trim() || document.getElementById("prep-vac-select").value;
@@ -1082,6 +1088,7 @@ _DASHBOARD_JS: Final = """(() => {
 
   document.getElementById("btn-export-csv").addEventListener("click", () => openProtectedBlob("/api/export/csv", "hh_agent_funnel.csv", true));
   document.getElementById("btn-export-sarif").addEventListener("click", () => openProtectedBlob("/api/export/sarif", "hh_agent_audit.sarif.json", true));
+  document.getElementById("btn-export-backup").addEventListener("click", () => openProtectedBlob("/api/workspace/backup", "hh_agent_backup.zip", true));
 
   refresh();
 })();
@@ -1153,6 +1160,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<button type="button" id="btn-career-gap">Недостающие навыки</button></div></div>'
         '<div><label for="plan-regime">Режим портфеля</label>'
         '<select id="plan-regime"><option value="core_precision">core_precision (10–25/день)</option>'
+        '<option value="calm_pace">calm_pace (Спокойный темп: <=5/день, <=45 мин)</option>'
         '<option value="niche_sniper">niche_sniper (2–6/день)</option>'
         '<option value="cold_start_explore">cold_start_explore (20–45/день)</option>'
         '<option value="passive_upgrade">passive_upgrade</option></select></div>'
@@ -1206,6 +1214,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<select id="resume-contacts"><option value="email">Только почта</option><option value="">Без контактов</option>'
         '<option value="email,phone">Почта и телефон</option><option value="email,phone,telegram">Все контакты</option></select>'
         '<div class="row"><button type="button" id="btn-open-ats">Открыть HTML</button>'
+        '<button type="button" id="btn-dl-docx">Скачать DOCX (.docx)</button>'
         '<button type="button" id="btn-dl-tex">Скачать LaTeX (.tex)</button>'
         '<button type="button" id="btn-dl-jr">Скачать JSON Resume</button></div></div>'
         '<div id="resume-evidence" aria-live="polite"></div>'
@@ -1235,7 +1244,8 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div id="imp-out" class="mb" aria-live="polite"></div>'
         '<div class="row"><button type="button" class="primary" id="btn-import-profile" disabled>Заменить профиль</button>'
         '<button type="button" id="btn-export-csv">Скачать безопасный CSV</button>'
-        '<button type="button" id="btn-export-sarif">Скачать SARIF 2.1.0</button></div>'
+        '<button type="button" id="btn-export-sarif">Скачать SARIF 2.1.0</button>'
+        '<button type="button" id="btn-export-backup">Скачать бэкап (.zip)</button></div>'
         '</div>'
         '<div class="card mb"><h3>Проверка маскировки контактов</h3>'
         '<label for="pp-text">Текст перед отправкой во внешнюю модель</label>'
@@ -1779,6 +1789,53 @@ def _make_handler(
                     },
                 )
                 return
+            if path == "/api/workspace/backup":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                with runtime.lock, tempfile.TemporaryDirectory(prefix="hh-web-bk-") as tmp_dir:
+                    out_zip = Path(tmp_dir) / "hh_agent_backup.zip"
+                    export_workspace_backup(runtime.db_path, out_zip, profile_path=runtime.profile_path)
+                    zip_bytes = out_zip.read_bytes()
+                self._send_bytes(
+                    200,
+                    zip_bytes,
+                    "application/zip",
+                    {
+                        "Content-Disposition": 'attachment; filename="hh_agent_backup.zip"',
+                        "Cache-Control": "no-store",
+                    },
+                )
+                return
+            bundle_m = re.fullmatch(r"/api/applications/(.+)/bundle", path)
+            if bundle_m:
+                if not self._check_origin() or not self._check_auth():
+                    return
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                channels = params["channels"][0].split(",") if "channels" in params else None
+                vid = unquote(bundle_m[1]).strip()
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    vac = repo.get_vacancy(vid)
+                    rec = repo.get_application(vid)
+                    profile = runtime.profile
+                if vac is None or rec is None:
+                    self._send_json(404, {"error": f"Application not found: {vid}"})
+                    return
+                try:
+                    zip_bytes, _ = build_application_submission_bundle(rec, vac, profile, contact_channels=channels)
+                except DraftChangedError as exc:
+                    self._send_json(409, {"error": str(exc)})
+                    return
+                filename = f"bundle_{safe_slug(vid, 'id')}.zip"
+                self._send_bytes(
+                    200,
+                    zip_bytes,
+                    "application/zip",
+                    {
+                        "Content-Disposition": f'attachment; filename="{filename}"',
+                        "Cache-Control": "no-store",
+                    },
+                )
+                return
             if path == "/api/profile/snapshots":
                 if not self._check_origin() or not self._check_auth():
                     return
@@ -2288,6 +2345,7 @@ def _make_handler(
                         return
                     twin = HH8ReaderDigitalTwin(runtime.policy).evaluate(vac, runtime.profile)
                     ats = ZeroFabricationResumeAdapter().adapt(vac, runtime.profile)
+                    gap_diff = compute_keyword_gap_diff(vac, runtime.profile)
                     llm = build_llm_provider(runtime.policy, runtime.settings, provider_mode=runtime.llm_mode)
                     prep = InterviewPrepEngine(llm).build_prep_pack(vac, runtime.profile)
                     self._send_json(
@@ -2296,6 +2354,7 @@ def _make_handler(
                             "vacancy_id": vid,
                             "hh_twin": dataclasses.asdict(twin),
                             "ats_score": dataclasses.asdict(ats.ats_score),
+                            "keyword_gap_diff": gap_diff,
                             "truth_grounded": ats.truth_grounded,
                             "evidence": ats.tailored_bullets,
                             "interview_topics": len(prep.topic_map),

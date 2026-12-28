@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import zipfile
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
-from hh_agent.domain.models import CandidateProfile
+from hh_agent.domain.errors import DraftChangedError
+from hh_agent.domain.models import ApplicationRecord, CandidateProfile, Vacancy
 
+from .draft_review import approval_revision, review_draft
 from .market_intelligence import select_contact_scope
 from .pii import ANONYMIZATION_DISCLAIMER, PIIRedactor
-from .resume_adapter import AdaptedResumePackage
+from .resume_adapter import AdaptedResumePackage, ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 
 _LATEX_MAP: dict[str, str] = {
     "\\": r"\textbackslash{}",
@@ -226,6 +231,80 @@ def export_adapted_resume_docx(
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, xml_body.encode("utf-8"))
     return buf.getvalue()
+
+
+def build_application_submission_bundle(
+    record: ApplicationRecord,
+    vacancy: Vacancy,
+    profile: CandidateProfile,
+    *,
+    contact_channels: Sequence[str] | None = None,
+    now: datetime | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """Собирает синхронизированный пакет отклика (DOCX + HTML + JSON Resume + письмо + manifest.json)."""
+    rev = review_draft(record, profile)
+    if rev.get("status") != "ready" or not record.cover_letter or not record.resume_id:
+        raise DraftChangedError(
+            f"Нельзя собрать пакет отклика: требуется актуальный проверенный черновик (status={rev.get('status')})"
+        )
+    slot = profile.get_slot(record.resume_id)
+    pkg = ZeroFabricationResumeAdapter().adapt(
+        vacancy, profile, slot=slot, now=now, contact_channels=contact_channels,
+    )
+    gap_diff = compute_keyword_gap_diff(vacancy, profile, slot=slot, now=now)
+    scoped = select_contact_scope(profile, contact_channels)
+
+    docx_bytes = export_adapted_resume_docx(pkg, profile, contact_channels=contact_channels)
+    html_bytes = pkg.single_column_html.encode("utf-8")
+    jr_bytes = (
+        json.dumps(
+            export_adapted_resume_json_resume(pkg, profile, contact_channels=contact_channels),
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n"
+    ).encode("utf-8")
+    letter_bytes = (record.cover_letter.rstrip() + "\n").encode("utf-8")
+
+    letter_fact_ids = [str(item["fact_id"]) for item in rev.get("evidence", [])]
+    resume_fact_ids = [str(b["fact_id"]) for b in pkg.tailored_bullets]
+    files: list[tuple[str, bytes]] = [
+        ("resume.docx", docx_bytes),
+        ("resume.html", html_bytes),
+        ("resume.json", jr_bytes),
+        ("cover_letter.txt", letter_bytes),
+    ]
+    manifest: dict[str, Any] = {
+        "format": "hh-agent-submission-bundle-v1",
+        "vacancy_id": vacancy.vacancy_id,
+        "resume_id": record.resume_id,
+        "state": record.state.value,
+        "review_revision": rev["revision"],
+        "approval_revision": approval_revision(record),
+        "truth_grounded": pkg.truth_grounded,
+        "letter_fact_ids": letter_fact_ids,
+        "resume_fact_ids": resume_fact_ids,
+        "shared_fact_ids": sorted(set(letter_fact_ids) & set(resume_fact_ids)),
+        "all_letter_facts_in_resume": set(letter_fact_ids).issubset(set(resume_fact_ids)),
+        "contact_scope": {
+            "shared_channels": scoped["shared_channels"],
+            "omitted_channels": scoped["omitted_channels"],
+        },
+        "keyword_gap_diff": gap_diff,
+        "files": {
+            name: {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+            for name, data in files
+        },
+    }
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in [("bundle_manifest.json", manifest_bytes), *files]:
+            info = zipfile.ZipInfo(filename=name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, data)
+    return buf.getvalue(), manifest
 
 
 def preview_llm_payload(

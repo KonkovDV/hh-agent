@@ -317,6 +317,6 @@ def test_sandbox_prereg_stats_and_mcp_stdio() -> None:
     registry.serve_stdio(stdin=io.StringIO(reqs), stdout=out)
     responses = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
     assert len(responses) == 3
-    assert responses[0]["result"]["serverInfo"]["version"] == "1.8.0"
+    assert responses[0]["result"]["serverInfo"]["version"] == "1.9.0"
     assert len(responses[1]["result"]["tools"]) == 24
     assert responses[2]["result"]["isError"] is False
