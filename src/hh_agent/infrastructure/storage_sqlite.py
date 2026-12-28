@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from hh_agent.application.pii import PIIRedactor
-from hh_agent.domain.errors import AuditChainTamperedError
+from hh_agent.domain.errors import AuditChainTamperedError, DraftChangedError
 from hh_agent.domain.models import (
     ApplicationRecord,
     ApplicationState,
@@ -64,6 +64,16 @@ CREATE TABLE IF NOT EXISTS vacancy_versions (
     changed_fields TEXT NOT NULL,
     PRIMARY KEY (vacancy_id, version)
 );
+
+CREATE TABLE IF NOT EXISTS interview_meetings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid TEXT NOT NULL UNIQUE,
+    vacancy_id TEXT NOT NULL REFERENCES vacancies(vacancy_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL DEFAULT 1,
+    start TEXT NOT NULL,
+    details TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meetings_start ON interview_meetings(start);
 
 CREATE TABLE IF NOT EXISTS applications (
     vacancy_id TEXT PRIMARY KEY REFERENCES vacancies(vacancy_id) ON DELETE CASCADE,
@@ -449,6 +459,40 @@ class SQLiteStateRepository:
             }
         return replace(vacancy_from_dict(payload), reviewed_requirement=payload.get("reviewed_requirement") or "")
 
+    def list_meetings(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("""
+            SELECT m.*, v.title, v.employer_name FROM interview_meetings AS m
+            JOIN vacancies AS v USING(vacancy_id) ORDER BY m.start, m.id
+        """)
+        return [{**json.loads(row["details"]), **{k: row[k] for k in
+                 ("id", "uid", "revision", "vacancy_id", "start", "title", "employer_name")}} for row in rows]
+
+    def save_meeting(self, vacancy_id: str, values: dict[str, Any] | None,
+                     meeting_id: int = 0, revision: int = 0) -> None:
+        with self.transaction():
+            if values is None:
+                result = self._conn.execute(
+                    "DELETE FROM interview_meetings WHERE id=? AND revision=? AND vacancy_id=?",
+                    (meeting_id, revision, vacancy_id),
+                )
+            else:
+                if not meeting_id and self.get_vacancy(vacancy_id) is None:
+                    raise ValueError("Вакансия не найдена.")
+                details = json.dumps({k: v for k, v in values.items() if k != "start"}, ensure_ascii=False)
+                if not meeting_id:
+                    self._conn.execute(
+                        "INSERT INTO interview_meetings (uid, vacancy_id, start, details) VALUES (?, ?, ?, ?)",
+                        (secrets.token_hex(12), vacancy_id, values["start"], details),
+                    )
+                    return
+                result = self._conn.execute(
+                    "UPDATE interview_meetings SET start=?, details=?, revision=revision+1 "
+                    "WHERE id=? AND revision=? AND vacancy_id=?",
+                    (values["start"], details, meeting_id, revision, vacancy_id),
+                )
+            if not result.rowcount:
+                raise DraftChangedError("Встречу уже изменили или удалили. Обновите список.")
+
     def list_vacancies(self, limit: int = 100, *, employer_id: str | None = None) -> list[Vacancy]:
         query = ("SELECT salary_from, salary_to, salary_currency, salary_gross, raw_json "
                  "FROM vacancies WHERE raw_json IS NOT NULL")
@@ -757,6 +801,7 @@ class SQLiteStateRepository:
                     purged_reports += 1
 
         ref_ts = ref.timestamp()
+        self._conn.execute("DELETE FROM interview_meetings WHERE julianday(start) <= julianday(?)", (cutoff.isoformat(),))
         cur_cache = self._conn.execute("DELETE FROM llm_cache WHERE expires_at <= ?", (ref_ts,))
         cur_seen = self._conn.execute("DELETE FROM seen WHERE expires_at <= ?", (ref_ts,))
 

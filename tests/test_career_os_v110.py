@@ -116,6 +116,23 @@ def test_career_os_web_bearer_auth_demo_seed_plan_day_and_recourse(tmp_path: Pat
         assert status == 200 and set(json.loads(history)) == {"versions", "assessments"}
         assert _http_call(f"{base}/api/applications/missing/history", headers=hdrs)[0] == 404
 
+        url = f"{base}/api/meetings"
+        data = {"action": "save", "stage": "manager", "vacancy_id": vid,
+                "start": "2027-01-20T13:30+03:00", "minutes": 30, "team": "local-private-meeting"}
+        assert _http_call(url, method="POST", body=data)[0] == 401
+        assert _http_call(url, method="POST", headers={"Authorization": f"Bearer {token}"}, body=data)[0] == 403
+        status, _, payload = _http_call(url, method="POST", headers=hdrs, body=data)
+        assert status == 200
+        meeting, = json.loads(payload)["meetings"]
+        assert "DTSTART:20270120T103000Z" in meeting["calendar"]
+        assert "local-private-meeting" not in _http_call(f"{base}/api/state", headers=hdrs)[2]
+        delete = {"action": "delete", "id": meeting["id"], "revision": 1, "vacancy_id": vid}
+        assert _http_call(url, method="POST", headers=hdrs, body=delete)[0] == 200
+        assert _http_call(url, method="POST", headers=hdrs, body=delete)[0] == 409
+        status, _, payload = _http_call(f"{base}/api/funnel/compare", method="POST", headers=hdrs,
+                                       body={"samples": [{"sent": 10, "replies": 1}, {"sent": 5, "replies": 1}]})
+        assert status == 200 and json.loads(payload)["stages"][2]["delta_pp"] == 10
+
         st_rec, _, body_rec = _http_call(
             f"{base}/api/recourse",
             method="POST",

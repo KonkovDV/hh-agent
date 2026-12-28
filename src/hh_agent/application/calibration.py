@@ -8,7 +8,7 @@ from hh_agent.domain.models import CalibrationReport
 
 
 def wilson_interval(successes: float, n: int, z: float = 1.96) -> tuple[float, float]:
-    """Точный доверительный интервал Вилсона для биномиальной доли на малых выборках."""
+    """Приближённый доверительный интервал Уилсона для биномиальной доли на малых выборках."""
     if n <= 0:
         return (0.0, 1.0)
     p = min(1.0, max(0.0, float(successes) / float(n)))
