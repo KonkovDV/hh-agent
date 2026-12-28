@@ -1,5 +1,12 @@
 # История изменений
 
+## [1.12.0] — 2026-12-29
+
+- **Однопроходный экспресс-анализ вакансии (`express.py`, `cli.py`, `web_dashboard.py`):** добавлен фасад `analyze_vacancy_express()`, команда `hh-agent express` (`--vacancy-id` / `--vacancy-file`), эндпоинт `POST /api/express` и карточка 1-кликового разбора во вкладке **«Старт и Автопилот»** (`#btn-express-run`), которые за один проход объединяют Tier 0/1, `MirrorHHJudge`, 3 папки ИИ hh.ru (`HH8ReaderDigitalTwin`), красные флаги, 3-корзинный `keyword_gap_diff`, ATS `/10` и Zero-Fabrication письмо без повторных прогонов судьи и слот-селектора (`C-157`).
+- **Ускорение SQLite WAL и личный 24/7 HTTPS-сайт (`storage_sqlite.py`, `deploy/docker-compose.https.yml`, `deploy/Caddyfile`, `deploy/deploy-vps.sh`):** в `SQLiteStateRepository` включены `PRAGMA synchronous=NORMAL`, `temp_store=MEMORY` и `busy_timeout=5000` для снижения задержек записи и блокировок при совместной работе Web, MCP и Автопилота; добавлен 1-командный стек с Caddy (авто-TLS Let's Encrypt, HSTS, `--allowed-host`, обязательный Bearer `/mcp`, `C-158`).
+- **Онлайн-приложение без установки на GitHub Pages (`site/try.html`, `site/try.js`, `scripts/build_site.py`, `scripts/verify_site.py`):** добавлена полностью клиентская страница экспресс-разбора (`< 15 КБ`, `connect-src 'none'`, без inline `<script>` и без `innerHTML`), рассчитывающая совпадение навыков и графа смежных технологий, прогноз 3 папок ИИ hh.ru, НДФЛ 13–22%, красные флаги и Anti-Slop прямо во вкладке браузера (`C-159`).
+- **Архитектура упрощения и 3-уровневая лестница запуска (`docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md`):** зафиксированы три точки входа (5 секунд в браузере → 20 секунд локально → 2 минуты личный 24/7 HTTPS-сервер), версия синхронизирована в 4 точках на `1.12.0`, реестр расширен до `C-159`.
+
 ## [1.11.0] — 2026-12-29
 
 - **Режим «из коробки» для пользователей без опыта (`web_dashboard.py`, `runtime_config.py`, `launch.py`, `start.ps1`):** добавлена вкладка **«Старт и Автопилот»** в Web Control Center (загрузка `.docx`/`.txt`/`.md`/`.json` файлом прямо в браузере через `POST /api/profile/upload-file`, управление OAuth 2.0, автопилотом и агентами без inline `<script>` и `innerHTML`), а `bootstrap_workspace()` при первом запуске автоматически генерирует локальный `HH_AGENT_MCP_TOKEN` (`C-152`, `C-153`).

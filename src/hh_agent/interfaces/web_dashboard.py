@@ -36,6 +36,7 @@ from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
 from hh_agent.application.draft_review import approval_revision, batch_reviewer
+from hh_agent.application.express import analyze_vacancy_express
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
@@ -1213,6 +1214,22 @@ _DASHBOARD_JS: Final = """(() => {
     } catch (e) { setStatus("Ошибка проверки агентов: " + e.message, "err"); }
   });
 
+  const btnExpress = document.getElementById("btn-express-run");
+  const expressOut = document.getElementById("express-out");
+  if (btnExpress) btnExpress.addEventListener("click", async () => {
+    const raw = (document.getElementById("express-text")?.value || "").trim();
+    if (!raw) { setStatus("Вставьте текст вакансии для экспресс-разбора.", "warn"); return; }
+    btnExpress.disabled = true;
+    try {
+      const res = await apiPost("/api/express", { description: raw });
+      if (expressOut) expressOut.textContent = JSON.stringify(res, null, 2);
+      setStatus("Экспресс-разбор готов за " + res.elapsed_ms + " мс: " + res.verdict_ru, "ok");
+    } catch (e) {
+      if (expressOut) expressOut.textContent = "Ошибка: " + e.message;
+      setStatus("Ошибка экспресс-разбора: " + e.message, "err");
+    } finally { btnExpress.disabled = false; }
+  });
+
   refresh();
 })();
 """
@@ -1317,6 +1334,11 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div class="row"><button type="button" class="primary" id="btn-connect-agents">Подключить Antigravity и Codex</button>'
         '<button type="button" id="btn-probe-agents">Проверить статус конфигов</button></div>'
         '<pre id="agents-out"></pre></div>'
+        '<div class="card"><h3>5. Экспресс-разбор вакансии за 1 клик</h3>'
+        '<label for="express-text">Вставьте текст вакансии (1 проход: скор, 3 папки ИИ hh, флаги, пробелы и письмо)</label>'
+        '<textarea id="express-text" placeholder="Senior Python Backend Developer, удалённо, 260–340к net..."></textarea>'
+        '<div class="row"><button type="button" class="primary" id="btn-express-run">Разобрать за 1 клик</button></div>'
+        '<pre id="express-out"></pre></div>'
         '</div></section>'
         # Tab 2: Kanban & Funnel
         '<section id="panel-kanban" class="panel"><h2>Мои отклики</h2>'
@@ -2688,6 +2710,23 @@ def _make_handler(
                         persist=bool(body.get("persist", True)),
                     )
                     self._send_json(200, upload_res)
+                    return
+
+                if path == "/api/express":
+                    vid = str(body.get("vacancy_id") or "").strip()
+                    if vid:
+                        with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                            vac = repo.get_vacancy(vid)
+                        if vac is None:
+                            self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                            return
+                    else:
+                        vac = _build_jd_vacancy(body)
+                    with runtime.lock:
+                        prof_snap = runtime.profile
+                        pol_snap = runtime.policy
+                    exp_res = analyze_vacancy_express(vac, prof_snap, policy=pol_snap)
+                    self._send_json(200, exp_res)
                     return
 
                 if path == "/api/autopilot/start":

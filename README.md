@@ -13,11 +13,13 @@
 - **HR и работодателю:** убирает массовый спам и шаблонные ИИ-письма, выделяет личный вклад кандидата (отделяя участие в команде от руководства) и соблюдает паузы по холдингу.
 - **Консультанту и внешнему ИИ-агенту (MCP):** даёт единую карточку оснований для разбора с клиентом и 24 строго read-only инструмента MCP (`2025-11-25`) без раскрытия ПДн.
 
-Подробный системный разбор с 7 позиций и поэтапный план развития `v1.8.0`–`v2.0.0` описаны в [стратегии и плане SOTA 2026–2028](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md), а разбор публикаций hh.ru, Habr, Talantix и `hhru/api` за 2025–2026 годы — в [OSINT-обзоре `v1.10.0`](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md).
+Подробный системный разбор с 7 позиций и поэтапный план развития `v1.8.0`–`v2.0.0` описаны в [стратегии и плане SOTA 2026–2028](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md), разбор публикаций hh.ru, Habr, Talantix и `hhru/api` за 2025–2026 годы — в [OSINT-обзоре `v1.10.0`](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md), а 3-уровневая архитектура упрощённого запуска и ускорения — в [документе `v1.12.0`](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md).
 
-## Быстрый старт
+## Быстрый старт (3 варианта запуска)
 
-Выполните команду из корня репозитория. Для знакомства с программой не нужны аккаунт hh.ru, ключи или языковая модель.
+1. **За 5 секунд прямо в браузере (без установки и сервера):** откройте `https://konkovdv.github.io/hh-agent/try.html` — политика браузера `connect-src 'none'` запрещает сетевые запросы; локально в вкладке считаются совпадение навыков, прогноз 3 папок ИИ hh.ru, НДФЛ 13–22%, риски и Anti-Slop.
+2. **За 20 секунд на вашем ПК (полная версия: DOCX, SQLite, Автопилот, Antigravity + Codex MCP):** выполните команду из корня репозитория. Для знакомства не нужны аккаунт hh.ru, ключи или языковая модель.
+3. **За 2 минуты свой 24/7 HTTPS-сайт на VPS (Docker + Caddy Auto-TLS):** запустите `bash deploy/deploy-vps.sh your-domain.example` ([инструкция](docs/operations.md#личный-247-https-сервер-vps--caddy)).
 
 ```powershell
 # Windows (рабочий режим «из коробки» + автоподключение Antigravity и Codex)
@@ -99,6 +101,7 @@ hh-agent serve --with-mcp --policy config/config.local.toml --profile data/priva
 
 ```bash
 hh-agent demo --db outputs/demo.db --review-dir outputs/demo_review
+hh-agent express --vacancy-id osint_fintech_fresh
 hh-agent stats --db outputs/demo.db
 hh-agent verify-audit --db outputs/demo.db
 hh-agent verify-consistency --db outputs/demo.db
@@ -129,6 +132,6 @@ hh-agent backup --db outputs/demo.db --profile data/fixtures/candidate_profile.e
 
 ## Разработка
 
-Актуальный релиз `v1.9.0` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
+Актуальный релиз `v1.12.0` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
 
 [План работ на 12 недель](docs/roadmap.md) · [Стратегия и план SOTA 2026–2028](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Архитектура](ARCHITECTURE.md) · [Реестр проверок](CLAIMS_REGISTRY.md) · [Вклад в проект](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [Поддержка](SUPPORT.md) · [Цитирование](CITATION.cff)

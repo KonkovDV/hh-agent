@@ -145,16 +145,18 @@ hh-agent adapt-resume --vacancy-id osint_fintech_fresh --contact-scope email --o
 
 Пример использует вымышленный профиль. Для своих данных укажите `--profile` и `--vacancies`. В API параметр `?channels=email` работает для HTML, LaTeX, JSON, одноколоночного DOCX (`GET /api/resume-docx/{id}?channels=email`) и синхронизированного пакета отклика (`GET /api/applications/{id}/bundle?channels=email`). Пустое значение `?channels=` скрывает все каналы. Выбор не меняет имя, город или произвольный текст в описании опыта. Для бережного дневного ритма без выгорания доступен режим `hh-agent plan-day --regime calm_pace` (до 5 вакансий и `<= 45` минут ревью, с блокировкой вакансий ниже МРОТ и с оплатой от кандидата).
 
-### Резервное копирование, пакет отклика и проверка готовности
+### Резервное копирование, экспресс-разбор, пакет отклика и проверка готовности
 
 ```bash
+hh-agent express --vacancy-id osint_fintech_fresh
+hh-agent express --vacancy-file job.txt --profile data/private/candidate_profile.json
 hh-agent readiness --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
 hh-agent export-bundle --vacancy-id VACANCY_ID --db outputs/hh_agent.db --profile data/private/candidate_profile.json --contact-scope email --out outputs/bundle.zip
 hh-agent backup --db outputs/hh_agent.db --profile data/private/candidate_profile.json --out outputs/hh_agent_backup.zip
 hh-agent restore --file outputs/hh_agent_backup.zip --db outputs/hh_agent.db --profile data/private/candidate_profile.json
 ```
 
-В веб-панели выгрузка проверенного WAL-safe архива доступна через кнопку **Скачать бэкап (.zip)** (`GET /api/workspace/backup`). При восстановлении сверяются SHA-256 всех файлов, корень дерева Меркла и отсутствие недопустимых путей (Zip-Slip).
+Команда `hh-agent express` (и кнопка **Разобрать за 1 клик** во вкладке **«Старт и Автопилот»**, `POST /api/express`) выполняет 1-проходный разбор вакансии: Tier 0/1, `MirrorHHJudge`, 3 папки ИИ hh.ru, красные флаги, 3-корзинный `keyword_gap_diff`, ATS `/10` и Zero-Fabrication письмо без повторных прогонов. Для мгновенной проверки вообще без установки открывается браузерная версия `https://konkovdv.github.io/hh-agent/try.html` (`connect-src 'none'`). В веб-панели выгрузка проверенного WAL-safe архива доступна через кнопку **Скачать бэкап (.zip)** (`GET /api/workspace/backup`). При восстановлении сверяются SHA-256 всех файлов, корень дерева Меркла и отсутствие недопустимых путей (Zip-Slip).
 
 ## Docker Compose
 
@@ -174,6 +176,16 @@ docker compose -f deploy/docker-compose.yml stop hh-agent-web
 ```
 
 Для Telegram подготовьте `TG_BOT_TOKEN`, `TG_ADMIN_CHAT_ID` и `TG_ADMIN_USER_ID`, импортируйте профиль и запустите сценарий с `-WithTelegram` или `--with-telegram`. Для остановки выполните `docker compose -f deploy/docker-compose.yml --profile telegram stop`. Не запускайте несколько получателей `getUpdates` с одним токеном.
+
+## Личный 24/7 HTTPS-сервер (VPS + Caddy)
+
+Если нужен доступ к своему `hh-agent` с телефона, другого ПК и удалённых MCP-клиентов без передачи ПДн третьим лицам, разверните личный Docker + Caddy стек с автоматическим TLS (Let's Encrypt), HSTS, проверкой `Host` (`--allowed-host`) и обязательным Bearer-токеном:
+
+```bash
+bash deploy/deploy-vps.sh hh.your-domain.example
+```
+
+Скрипт использует [`deploy/docker-compose.https.yml`](../deploy/docker-compose.https.yml) и [`deploy/Caddyfile`](../deploy/Caddyfile), сохраняет случайный `HH_AGENT_MCP_TOKEN` в `.env` (права `600`, без вывода секрета) и поднимает Web UI + `/mcp` по адресу `https://hh.your-domain.example/`. Подробный разбор всех трёх вариантов запуска — в [архитектуре `v1.12.0`](23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md).
 
 ## Если запуск не удался
 

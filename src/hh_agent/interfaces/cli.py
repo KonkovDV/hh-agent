@@ -31,6 +31,7 @@ from hh_agent.application.employer_osint import (
     EmployerOSINTEngine,
     detect_tk_rf_risk_signals,
 )
+from hh_agent.application.express import analyze_vacancy_express
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
@@ -1662,6 +1663,26 @@ def _cmd_prompt_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_express(args: argparse.Namespace) -> int:
+    policy = load_policy(args.policy) if Path(args.policy).is_file() else ApplicationPolicy()
+    profile = load_candidate_profile(args.profile)
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    if args.vacancy_file:
+        raw_text = Path(args.vacancy_file).read_text(encoding="utf-8")
+        target = TelegramVacancyParser().parse_raw_post(raw_text, channel="cli_express").vacancy
+    else:
+        vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
+        found = next((v for v in vacancies if v.vacancy_id == args.vacancy_id), None)
+        if found is None:
+            print(f"Вакансия {args.vacancy_id} не найдена", file=sys.stderr)
+            return 1
+        target = found
+    slot = profile.get_slot(args.resume_id) if args.resume_id else None
+    result = analyze_vacancy_express(target, profile, policy=policy, slot=slot, now=ref_now)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_connect_agents(args: argparse.Namespace) -> int:
     result = connect_all_agents(
         mcp_url=args.url,
@@ -2211,6 +2232,17 @@ def build_parser() -> argparse.ArgumentParser:
     pp_grp.add_argument("--file")
     p_pp.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_pp.set_defaults(func=_cmd_prompt_preview)
+
+    p_exp = sub.add_parser("express", help="Единый 1-проходный экспресс-разбор вакансии (скор, ИИ hh, ATS, флаги, письмо)")
+    exp_grp = p_exp.add_mutually_exclusive_group(required=True)
+    exp_grp.add_argument("--vacancy-id", help="ID вакансии из файла --vacancies")
+    exp_grp.add_argument("--vacancy-file", help="Путь к текстовому файлу с описанием вакансии")
+    p_exp.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_exp.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_exp.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_exp.add_argument("--resume-id")
+    p_exp.add_argument("--now", default=FIXTURE_TIME)
+    p_exp.set_defaults(func=_cmd_express)
 
     p_ca = sub.add_parser("connect-agents", help="Автоподключение Antigravity и Codex CLI к живому MCP в 1 шаг")
     p_ca.add_argument("--url", default=os.environ.get("HH_AGENT_MCP_URL", "http://127.0.0.1:8787/mcp"))

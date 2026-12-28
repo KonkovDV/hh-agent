@@ -220,6 +220,9 @@ class SQLiteStateRepository:
         self._in_tx = False
         self._pii_redactor = PIIRedactor()
         self._conn.execute("PRAGMA journal_mode=WAL;")
+        self._conn.execute("PRAGMA synchronous=NORMAL;")
+        self._conn.execute("PRAGMA temp_store=MEMORY;")
+        self._conn.execute("PRAGMA busy_timeout=5000;")
         self._conn.execute("PRAGMA foreign_keys=ON;")
         self._conn.executescript(SCHEMA_SQL)
         self._migrate_schema()

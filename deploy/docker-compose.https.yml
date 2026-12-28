@@ -1,0 +1,64 @@
+# Личный 24/7 HTTPS-сайт hh-agent + Streamable HTTP MCP (/mcp) на VPS с авто-TLS Caddy.
+# Запуск:
+#   DOMAIN=hh.example.ru docker compose -f deploy/docker-compose.https.yml --env-file .env up -d --build
+# Подключение Antigravity и Codex с любого компьютера:
+#   hh-agent connect-agents --url https://hh.example.ru/mcp --env-file .env
+
+services:
+  hh-agent-web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - path: ../.env
+        required: false
+    expose:
+      - "8787"
+    command:
+      [
+        "serve",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8787",
+        "--with-mcp",
+        "--allowed-host",
+        "${DOMAIN:?Укажите DOMAIN=your-domain.ru}",
+        "--allowed-origin",
+        "https://${DOMAIN}",
+        "--policy",
+        "/home/hhagent/.config/hh-agent/config.toml",
+        "--profile",
+        "/home/hhagent/outputs/candidate_profile.local.json",
+        "--fallback-profile",
+        "/app/data/fixtures/candidate_profile.example.json",
+        "--db",
+        "/home/hhagent/outputs/hh_agent.db",
+        "--review-dir",
+        "/home/hhagent/outputs/review_queue",
+      ]
+    volumes:
+      - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
+      - hh-agent-state:/home/hhagent/outputs
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.9-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN:?Укажите DOMAIN=your-domain.ru}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      hh-agent-web:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  hh-agent-state:
+  caddy-data:
+  caddy-config:

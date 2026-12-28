@@ -22,6 +22,8 @@ BASE_PREFIX = "/hh-agent/"
 REQUIRED_FILES = (
     "index.html",
     "en.html",
+    "try.html",
+    "try.js",
     "demo/offers.json",
     "demo/search-lab.json",
     "demo/training.json",
@@ -107,14 +109,14 @@ def verify_site(site_dir: Path) -> list[str]:
             errors.append(f"{rel_html}: найден незаменённый плейсхолдер '{{{{'")
         parser = _PageInspector()
         parser.feed(raw)
-        if rel_html in {"index.html", "en.html"}:
+        if rel_html in {"index.html", "en.html", "try.html"}:
             for key in sorted(parser.duplicates):
                 errors.append(f"{rel_html}: повторяется id={key}")
             for key in sorted(parser.referenced_ids - parser.ids):
                 errors.append(f"{rel_html}: не найден элемент id={key}")
         if parser.inline_scripts > 0:
             errors.append(f"{rel_html}: найден inline <script> ({parser.inline_scripts})")
-        if rel_html in {"index.html", "en.html", "404.html"} and not parser.has_csp:
+        if rel_html in {"index.html", "en.html", "try.html", "404.html"} and not parser.has_csp:
             errors.append(f"{rel_html}: отсутствует строгий Content-Security-Policy <meta>")
 
         for href in parser.links:

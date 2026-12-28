@@ -13,11 +13,13 @@ Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT lic
 - **Recruiters and employers:** discourages spray-and-pray spam and generic AI filler, separates personal leadership from team participation, and respects employer-group cooldowns.
 - **Career coaches and AI agents (MCP):** exposes evidence-linked review cards and 24 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources.
 
-See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) and the [2025–2026 hh.ru / Habr / `hhru/api` OSINT synthesis (`v1.10.0`, RU)](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md).
+See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md), the [2025–2026 hh.ru / Habr / `hhru/api` OSINT synthesis (`v1.10.0`, RU)](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md), and the [3-tier launch & simplification architecture (`v1.12.0`, RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md).
 
-## Quick start
+## Quick start (3 launch tiers)
 
-Run one of these commands from the repository root. The demo uses synthetic vacancies and requires no account, API access or language model.
+1. **5 seconds in your browser (zero install, zero backend):** open `https://konkovdv.github.io/hh-agent/try.html` — browser CSP `connect-src 'none'` enforces strict local execution inside the tab (skills graph, hh.ru 3-folder prediction, progressive 13–22% tax, red flags, and Anti-Slop).
+2. **20 seconds locally (full Career OS: DOCX, SQLite, Autopilot, Antigravity & Codex MCP):** run one command from the repository root (no account, API access, or LLM key needed for demo).
+3. **2 minutes personal 24/7 HTTPS server (Docker + Caddy Auto-TLS):** run `bash deploy/deploy-vps.sh your-domain.example` ([deployment guide](docs/operations.md)).
 
 ```powershell
 # Windows (out-of-the-box workspace + 1-click Antigravity & Codex MCP setup)
@@ -90,6 +92,7 @@ To reproduce the offline checks, run the commands below from the checkout.
 
 ```bash
 hh-agent demo --db outputs/demo.db --review-dir outputs/demo_review
+hh-agent express --vacancy-id osint_fintech_fresh
 hh-agent verify-audit --db outputs/demo.db
 hh-agent verify-consistency --db outputs/demo.db
 hh-agent eval-sandbox --dataset data/fixtures/sandbox_multidomain.json
@@ -103,6 +106,6 @@ Profile labels describe where claims came from. The software cannot establish wh
 
 The dashboard hosts 24 read-only MCP tools at `/mcp`. Only connect trusted clients. External language models and Telegram can transmit data outside your computer. Review the [configuration](config/config.example.toml) and [environment variables](.env.example) first.
 
-Releases starting from `v1.7.0` (latest: `v1.9.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
+Releases starting from `v1.7.0` (latest: `v1.12.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
 
 [Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)

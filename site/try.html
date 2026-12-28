@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>hh-agent v{{version}} — Экспресс-проверка вакансии в браузере (без сервера)</title>
+  <meta name="description" content="Мгновенная проверка вакансии hh.ru, навыков, НДФЛ 13–22%, красных флагов и письма прямо в браузере без отправки данных на сервер.">
+  <link rel="canonical" href="{{site}}try.html">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="try.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">К проверке</a>
+  <header class="wrap bar" id="top">
+    <a class="brand" href="index.html"><img width="34" height="34" src="assets/icon.svg" alt="">hh-agent</a>
+    <nav aria-label="Навигация">
+      <a href="index.html">Обзор</a>
+      <a href="en.html">English</a>
+      <a href="index.html#quickstart">Полная версия (Автопилот + MCP)</a>
+    </nav>
+    <div class="tools">
+      <a class="repo" href="{{repo}}">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="paper" aria-labelledby="try-title">
+      <div class="ribbon"><span class="eyebrow">100% в браузере · connect-src 'none'</span><span class="mono">v{{version}}</span></div>
+      <h1 id="try-title">Экспресс-разбор вакансии за 5 секунд</h1>
+      <p class="lead">Без установки, регистрации и сервера. Политика браузера <code class="mono">connect-src 'none'</code> технически запрещает сетевые запросы — текст вашего резюме и вакансии остаётся только в этой вкладке.</p>
+
+      <div class="row">
+        <button type="button" class="btn primary" id="try-demo-btn">Заполнить учебный пример</button>
+        <button type="button" class="btn" id="try-run-btn">Разобрать сейчас</button>
+        <button type="button" class="btn" id="try-clear-btn">Очистить</button>
+      </div>
+
+      <div class="grid">
+        <div>
+          <label class="label" for="try-resume">Ваше резюме / ключевые факты опыта</label>
+          <textarea id="try-resume" rows="9" placeholder="Например: Python Backend, 4 года. Разработал сервис на FastAPI и PostgreSQL, настроил Docker и CI/CD..."></textarea>
+        </div>
+        <div>
+          <label class="label" for="try-vacancy">Текст вакансии (Ctrl+C с hh.ru)</label>
+          <textarea id="try-vacancy" rows="9" placeholder="Вставьте описание вакансии, требования и вилку зарплаты..."></textarea>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div>
+          <label class="label" for="try-gross">Зарплата gross в месяц, ₽ (расчёт НДФЛ 13–22%)</label>
+          <input id="try-gross" type="number" min="0" step="10000" value="280000">
+        </div>
+        <div>
+          <label class="label" for="try-letter">Черновик письма (необязательно — проверка на ИИ-штампы)</label>
+          <textarea id="try-letter" rows="3" placeholder="Вставьте черновик сопроводительного письма для проверки Anti-Slop..."></textarea>
+        </div>
+      </div>
+
+      <div id="try-results" class="paper" aria-live="polite">
+        <p class="note">Нажмите «Заполнить учебный пример» или вставьте свои тексты и нажмите «Разобрать сейчас».</p>
+      </div>
+
+      <div class="paper">
+        <h2>Нужны Автопилот, экспорт DOCX, SQLite-история, Antigravity и Codex?</h2>
+        <p>Полная локальная или 24/7 HTTPS-версия работает на Python 3.12+ stdlib без подписок: <code class="mono">.\start.bat -ConnectAgents</code> (Windows), <code class="mono">./start.sh --connect-agents</code> (Linux/macOS) или личный HTTPS-сервер <code class="mono">deploy/deploy-vps.sh</code>.</p>
+        <div class="row">
+          <a class="btn primary" href="index.html#quickstart">Запустить полную версию</a>
+          <a class="btn" href="{{repo}}/releases/latest">Скачать релиз v{{version}} ↗</a>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -367,9 +367,12 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
         (out_dir / filename).write_text(_fill_template(template, params, filename), encoding="utf-8")
     error_page = (SITE_SRC / "404.html").read_text(encoding="utf-8")
     (out_dir / "404.html").write_text(_fill_template(error_page, replacements, "404.html"), encoding="utf-8")
+    try_page = (SITE_SRC / "try.html").read_text(encoding="utf-8")
+    (out_dir / "try.html").write_text(_fill_template(try_page, replacements, "try.html"), encoding="utf-8")
 
     shutil.copyfile(SITE_SRC / "styles.css", out_dir / "styles.css")
     shutil.copyfile(SITE_SRC / "app.js", out_dir / "app.js")
+    shutil.copyfile(SITE_SRC / "try.js", out_dir / "try.js")
     for asset in sorted((SITE_SRC / "assets").iterdir()):
         if asset.is_file():
             shutil.copyfile(asset, assets_out / asset.name)
@@ -379,6 +382,7 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     urls = [
         SITE_URL,
         f"{SITE_URL}en.html",
+        f"{SITE_URL}try.html",
         f"{SITE_URL}demo/resume-ats.html",
         f"{SITE_URL}demo/kanban-board.html",
     ]
