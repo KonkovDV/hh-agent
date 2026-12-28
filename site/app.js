@@ -1,205 +1,113 @@
 (() => {
   "use strict";
 
-  const I18N = {
-    ru: {
-      skip: "Перейти к содержимому",
-      navArch: "Архитектура",
-      navSim: "Симулятор",
-      navCases: "Кейсы",
-      navStrategy: "Стратегия",
-      navDemos: "Демо",
-      navPillars: "Ядро",
-      navStart: "Запуск",
-      navScope: "Границы",
-      eyebrow: "Python 3.12+ stdlib · MIT",
-      heroTitle: "Поиск работы на hh.ru с проверкой фактов",
-      heroLead: "Сопоставьте вакансию со своим опытом. Проверьте, на какие факты опирается резюме, отредактируйте письмо и отправьте отклик сами.",
-      ctaRepo: "Репозиторий GitHub",
-      ctaSim: "Попробовать симулятор",
-      ctaAts: "Пример резюме",
-      ctaKanban: "Канбан-доска",
-      ctaDocs: "Документация",
-      kpiTests: "тестовых функций в исходниках",
-      kpiMcp: "MCP-инструментов (JSON-RPC 2.0)",
-      kpiDocs: "документов в docs/",
-      kpiSavings: "доля учебных вакансий без вызова модели",
-      archTitle: "Как устроена оценка резюме",
-      archLead: "Симулятор отдельно оценивает видимость в поиске и соответствие вакансии при отклике. Условия и веса заданы в проекте. Внутренние настройки hh.ru неизвестны.",
-      simTitle: "Что меняет оценку",
-      simLead: "Измените город, видимость или дату обновления резюме. Значения на шкалах показывают результат модели. По ним нельзя предсказать приглашение.",
-      simHard: "Жёсткие условия (Conditions)",
-      lblVisible: "visible_to_all",
-      lblFresh: "Возраст <= 42 дн.",
-      lblArea: "Совпадает город",
-      lblFormat: "Совпадает формат",
-      lblVerified: "Бейдж тестов/Госуслуг",
-      lblCutoff: "Cutoff-вето судьи",
-      lblWaves: "Волны Deep Search",
-      lblDilution: "Размытие навыков (dilution)",
-      lblAtom: "Ошибки атомарности цитат",
-      lblTenure: "Релевантный стаж (лет)",
-      gPush: "Push survival",
-      gPull: "Pull survival",
-      gCombined: "Combined (OR)",
-      casesTitle: "Два учебных примера",
-      casesLead: "Показатели рассчитаны на вымышленных вакансиях при сборке сайта.",
-      stratTitle: "Сравнение стратегий поиска",
-      stratLead: "Для расчёта взяты 60 дней и 18 подходящих вакансий в день. Все результаты получены в симуляторе.",
-      demosTitle: "Примеры документов и отчётов",
-      demosLead: "Все файлы ниже собраны из учебного профиля и вымышленных вакансий.",
-      pillarsTitle: "Что проверяет программа",
-      pillarsLead: "У каждой проверки своя задача и свои ограничения.",
-      qsTitle: "Быстрый старт",
-      qsLead: "Запустите одну команду из корня проекта с Python 3.12 или новее. Учебная панель откроется по адресу http://127.0.0.1:8787/.",
-      scopeTitle: "Возможности и ограничения",
-      scopeLead: "Исходный код и тесты перечислены в реестре проверок.",
-      copy: "Копировать",
-      copied: "Скопировано",
-      weakPrefix: "Слабое звено: ",
-      levPrefix: "Рычаг #1: ",
-    },
-    en: {
-      skip: "Skip to content",
-      navArch: "Architecture",
-      navSim: "Simulator",
-      navCases: "Cases",
-      navStrategy: "Strategy",
-      navDemos: "Demos",
-      navPillars: "Kernel",
-      navStart: "Quickstart",
-      navScope: "Scope",
-      eyebrow: "Python 3.12+ stdlib · MIT",
-      heroTitle: "Review the evidence behind your job applications",
-      heroLead: "Compare a job description with your experience. Review the source of each résumé bullet, edit your cover letter and apply yourself.",
-      ctaRepo: "GitHub Repository",
-      ctaSim: "Try the simulator",
-      ctaAts: "Sample résumé",
-      ctaKanban: "Kanban Board",
-      ctaDocs: "Documentation",
-      kpiTests: "test functions in the source tree",
-      kpiMcp: "MCP tools (JSON-RPC 2.0)",
-      kpiDocs: "documents in docs/",
-      kpiSavings: "sample vacancies evaluated without a model call",
-      archTitle: "How résumé scoring works",
-      archLead: "The simulator models search visibility and application fit separately. It uses local assumptions. The internal settings of hh.ru are unknown.",
-      simTitle: "Explore the scoring model",
-      simLead: "Change location, visibility or freshness to see the effect on the model. The scores cannot predict interview invitations.",
-      simHard: "Hard Conditions",
-      lblVisible: "visible_to_all",
-      lblFresh: "Age <= 42 days",
-      lblArea: "City matches",
-      lblFormat: "Work format matches",
-      lblVerified: "Verified skill badge",
-      lblCutoff: "Judge cutoff veto",
-      lblWaves: "Deep Search waves",
-      lblDilution: "Skill dilution",
-      lblAtom: "Citation atomicity warnings",
-      lblTenure: "Relevant tenure (yrs)",
-      gPush: "Push survival",
-      gPull: "Pull survival",
-      gCombined: "Combined (OR)",
-      casesTitle: "Two worked examples",
-      casesLead: "These scores use fictional vacancies and are calculated during the site build.",
-      stratTitle: "Comparing search strategies",
-      stratLead: "The simulation assumes 18 relevant vacancies per day over 60 days. All outcomes are synthetic.",
-      demosTitle: "Sample résumés and reports",
-      demosLead: "All examples use a sample profile and fictional vacancies.",
-      pillarsTitle: "What the application checks",
-      pillarsLead: "Each check has a specific purpose and limits.",
-      qsTitle: "Quickstart",
-      qsLead: "Run a command from the checkout with Python 3.12 or newer, then visit http://127.0.0.1:8787/.",
-      scopeTitle: "Capabilities and limitations",
-      scopeLead: "The verification registry links to the code and tests.",
-      copy: "Copy",
-      copied: "Copied",
-      weakPrefix: "Weakest link: ",
-      levPrefix: "Top leverage: ",
-    },
-  };
+  const root = document.documentElement;
+  const en = root.lang === "en";
+  const byId = (id) => document.getElementById(id);
+  const theme = byId("theme");
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  let preferred;
+  try { preferred = localStorage.getItem("hh-theme"); } catch { /* Storage may be blocked. */ }
+  function applyTheme() {
+    const dark = preferred ? preferred === "dark" : system.matches;
+    root.dataset.theme = dark ? "dark" : "light";
+    theme.setAttribute("aria-pressed", String(dark));
+  }
+  applyTheme();
+  theme.hidden = false;
+  theme.addEventListener("click", () => {
+    preferred = root.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme();
+    try { localStorage.setItem("hh-theme", preferred); } catch { /* Session only. */ }
+  });
+  system.addEventListener?.("change", applyTheme);
 
-  let lang = "ru";
-  const READER_NAMES = [
-    "#1 Base Boolean Search",
-    "#2 Smart Search (42d)",
-    "#3 Response ML Sorting",
-    "#4 LLM Neuro-Screening",
-    "#5 Deep Search Agent",
-    "#6 ML Tenure in Role",
-    "#7 Human 6-8s Card",
-    "#8 Antifraud & Profile",
-  ];
+  const language = byId("lang-toggle");
+  function keepSection() {
+    language.hash = byId(location.hash.slice(1)) ? location.hash : "";
+  }
+  keepSection();
+  window.addEventListener("hashchange", keepSection);
 
-  const themeBtn = document.getElementById("theme-toggle");
-  const langBtn = document.getElementById("lang-toggle");
-
-  function setTheme(theme) {
-    document.documentElement.setAttribute("data-theme", theme);
-    if (themeBtn) themeBtn.textContent = theme === "dark" ? "☾" : "☀";
-    try {
-      localStorage.setItem("hh-agent-theme", theme);
-    } catch (_) {
-      /* ignore storage errors */
+  // Before the script loads all examples and commands are readable.
+  for (const group of document.querySelectorAll("[data-switch]")) {
+    const list = group.querySelector(".tabs");
+    const tabs = Array.from(list.querySelectorAll("button"));
+    const panels = tabs.map(tab => byId(tab.getAttribute("aria-controls")));
+    const activate = (index) => {
+      tabs.forEach((tab, i) => {
+        tab.setAttribute("aria-selected", String(index === i));
+        tab.tabIndex = index === i ? 0 : -1;
+        panels[i].hidden = i !== index;
+      });
+    };
+    list.setAttribute("role", "tablist");
+    tabs.forEach((tab, i) => {
+      const panel = panels[i];
+      tab.id = "tab-" + panel.id;
+      tab.setAttribute("role", "tab");
+      panel.querySelector(".fallback").hidden = true;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", tab.id);
+      panel.tabIndex = 0;
+      tab.addEventListener("click", () => activate(i));
+      tab.addEventListener("keydown", event => {
+        const n = tabs.length;
+        const keys = {ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1};
+        if (!Object.hasOwn(keys, event.key)) return;
+        event.preventDefault();
+        activate(keys[event.key]);
+        tabs[keys[event.key]].focus();
+      });
+    });
+    const showLinked = () => {
+      const index = panels.findIndex(panel => panel.id === location.hash.slice(1));
+      if (index >= 0) activate(index);
+    };
+    activate(0);
+    showLinked();
+    window.addEventListener("hashchange", showLinked);
+    list.hidden = false;
+  }
+  if (navigator.clipboard?.writeText) {
+    for (const button of document.querySelectorAll(".copy")) {
+      button.hidden = false;
+      button.addEventListener("click", async () => {
+        const feedback = byId("copy-status");
+        try {
+          await navigator.clipboard.writeText(button.parentElement.querySelector("code").textContent);
+          feedback.textContent = en ? "Command copied" : "Команда скопирована";
+        } catch {
+          feedback.textContent = en ? "Select and copy the command manually." : "Выделите и скопируйте команду вручную.";
+        }
+      });
     }
   }
 
-  let initialTheme = "light";
-  try {
-    const saved = localStorage.getItem("hh-agent-theme");
-    if (saved === "dark" || saved === "light") {
-      initialTheme = saved;
-    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-      initialTheme = "dark";
-    }
-  } catch (_) {
-    /* ignore */
-  }
-  setTheme(initialTheme);
-
-  if (themeBtn) {
-    themeBtn.addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-      setTheme(cur === "dark" ? "light" : "dark");
-    });
-  }
-
-  function applyLang(next) {
-    lang = next;
-    document.documentElement.lang = next;
-    if (langBtn) langBtn.textContent = next === "ru" ? "EN" : "RU";
-    const dict = I18N[next];
-    document.querySelectorAll("[data-i18n]").forEach((el) => {
-      const key = el.getAttribute("data-i18n");
-      if (key && dict[key]) el.textContent = dict[key];
-    });
-    updateSimulator();
-  }
-
-  if (langBtn) {
-    langBtn.addEventListener("click", () => applyLang(lang === "ru" ? "en" : "ru"));
-  }
-
+  const readers = en
+    ? ["Job filters", "Résumé visibility", "Application sorting", "Screening", "Search", "Experience", "First impression", "Profile"]
+    : ["Фильтры вакансии", "Видимость резюме", "Сортировка откликов", "Отбор", "Поиск", "Стаж", "Первое впечатление", "Профиль"];
   const els = {
-    visible: document.getElementById("sim-visible"),
-    fresh: document.getElementById("sim-fresh"),
-    area: document.getElementById("sim-area"),
-    format: document.getElementById("sim-format"),
-    verified: document.getElementById("sim-verified"),
-    cutoff: document.getElementById("sim-cutoff"),
-    waves: document.getElementById("sim-waves"),
-    dilution: document.getElementById("sim-dilution"),
-    atom: document.getElementById("sim-atom"),
-    tenure: document.getElementById("sim-tenure"),
-    valWaves: document.getElementById("val-waves"),
-    valDilution: document.getElementById("val-dilution"),
-    valAtom: document.getElementById("val-atom"),
-    valTenure: document.getElementById("val-tenure"),
-    outPush: document.getElementById("out-push"),
-    outPull: document.getElementById("out-pull"),
-    outCombined: document.getElementById("out-combined"),
-    outWeakest: document.getElementById("out-weakest"),
-    outLeverage: document.getElementById("out-leverage"),
-    bars: document.getElementById("reader-bars"),
+    visible: byId("sim-visible"),
+    fresh: byId("sim-fresh"),
+    area: byId("sim-area"),
+    format: byId("sim-format"),
+    verified: byId("sim-verified"),
+    cutoff: byId("sim-cutoff"),
+    waves: byId("sim-waves"),
+    dilution: byId("sim-dilution"),
+    atom: byId("sim-atom"),
+    tenure: byId("sim-tenure"),
+    valWaves: byId("val-waves"),
+    valDilution: byId("val-dilution"),
+    valAtom: byId("val-atom"),
+    valTenure: byId("val-tenure"),
+    outPush: byId("out-push"),
+    outPull: byId("out-pull"),
+    outCombined: byId("out-combined"),
+    outWeakest: byId("out-weakest"),
+    outLeverage: byId("out-leverage"),
+    bars: byId("reader-bars"),
   };
 
   function clamp01(v) {
@@ -239,7 +147,6 @@
     const r8 = clamp01(verified ? 1.0 : 0.88);
 
     const scores = [0, r1, r2, r3, r4, r5, r6, r7, r8];
-    const blocked = [false, r1Blocked, r2Blocked, false, cutoff, !hardPassed, false, false, false];
     const push = r3 * r4 * r6 * r7 * r8;
     const pull = hardPassed ? r1 * r2 * r5 * r4 * r6 * r7 * r8 : 0;
     const combined = 1 - (1 - push) * (1 - pull);
@@ -271,54 +178,39 @@
       if (scores[i] < scores[weakestId]) weakestId = i;
     }
 
-    return { scores, blocked, push, pull, combined, hardPassed, weakestId, bestId, bestDelta };
+    return { scores, push, pull, combined, weakestId, bestId, bestDelta };
   }
 
+  const bars = readers.map(name => {
+    const row = document.createElement("div");
+    const caption = document.createElement("span");
+    caption.textContent = name;
+    const bar = document.createElement("meter");
+    bar.setAttribute("aria-label", name);
+    const value = document.createElement("b");
+    row.append(caption, bar, value);
+    els.bars.append(row);
+    return {bar, value};
+  });
   function updateSimulator() {
-    if (!els.bars) return;
-    els.valWaves.textContent = `${els.waves.value}/5`;
-    els.valDilution.textContent = `${els.dilution.value}%`;
+    const state = computeState();
+    const pct = value => Math.round(100 * value) + "%";
+    els.valWaves.textContent = els.waves.value;
+    els.valDilution.textContent = els.dilution.value;
     els.valAtom.textContent = els.atom.value;
-    els.valTenure.textContent = Number(els.tenure.value).toFixed(1);
-
-    const st = computeState();
-    els.outPush.textContent = `${(st.push * 100).toFixed(1)}%`;
-    els.outPull.textContent = st.hardPassed ? `${(st.pull * 100).toFixed(1)}%` : "0.0% (Zero-Link)";
-    els.outCombined.textContent = `${(st.combined * 100).toFixed(1)}%`;
-
-    els.bars.textContent = "";
-    for (let i = 1; i <= 8; i += 1) {
-      const val = st.scores[i];
-      const row = document.createElement("div");
-      row.className = "reader-bar";
-
-      const label = document.createElement("span");
-      label.textContent = READER_NAMES[i - 1];
-
-      const track = document.createElement("div");
-      track.className = "bar-track";
-      const fill = document.createElement("div");
-      const tone = st.blocked[i] || val <= 0 ? "bar-fill-blocked" : val >= 0.72 ? "bar-fill-strong" : "bar-fill-weak";
-      fill.className = `bar-fill ${tone}`;
-      fill.style.width = `${Math.round(val * 100)}%`;
-      track.appendChild(fill);
-
-      const num = document.createElement("span");
-      num.className = "bar-num";
-      num.textContent = `${Math.round(val * 100)}%`;
-
-      row.appendChild(label);
-      row.appendChild(track);
-      row.appendChild(num);
-      els.bars.appendChild(row);
-    }
-
-    const dict = I18N[lang];
-    els.outWeakest.textContent = `${dict.weakPrefix}${READER_NAMES[st.weakestId - 1]} (${Math.round(st.scores[st.weakestId] * 100)}%)`;
-    els.outLeverage.textContent =
-      st.bestId > 0
-        ? `${dict.levPrefix}${READER_NAMES[st.bestId - 1]} → +${(st.bestDelta * 100).toFixed(1)} pp`
-        : `${dict.levPrefix}—`;
+    els.valTenure.textContent = els.tenure.value;
+    els.outPush.textContent = pct(state.push);
+    els.outPull.textContent = pct(state.pull);
+    els.outCombined.textContent = pct(state.combined);
+    bars.forEach(({bar, value}, index) => {
+      bar.value = state.scores[index + 1];
+      value.textContent = pct(bar.value);
+    });
+    els.outWeakest.textContent = (en ? "Lowest score · " : "Низший балл · ") + readers[state.weakestId - 1];
+    els.outLeverage.textContent = state.bestDelta > 0
+      ? (en ? "Largest potential gain · " : "Наибольший резерв · ") + readers[state.bestId - 1]
+        + " (+" + (state.bestDelta * 100).toFixed(1) + (en ? " pp)" : " п. п.)")
+      : "";
   }
 
   function applyPreset(cfg) {
@@ -343,45 +235,9 @@
   bindClick("preset-hidden", () => applyPreset({ visible: false, fresh: true, area: true, format: true, verified: true, cutoff: false, waves: 5, dilution: 30, atom: 0, tenure: 4.5 }));
   bindClick("preset-stale", () => applyPreset({ visible: true, fresh: false, area: true, format: true, verified: true, cutoff: false, waves: 3, dilution: 40, atom: 1, tenure: 3.5 }));
   bindClick("preset-cutoff", () => applyPreset({ visible: true, fresh: true, area: true, format: true, verified: true, cutoff: true, waves: 5, dilution: 20, atom: 2, tenure: 4.0 }));
-
-  [els.visible, els.fresh, els.area, els.format, els.verified, els.cutoff, els.waves, els.dilution, els.atom, els.tenure]
-    .filter(Boolean)
-    .forEach((node) => node.addEventListener("input", updateSimulator));
-
-  // Tabs & copy button
-  const tabBtns = document.querySelectorAll(".tab-btn");
-  const codeBlocks = {
-    ps: document.getElementById("code-ps"),
-    bash: document.getElementById("code-bash"),
-    mcp: document.getElementById("code-mcp"),
-    docker: document.getElementById("code-docker"),
-  };
-  let activeTab = "ps";
-  tabBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      activeTab = btn.getAttribute("data-tab") || "ps";
-      tabBtns.forEach((b) => b.classList.toggle("active", b === btn));
-      Object.entries(codeBlocks).forEach(([k, pre]) => {
-        if (pre) pre.classList.toggle("hidden", k !== activeTab);
-      });
-    });
-  });
-
-  const copyBtn = document.getElementById("copy-btn");
-  if (copyBtn) {
-    copyBtn.addEventListener("click", async () => {
-      const pre = codeBlocks[activeTab];
-      if (!pre || !navigator.clipboard) return;
-      try {
-        await navigator.clipboard.writeText(pre.textContent || "");
-        const prev = I18N[lang].copy;
-        copyBtn.textContent = I18N[lang].copied;
-        setTimeout(() => { copyBtn.textContent = prev; }, 1400);
-      } catch (_) {
-        /* ignore clipboard rejection */
-      }
-    });
-  }
-
+  const simulator = byId("simulator");
+  simulator.addEventListener("input", updateSimulator);
   updateSimulator();
+  simulator.hidden = false;
+  if (location.hash === "#simulator") simulator.open = true;
 })();

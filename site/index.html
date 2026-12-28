@@ -1,435 +1,249 @@
 <!doctype html>
-<html lang="ru">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
-    />
-    <title>hh-agent — поиск вакансий и подготовка резюме</title>
-    <meta
-      name="description"
-      content="Сопоставьте вакансию со своим опытом. Проверьте, на какие факты опирается резюме, отредактируйте письмо и отправьте отклик сами."
-    />
-    <meta name="color-scheme" content="light dark" />
-    <link rel="canonical" href="https://konkovdv.github.io/hh-agent/" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="hh-agent" />
-    <meta property="og:title" content="hh-agent — a local job search assistant" />
-    <meta
-      property="og:description"
-      content="Compare a job description with your experience. Review the source of each résumé bullet, edit your cover letter and apply yourself."
-    />
-    <meta property="og:url" content="https://konkovdv.github.io/hh-agent/" />
-    <meta property="og:image" content="https://konkovdv.github.io/hh-agent/assets/og-card.svg" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="hh-agent — a local job search assistant" />
-    <meta
-      name="twitter:description"
-      content="Compare a job description with your experience. Review the source of each résumé bullet, edit your cover letter and apply yourself."
-    />
-    <meta name="twitter:image" content="https://konkovdv.github.io/hh-agent/assets/og-card.svg" />
-    <link rel="stylesheet" href="styles.css" />
-    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
-  </head>
-  <body>
-    <a class="skip-link" href="#main" data-i18n="skip">Перейти к содержимому</a>
-
-    <header class="site-header">
-      <div class="container header-inner">
-        <a class="brand" href="#top">
-          <img src="assets/icon.svg" alt="hh-agent" width="28" height="28" />
-          <span>hh-agent</span>
-        </a>
-        <nav class="nav-links" aria-label="Разделы">
-          <a href="#architecture" data-i18n="navArch">Архитектура</a>
-          <a href="#simulator" data-i18n="navSim">Симулятор</a>
-          <a href="#cases" data-i18n="navCases">Кейсы</a>
-          <a href="#strategy" data-i18n="navStrategy">Стратегия</a>
-          <a href="#demos" data-i18n="navDemos">Демо</a>
-          <a href="#pillars" data-i18n="navPillars">Ядро</a>
-          <a href="#quickstart" data-i18n="navStart">Запуск</a>
-          <a href="#scope" data-i18n="navScope">Границы</a>
-        </nav>
-        <div class="header-controls">
-          <button type="button" class="ctrl-btn" id="lang-toggle" aria-label="Switch language">EN</button>
-          <button type="button" class="ctrl-btn" id="theme-toggle" aria-label="Toggle theme">☀</button>
+<html lang="{{lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>{{title}}</title>
+  <meta name="description" content="{{desc}}">
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="alternate" hreflang="ru" href="{{site}}">
+  <link rel="alternate" hreflang="en" href="{{site}}en.html">
+  <link rel="alternate" hreflang="x-default" href="{{site}}">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{title}}">
+  <meta property="og:description" content="{{desc}}">
+  <meta property="og:url" content="{{canonical}}">
+  <meta property="og:image" content="{{site}}assets/og-card.svg">
+  <meta property="og:image:alt" content="hh-agent · Python · SQLite · Docker · MCP">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">{{skip}}</a>
+  <header class="wrap bar" id="top">
+    <a class="brand" href="#top"><img width="34" height="34" src="assets/icon.svg" alt="">hh-agent</a>
+    <nav aria-label="{{nav}}">
+      <a href="#cases">{{check}}</a>
+      <a href="#interview">{{practice}}</a>
+      <a href="#quickstart">{{install}}</a>
+      <a href="#demos">{{examples}}</a>
+    </nav>
+    <div class="tools">
+      <a id="lang-toggle" href="{{target}}" lang="{{other}}" hreflang="{{other}}" aria-label="{{other_name}}">{{switch_lang}}</a>
+      <button id="theme" hidden aria-label="{{theme}}" aria-pressed="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M12 3a9 9 0 0 1 0 18z"/></svg>
+      </button>
+      <a class="repo" href="{{repo}}">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap hero">
+      <div class="intro">
+        <p class="eyebrow"><span class="dot"></span>{{local}}</p>
+        <h1>{{headline}} <em>{{headend}}</em></h1>
+        <p class="lead">{{summary}}</p>
+        <div class="row">
+          <a class="btn primary" href="#quickstart">{{launch}} <span aria-hidden="true">↓</span></a>
+          <a class="btn" href="demo/resume-ats.html">{{cv}} <span aria-hidden="true">↗</span></a>
+        </div>
+        <p class="caption">Python 3.12+ <b>·</b> {{deps}} <b>·</b> MIT</p>
+      </div>
+      <section id="cases" class="paper explorer" data-switch>
+        <div class="ribbon"><span class="eyebrow">{{sample}}</span><span class="mono">№ 01</span></div>
+        <h2>{{job}}</h2>
+        <p>{{facts}}</p>
+        <p id="degree-label" class="label">{{degree}}</p>
+        <div class="tabs" aria-labelledby="degree-label" hidden>
+          <button aria-controls="required">{{req}}</button>
+          <button aria-controls="optional">{{opt}}</button>
+          <button aria-controls="ignored">{{ignore}}</button>
+        </div>
+        <div class="panel" id="required"><strong class="fallback">{{req}}</strong>
+          <blockquote lang="ru">{{degree_required}}</blockquote>
+          <p class="translation" lang="en">Python and PostgreSQL. A degree is required.</p>
+          <div class="verdict"><strong>{{required_result}}</strong><span class="mono">{{degree_required_score}}</span></div>
+          <p>{{required_note}}</p>
+        </div>
+        <div class="panel" id="optional"><strong class="fallback">{{opt}}</strong>
+          <blockquote lang="ru">{{degree_desirable}}</blockquote>
+          <p class="translation" lang="en">Python and PostgreSQL. A degree is a plus.</p>
+          <div class="verdict"><strong>{{optional_result}}</strong><span class="mono">{{degree_desirable_score}}</span></div>
+          <p>{{optional_note}}</p>
+        </div>
+        <div class="panel" id="ignored"><strong class="fallback">{{ignore}}</strong>
+          <blockquote lang="ru">{{no_degree_needed}}</blockquote>
+          <p class="translation" lang="en">Python and PostgreSQL. No degree required.</p>
+          <div class="verdict"><strong>{{ignored_result}}</strong><span class="mono">{{no_degree_needed_score}}</span></div>
+          <p>{{ignored_note}}</p>
+        </div>
+        <div class="paper-foot"><span>{{hint}}</span><a href="demo/training.json">{{source}} ↗</a></div>
+      </section>
+    </div>
+    <section class="wrap steps" id="architecture" aria-label="{{flow}}">
+      <div><span class="mono">01 /</span><h2>{{step01}}</h2><p>{{about01}}</p></div>
+      <div><span class="mono">02 /</span><h2>{{step02}}</h2><p>{{about02}}</p></div>
+      <div><span class="mono">03 /</span><h2>{{step03}}</h2><p>{{about03}}</p></div>
+    </section>
+    <section class="training" id="interview">
+      <div class="wrap duo">
+        <div><p class="eyebrow">{{trainer}}</p>
+          <h2>{{ask}}</h2>
+          <p>{{ask_note}}</p>
+          <p>{{role_note}}</p>
+          <a href="{{repo}}/blob/main/docs/interview.md">{{more}} ↗</a>
+        </div>
+        <div class="paper" data-switch>
+          <div class="tabs" aria-label="{{compare}}" hidden>
+            <button aria-controls="generic">{{short}}</button>
+            <button aria-controls="specific">{{long}}</button>
+          </div>
+          <div class="panel" id="generic"><strong class="fallback">{{short}}</strong>
+            <blockquote lang="ru">{{generic_answer}}</blockquote>
+            <p class="translation" lang="en">I built a project using PostgreSQL. The result improved by 99%. Our team worked hard and made the product better for all users.</p>
+            <div class="grade"><strong>{{generic_score}}<small>/10</small></strong><p>{{generic_why}}</p></div>
+            <p class="probe" lang="ru">{{generic_probe}}</p>
+            <p class="translation" lang="en">What did you measure? Name the source, timeframe and baseline.</p>
+          </div>
+          <div class="panel" id="specific"><strong class="fallback">{{long}}</strong>
+            <blockquote lang="ru">{{specific_answer}}</blockquote>
+            <p class="translation" lang="en">I chose a composite PostgreSQL index on customer and date for the orders table. Order history loaded faster at the cost of slower writes. I compared plans with EXPLAIN ANALYZE.</p>
+            <div class="grade"><strong>{{specific_score}}<small>/10</small></strong><p>{{specific_why}}</p></div>
+            <p class="probe" lang="ru">{{specific_probe}}</p>
+            <p class="translation" lang="en">What would you change if the main constraint changed?</p>
+          </div>
+          <p class="small">{{score}}</p>
         </div>
       </div>
-    </header>
-
-    <main id="main">
-      <section class="hero" id="top">
-        <div class="container">
-          <div class="hero-grid">
-            <div>
-              <span class="eyebrow" data-i18n="eyebrow">Python 3.12+ stdlib · MIT · v{{version}}</span>
-              <h1 data-i18n="heroTitle">Поиск работы на hh.ru с проверкой фактов</h1>
-              <p class="hero-lead" data-i18n="heroLead">Сопоставьте вакансию со своим опытом. Проверьте, на какие факты опирается резюме, отредактируйте письмо и отправьте отклик сами.</p>
-              <div class="cta-row">
-                <a class="btn btn-primary" href="https://github.com/KonkovDV/hh-agent" data-i18n="ctaRepo">Репозиторий GitHub</a>
-                <a class="btn" href="#simulator" data-i18n="ctaSim">Попробовать симулятор</a>
-                <a class="btn" href="demo/resume-ats.html" data-i18n="ctaAts">Пример резюме</a>
-                <a class="btn" href="demo/kanban-board.html" data-i18n="ctaKanban">Канбан-доска</a>
-                <a class="btn" href="https://github.com/KonkovDV/hh-agent/tree/main/docs" data-i18n="ctaDocs">Документация</a>
-              </div>
-            </div>
-            <div class="hero-card">
-              <img src="assets/og-card.svg" alt="hh-agent architecture overview" width="600" height="315" />
-              <div class="meta-strip">
-                <span class="meta-pill">v{{version}}</span>
-                <span class="meta-pill">0 runtime deps</span>
-                <span class="meta-pill">{{mcp_tools_count}} MCP tools</span>
-                <span class="meta-pill">{{claims_count}} claims</span>
-                <span class="meta-pill">OFF == ON</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="kpi-grid" aria-label="Сводные метрики коммита">
-            <div class="kpi-box">
-              <div class="kpi-val">{{tests_count}}</div>
-              <div class="kpi-lbl" data-i18n="kpiTests">тестовых функций в исходниках</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-val">{{mcp_tools_count}}</div>
-              <div class="kpi-lbl" data-i18n="kpiMcp">MCP-инструментов (JSON-RPC 2.0)</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-val">{{docs_count}}</div>
-              <div class="kpi-lbl" data-i18n="kpiDocs">документов в docs/</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-val">{{sandbox_savings_pct}}%</div>
-              <div class="kpi-lbl" data-i18n="kpiSavings">доля учебных вакансий без вызова модели</div>
-            </div>
-          </div>
+    </section>
+    <section class="wrap block duo" id="quickstart">
+      <div>
+        <p class="eyebrow">{{startcap}}</p>
+        <h2>{{tryit}}</h2>
+        <p>{{first}}</p>
+        <div class="row">
+          <a class="btn primary" href="{{repo}}/archive/refs/heads/main.zip">{{zip}} ↓</a>
+          <a href="{{repo}}/blob/main/docs/operations.md">{{guide}} ↗</a>
         </div>
-      </section>
-
-      <section class="block" id="architecture">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="archTitle">Как устроена оценка резюме</h2>
-            <p data-i18n="archLead">Симулятор отдельно оценивает видимость в поиске и соответствие вакансии при отклике. Условия и веса заданы в проекте. Внутренние настройки hh.ru неизвестны.</p>
-          </div>
-          <div class="card diagram-wrap">
-            <svg class="arch-svg" viewBox="0 0 880 250" role="img" aria-labelledby="arch-svg-title">
-              <title id="arch-svg-title">hh-agent two-sided hh.ru engine and safety contours</title>
-
-              <rect class="arch-box" x="14" y="24" width="160" height="72" rx="8" />
-              <text class="arch-title" x="28" y="50">Hard Conditions</text>
-              <text class="arch-sub" x="28" y="70">visible · &lt;=42d</text>
-              <text class="arch-sub" x="28" y="85">area · format</text>
-
-              <line class="arch-arrow" x1="174" y1="60" x2="210" y2="60" />
-              <polygon points="206,54 216,60 206,66" fill="var(--accent)" />
-
-              <rect class="arch-box" x="216" y="18" width="184" height="84" rx="8" />
-              <text class="arch-title" x="230" y="44">Pull: Search Layers</text>
-              <text class="arch-sub" x="230" y="64">#1 Base Boolean</text>
-              <text class="arch-sub" x="230" y="79">#2 Smart Search (42d)</text>
-              <text class="arch-sub" x="230" y="94">#5 Deep Search (5 waves)</text>
-
-              <rect class="arch-box" x="216" y="116" width="184" height="54" rx="8" />
-              <text class="arch-title" x="230" y="140">Push: Response</text>
-              <text class="arch-sub" x="230" y="158">#3 Response ML Sorting</text>
-
-              <line class="arch-arrow" x1="400" y1="60" x2="438" y2="88" />
-              <line class="arch-arrow" x1="400" y1="143" x2="438" y2="112" />
-
-              <rect class="arch-box-core" x="438" y="44" width="212" height="106" rx="8" />
-              <text class="arch-title" x="452" y="70">Shared Funnel Readers</text>
-              <text class="arch-sub" x="452" y="90">#4 LLM Neuro-Screening</text>
-              <text class="arch-sub" x="452" y="106">#6 ML Tenure in Role</text>
-              <text class="arch-sub" x="452" y="122">#7 6-8s Preview Card</text>
-              <text class="arch-sub" x="452" y="138">#8 Antifraud &amp; Profile</text>
-
-              <line class="arch-arrow" x1="650" y1="97" x2="686" y2="97" />
-              <polygon points="682,91 692,97 682,103" fill="var(--accent)" />
-
-              <rect class="arch-box-guard" x="692" y="44" width="172" height="106" rx="8" />
-              <text class="arch-title" x="706" y="70">Compliance Gate</text>
-              <text class="arch-sub" x="706" y="90">Notary OFF == ON</text>
-              <text class="arch-sub" x="706" y="106">HMAC Mandate+Nonce</text>
-              <text class="arch-sub" x="706" y="122">HITL Review Queue</text>
-              <text class="arch-sub" x="706" y="138">ACID + Merkle Log</text>
-
-              <rect class="arch-box" x="14" y="188" width="850" height="46" rx="8" />
-              <text class="arch-title" x="30" y="216">Fail-closed: 403 / CAPTCHA / has_test / external response_url -&gt; PAUSED_HUMAN_ACTION (no bypass, no stealth)</text>
-              <line class="arch-arrow-muted" x1="778" y1="150" x2="778" y2="188" />
-            </svg>
-          </div>
+      </div>
+      <div class="paper terminal" data-switch>
+        <div class="tabs" aria-label="{{os}}" hidden>
+          <button aria-controls="win">Windows</button>
+          <button aria-controls="unix">Linux / macOS</button>
+          <button aria-controls="docker">Docker</button>
+          <button aria-controls="offline">{{test}}</button>
         </div>
-      </section>
-
-      <section class="block" id="simulator">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="simTitle">Что меняет оценку</h2>
-            <p data-i18n="simLead">Измените город, видимость или дату обновления резюме. Значения на шкалах показывают результат модели. По ним нельзя предсказать приглашение.</p>
-          </div>
-          <div class="card">
-            <div class="preset-row">
-              <button type="button" class="btn btn-sm" id="preset-fintech">Fintech Fresh</button>
-              <button type="button" class="btn btn-sm" id="preset-hidden">Bioinfo Hidden Slot</button>
-              <button type="button" class="btn btn-sm" id="preset-stale">Stale &gt; 42d</button>
-              <button type="button" class="btn btn-sm" id="preset-cutoff">Cutoff Veto</button>
-            </div>
-            <div class="sim-grid">
-              <div>
-                <div class="sim-group">
-                  <div class="sim-group-title" data-i18n="simHard">Жёсткие условия (Conditions)</div>
-                  <div class="check-list">
-                    <label class="check-item"><input type="checkbox" id="sim-visible" checked /> <span data-i18n="lblVisible">visible_to_all</span></label>
-                    <label class="check-item"><input type="checkbox" id="sim-fresh" checked /> <span data-i18n="lblFresh">Возраст &lt;= 42 дн.</span></label>
-                    <label class="check-item"><input type="checkbox" id="sim-area" checked /> <span data-i18n="lblArea">Совпадает город</span></label>
-                    <label class="check-item"><input type="checkbox" id="sim-format" checked /> <span data-i18n="lblFormat">Совпадает формат</span></label>
-                    <label class="check-item"><input type="checkbox" id="sim-verified" checked /> <span data-i18n="lblVerified">Бейдж тестов/Госуслуг</span></label>
-                    <label class="check-item"><input type="checkbox" id="sim-cutoff" /> <span data-i18n="lblCutoff">Cutoff-вето судьи</span></label>
-                  </div>
-                </div>
-                <div class="sim-group">
-                  <div class="slider-row">
-                    <label for="sim-waves"><span data-i18n="lblWaves">Волны Deep Search</span><strong class="mono" id="val-waves">5/5</strong></label>
-                    <input type="range" id="sim-waves" min="0" max="5" step="1" value="5" />
-                  </div>
-                  <div class="slider-row">
-                    <label for="sim-dilution"><span data-i18n="lblDilution">Размытие навыков (dilution)</span><strong class="mono" id="val-dilution">25%</strong></label>
-                    <input type="range" id="sim-dilution" min="0" max="80" step="5" value="25" />
-                  </div>
-                  <div class="slider-row">
-                    <label for="sim-atom"><span data-i18n="lblAtom">Ошибки атомарности цитат</span><strong class="mono" id="val-atom">1</strong></label>
-                    <input type="range" id="sim-atom" min="0" max="5" step="1" value="1" />
-                  </div>
-                  <div class="slider-row">
-                    <label for="sim-tenure"><span data-i18n="lblTenure">Релевантный стаж (лет)</span><strong class="mono" id="val-tenure">4.0</strong></label>
-                    <input type="range" id="sim-tenure" min="0" max="6" step="0.5" value="4" />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div class="gauge-row">
-                  <div class="gauge">
-                    <div class="gauge-val" id="out-push">0%</div>
-                    <div class="gauge-lbl" data-i18n="gPush">Push survival</div>
-                  </div>
-                  <div class="gauge">
-                    <div class="gauge-val" id="out-pull">0%</div>
-                    <div class="gauge-lbl" data-i18n="gPull">Pull survival</div>
-                  </div>
-                  <div class="gauge">
-                    <div class="gauge-val" id="out-combined">0%</div>
-                    <div class="gauge-lbl" data-i18n="gCombined">Combined (OR)</div>
-                  </div>
-                </div>
-                <div class="reader-bars" id="reader-bars"></div>
-                <div class="leverage-box" id="leverage-box">
-                  <strong id="out-weakest">Слабое звено: —</strong><br />
-                  <span id="out-leverage">Рычаг #1: —</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="block" id="cases">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="casesTitle">Два учебных примера</h2>
-            <p data-i18n="casesLead">Показатели рассчитаны на вымышленных вакансиях при сборке сайта.</p>
-          </div>
-          <div class="grid-2">
-            <div class="card">
-              <h3>osint_fintech_fresh → <span class="mono">{{fin_resume}}</span></h3>
-              <div class="case-stat"><span>Deep Search waves</span><strong class="mono">{{fin_waves}}/5 (cliff {{fin_cliff}})</strong></div>
-              <div class="case-stat"><span>Push / Pull / Combined</span><strong class="mono">{{fin_push}} / {{fin_pull}} / {{fin_combined}}</strong></div>
-              <div class="case-stat"><span>Weakest link</span><strong class="mono">{{fin_weakest}}</strong></div>
-              <div class="case-stat"><span>#1 Leverage action</span><strong class="mono">{{fin_top_action}} (+{{fin_top_delta}})</strong></div>
-              <div class="cta-row mt-sm"><a class="btn btn-sm" href="demo/hh-twin-fintech.json">JSON-отчёт</a></div>
-            </div>
-            <div class="card">
-              <h3>osint_csp_bio → <span class="mono">{{bio_resume}}</span></h3>
-              <div class="case-stat"><span>Deep Search waves</span><strong class="mono">{{bio_waves}}/5 (cliff {{bio_cliff}})</strong></div>
-              <div class="case-stat"><span>Hard blockers</span><strong class="mono">{{bio_blockers}}</strong></div>
-              <div class="case-stat"><span>Push / Pull / Combined</span><strong class="mono">{{bio_push}} / {{bio_pull}} / {{bio_combined}}</strong></div>
-              <div class="case-stat"><span>Weakest link</span><strong class="mono">{{bio_weakest}}</strong></div>
-              <div class="case-stat"><span>#1 Leverage action</span><strong class="mono">{{bio_top_action}} (+{{bio_top_delta}})</strong></div>
-              <div class="cta-row mt-sm"><a class="btn btn-sm" href="demo/hh-twin-bio.json">JSON-отчёт</a></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="block" id="strategy">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="stratTitle">Сравнение стратегий поиска</h2>
-            <p data-i18n="stratLead">Для расчёта взяты 60 дней и 18 подходящих вакансий в день. Все результаты получены в симуляторе.</p>
-          </div>
-          <div class="card table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Стратегия</th>
-                  <th>N/день</th>
-                  <th>Откликов</th>
-                  <th>Inv Att.</th>
-                  <th>Rate</th>
-                  <th>Offers</th>
-                  <th>Survival</th>
-                  <th>Burned</th>
-                  <th>U(pi,N)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {{strategy_rows}}
-              </tbody>
-            </table>
-            <p class="note-line">
-              SandboxEvaluator (n={{sandbox_n}}, K=5, фикстуры): baseline nDCG@5 = <span class="mono">{{sandbox_ndcg_base}}</span>,
-              tuned nDCG@5 = <span class="mono">{{sandbox_ndcg_tuned}}</span>, экономия LLM-вызовов = <span class="mono">{{sandbox_savings_pct}}%</span>.
-              <a href="demo/strategy-sim.json">strategy-sim.json</a>
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section class="block" id="demos">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="demosTitle">Примеры документов и отчётов</h2>
-            <p data-i18n="demosLead">Все файлы ниже собраны из учебного профиля и вымышленных вакансий.</p>
-          </div>
-          <div class="grid-3">
-            <div class="card demo-card">
-              <h3>Резюме для печати</h3>
-              <p>Резюме из учебного профиля. Локальная оценка соответствия вакансии — {{ats_score_10}}/10.</p>
-              <a class="btn btn-sm" href="demo/resume-ats.html">Открыть HTML</a>
-            </div>
-            <div class="card demo-card">
-              <h3>Канбан-доска</h3>
-              <p>Доска с результатами обработки учебных вакансий. Всего карточек — {{kanban_cards}}.</p>
-              <a class="btn btn-sm" href="demo/kanban-board.html">Открыть доску</a>
-            </div>
-            <div class="card demo-card">
-              <h3>Карточка агента</h3>
-              <p>Пример карточки и неподписанного набора утверждений из учебного профиля.</p>
-              <a class="btn btn-sm" href="demo/a2a-agent-card.json">Открыть JSON</a>
-            </div>
-            <div class="card demo-card">
-              <h3>OASIS SARIF 2.1.0</h3>
-              <p>Статический отчёт аудита Единого профиля и диагностики воронки (advisory → informational).</p>
-              <a class="btn btn-sm" href="demo/audit.sarif.json">Открыть SARIF</a>
-            </div>
-            <div class="card demo-card">
-              <h3>8-Reader Twin (Fintech)</h3>
-              <p>Полный отчёт по osint_fintech_fresh: все 8 читателей, 5 волн Deep Search и атомарность цитат.</p>
-              <a class="btn btn-sm" href="demo/hh-twin-fintech.json">Открыть JSON</a>
-            </div>
-            <div class="card demo-card">
-              <h3>Evidence Summary</h3>
-              <p>Машинно-читаемая сводка чисел, версий, ссылок и хэшей текущего билда сайта.</p>
-              <a class="btn btn-sm" href="evidence-summary.json">Открыть JSON</a>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="block" id="pillars">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="pillarsTitle">Что проверяет программа</h2>
-            <p data-i18n="pillarsLead">У каждой проверки своя задача и свои ограничения.</p>
-          </div>
-          <div class="grid-4">
-            <div class="card pillar"><h3>Отбор вакансий</h3><p>Зарплата, регион, формат работы и список исключений проверяются до подготовки письма.</p></div>
-            <div class="card pillar"><h3>Происхождение опыта</h3><p>Для каждой фразы в разделе опыта можно найти исходную запись в профиле.</p></div>
-            <div class="card pillar"><h3>Выбор контактов</h3><p>В HTML, LaTeX и JSON можно оставить только выбранные каналы связи.</p></div>
-            <div class="card pillar"><h3>Независимая проверка</h3><p>Советы не меняют решение проверяющего модуля для одного и того же пакета.</p></div>
-            <div class="card pillar"><h3>Одобрение</h3><p>Черновик одобряется отдельно от подтверждения ручной отправки.</p></div>
-            <div class="card pillar"><h3>Журнал</h3><p>Состояния откликов сверяются с историей переходов в SQLite.</p></div>
-            <div class="card pillar"><h3>Ограничения площадки</h3><p>CAPTCHA, тесты и внешние формы требуют ручного действия.</p></div>
-            <div class="card pillar"><h3>Доступ к аналитике</h3><p>Через MCP доступны {{mcp_tools_count}} инструмента для чтения и расчётов.</p></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="block" id="quickstart">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="qsTitle">Быстрый старт</h2>
-            <p data-i18n="qsLead">Запустите одну команду из корня проекта с Python 3.12 или новее. Учебная панель откроется по адресу http://127.0.0.1:8787/.</p>
-          </div>
-          <div class="card">
-            <div class="tab-bar" role="tablist">
-              <button type="button" class="tab-btn active" data-tab="ps" role="tab">PowerShell</button>
-              <button type="button" class="tab-btn" data-tab="bash" role="tab">Bash</button>
-              <button type="button" class="tab-btn" data-tab="mcp" role="tab">MCP</button>
-              <button type="button" class="tab-btn" data-tab="docker" role="tab">Docker</button>
-            </div>
-            <div class="code-wrap">
-              <button type="button" class="copy-btn" id="copy-btn" data-i18n="copy">Копировать</button>
-              <pre id="code-ps"><code>.\start.bat -SeedDemo</code></pre>
-              <pre id="code-bash" class="hidden"><code>./start.sh --demo</code></pre>
-              <pre id="code-mcp" class="hidden"><code>python -m pip install -e . --no-deps
-hh-agent mcp-serve --transport stdio</code></pre>
-              <pre id="code-docker" class="hidden"><code># Windows
+        <div class="panel command" id="win"><strong class="fallback">Windows</strong><pre><code>.\start.bat -SeedDemo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="unix"><strong class="fallback">Linux / macOS</strong><pre><code>./start.sh --demo</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="docker"><strong class="fallback">Docker</strong><pre><code># PowerShell
 .\start-docker.ps1
-# Linux / macOS
-./start-docker.sh</code></pre>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="block" id="scope">
-        <div class="container">
-          <div class="section-head">
-            <h2 data-i18n="scopeTitle">Возможности и ограничения</h2>
-            <p data-i18n="scopeLead">Исходный код и тесты перечислены в реестре проверок.</p>
-          </div>
-          <div class="card table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Область</th>
-                  <th>Статус</th>
-                  <th>Комментарий</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr><td>FSM, ACID, Merkle, Notary OFF == ON</td><td><span class="chip chip-pass">в коде</span></td><td>Покрыто pytest и AST-проверкой test_compliance_ast.py</td></tr>
-                <tr><td>8-Reader Twin &amp; Zero-Fabrication ATS</td><td><span class="chip chip-pass">в коде</span></td><td>Чистый stdlib, проверяемые выходы на фикстурах</td></tr>
-                <tr><td>Статистика живого найма на hh.ru</td><td><span class="chip chip-warn">не заявляется</span></td><td>Все метрики витрины относятся к фикстурам и симулятору</td></tr>
-                <tr><td>Скрытые boolean-фильтры / позиция в очереди судьи</td><td><span class="chip chip-warn">not_checked</span></td><td>Недоступно снаружи hh.ru без приватных данных</td></tr>
-                <tr><td>Обход CAPTCHA / антибота / спуфинг UA</td><td><span class="chip chip-block">вне охвата</span></td><td>Принципиально запрещено; при 403/CAPTCHA → PAUSED_HUMAN_ACTION</td></tr>
-                <tr><td>Live-подсказки на интервью / фабрикация опыта</td><td><span class="chip chip-block">вне охвата</span></td><td>Подготовка только до интервью и строго по EvidenceFact</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <footer class="site-footer">
-      <div class="container footer-inner">
-        <div><strong>hh-agent v{{version}}</strong> · MIT License · Copyright (c) 2026 KonkovDV</div>
-        <div class="footer-links">
-          <a href="https://github.com/KonkovDV/hh-agent/blob/main/CLAIMS_REGISTRY.md">CLAIMS_REGISTRY</a>
-          <a href="https://github.com/KonkovDV/hh-agent/blob/main/SECURITY.md">SECURITY</a>
-          <a href="https://github.com/KonkovDV/hh-agent/blob/main/LIMITS.md">LIMITS</a>
-          <a href="https://github.com/KonkovDV/hh-agent/blob/main/CHANGELOG.md">CHANGELOG</a>
-          <a href="https://github.com/KonkovDV/hh-agent/blob/main/AGENTS.md">AGENTS</a>
-          <a href="https://github.com/KonkovDV/hh-agent/blob/main/CITATION.cff">CITATION</a>
-          <a href="https://github.com/KonkovDV/hh-agent/blob/main/CONTRIBUTING.md">CONTRIBUTING</a>
-        </div>
+# Bash
+./start-docker.sh</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <div class="panel command" id="offline"><strong class="fallback">{{test}}</strong><pre><code>python -S scripts/check_offline.py</code></pre><button type="button" class="copy" hidden>{{copy}}</button></div>
+        <p class="small" aria-live="polite" id="copy-status"></p>
+        <p>{{url}} <code>http://127.0.0.1:8787/</code>. {{token}}</p>
+        <p class="small">{{store}}</p>
       </div>
-    </footer>
+    </section>
 
-    <script src="app.js"></script>
-  </body>
+    <section class="wrap block" id="demos">
+      <p class="eyebrow">{{casecap}}</p>
+      <h2>{{files}}</h2>
+      <p class="sub">{{synth}}</p>
+      <div class="files">
+        <a href="demo/resume-ats.html"><span>{{file0}}</span><small>HTML ↗</small></a>
+        <a href="demo/kanban-board.html"><span>{{file1}}</span><small>HTML ↗</small></a>
+        <a href="demo/training.json"><span>{{file2}}</span><small>JSON ↗</small></a>
+        <a href="demo/offers.json"><span>{{file3}}</span><small>JSON ↗</small></a>
+        <a href="demo/search-lab.json"><span>{{file4}}</span><small>JSON ↗</small></a>
+        <a href="demo/hh-twin-fintech.json"><span>{{file5}}</span><small>JSON ↗</small></a>
+        <a href="demo/hh-twin-bio.json"><span>{{file6}}</span><small>JSON ↗</small></a>
+        <a href="demo/a2a-agent-card.json"><span>{{file7}}</span><small>JSON ↗</small></a>
+        <a href="demo/audit.sarif.json"><span>{{file8}}</span><small>JSON ↗</small></a>
+      </div>
+      <details id="strategy"><summary>{{ranking}}</summary>
+        <p>{{metric}}</p>
+        <div class="scroll" tabindex="0"><table>
+          <thead><tr><th>{{ds}}</th><th>N</th><th>{{before}}</th><th>{{after}}</th></tr></thead>
+          <tbody><tr><th>{{primary}}</th><td>{{primary_n}}</td><td>{{primary_baseline}}</td><td>{{primary_tuned}}</td></tr>
+          <tr><th>{{mixed}}</th><td>{{mixed_n}}</td><td>{{mixed_baseline}}</td><td>{{mixed_tuned}}</td></tr></tbody>
+        </table></div>
+        <h3>{{stratcap}}</h3>
+        <p class="small">{{modelnote}}</p>
+        <div class="scroll" tabindex="0"><table>
+          <thead><tr><th scope="col">{{strategy0}}</th><th scope="col">{{strategy1}}</th><th scope="col">{{strategy2}}</th><th scope="col">{{strategy3}}</th><th scope="col">{{strategy4}}</th><th scope="col">{{strategy5}}</th><th scope="col">{{strategy6}}</th><th scope="col">{{strategy7}}</th><th scope="col">{{strategy8}}</th></tr></thead>
+          <tbody>{{strategy_rows}}</tbody>
+        </table></div>
+        <div class="row"><a href="{{repo}}/blob/main/docs/evaluation.md">{{method}} ↗</a>
+        <a href="demo/strategy-sim.json">{{strategies}} · JSON ↗</a></div>
+      </details>
+      <details id="simulator" hidden>
+        <summary>{{sim}}</summary>
+        <p>{{toy}}</p>
+        <div class="row">
+          <button class="btn" id="preset-fintech">{{preset_fintech}}</button>
+          <button class="btn" id="preset-hidden">{{preset_hidden}}</button>
+          <button class="btn" id="preset-stale">{{preset_stale}}</button>
+          <button class="btn" id="preset-cutoff">{{preset_cutoff}}</button>
+        </div>
+        <div class="duo">
+          <div class="controls">
+            <label><input type="checkbox" id="sim-visible" checked> {{chk_visible}}</label>
+            <label><input type="checkbox" id="sim-fresh" checked> {{chk_fresh}}</label>
+            <label><input type="checkbox" id="sim-area" checked> {{chk_area}}</label>
+            <label><input type="checkbox" id="sim-format" checked> {{chk_format}}</label>
+            <label><input type="checkbox" id="sim-verified" checked> {{chk_verified}}</label>
+            <label><input type="checkbox" id="sim-cutoff"> {{chk_cutoff}}</label>
+            <label for="sim-waves">{{slide_waves}} <b id="val-waves">5</b></label>
+            <input type="range" id="sim-waves" min="0" max="5" step="1" value="5">
+            <label for="sim-dilution">{{slide_dilution}} <b id="val-dilution">25</b></label>
+            <input type="range" id="sim-dilution" min="0" max="80" step="5" value="25">
+            <label for="sim-atom">{{slide_atom}} <b id="val-atom">1</b></label>
+            <input type="range" id="sim-atom" min="0" max="5" step="1" value="1">
+            <label for="sim-tenure">{{slide_tenure}} <b id="val-tenure">4</b></label>
+            <input type="range" id="sim-tenure" min="0" max="6" step="0.5" value="4">
+          </div>
+          <div class="paper">
+            <div class="stats">
+              <span>{{push}}<b id="out-push"></b></span>
+              <span>{{pull}}<b id="out-pull"></b></span>
+              <span>{{total}}<b id="out-combined"></b></span>
+            </div>
+            <div id="reader-bars"></div>
+            <p class="small" id="out-weakest"></p>
+            <p class="small" id="out-leverage"></p>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="wrap block duo" id="scope">
+      <div><p class="eyebrow">{{privacy}}</p>
+        <h2>{{control}}</h2>
+        <p>{{data}}</p>
+        <p>{{limits}}</p>
+        <a href="{{repo}}/blob/main/LIMITS.md">{{limitslink}} ↗</a>
+      </div>
+      <div id="pillars">
+        <h3>{{verify}}</h3>
+        <a href="{{repo}}/actions"><span>{{runs}}</span>GitHub Actions ↗</a>
+        <a href="{{repo}}/tree/main/tests"><span>{{tf}}</span>{{tests_count}} ↗</a>
+        <a href="{{repo}}/blob/main/CLAIMS_REGISTRY.md"><span>{{claims}}</span>{{claims_count}} ↗</a>
+        <a href="{{repo}}/blob/main/docs/12_MCP_AGENT_INTEGRATION.md"><span>{{mcp}}</span>{{mcp_tools_count}} ↗</a>
+        <p class="small">{{testnote}}</p>
+        <a href="evidence-summary.json"><span>{{manifest}}</span>JSON ↗</a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap bar">
+    <a class="brand" href="#top">hh-agent ↑</a>
+    <span>main · {{package}} {{version}} · MIT</span>
+    <a href="{{repo}}/blob/main/CHANGELOG.md">{{changes}}</a>
+    <a href="{{repo}}/blob/main/SECURITY.md">{{security}}</a>
+    <a href="{{repo}}/tree/main/docs">{{docs}} ↗</a>
+  </footer>
+</body>
 </html>

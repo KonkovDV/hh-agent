@@ -1,0 +1,526 @@
+{
+  "title": {
+    "ru": "hh-agent — резюме, отклики и подготовка к собеседованию",
+    "en": "hh-agent — résumé review, applications and interview practice"
+  },
+  "desc": {
+    "ru": "Локальный помощник для hh.ru. Сверьте требования с резюме, проверьте письмо и потренируйтесь отвечать на вопросы. Два учебных примера без регистрации.",
+    "en": "A local assistant for hh.ru. Check a job against your résumé, review the evidence in a cover letter and practise interview answers. Try two examples without signing in."
+  },
+  "skip": {
+    "ru": "К содержанию",
+    "en": "Skip to content"
+  },
+  "nav": {
+    "ru": "Разделы страницы",
+    "en": "Page sections"
+  },
+  "check": {
+    "ru": "Вакансия",
+    "en": "Job review"
+  },
+  "practice": {
+    "ru": "Собеседование",
+    "en": "Interview"
+  },
+  "install": {
+    "ru": "Запуск",
+    "en": "Setup"
+  },
+  "examples": {
+    "ru": "Примеры",
+    "en": "Examples"
+  },
+  "target": {
+    "ru": "en.html",
+    "en": "index.html"
+  },
+  "other": {
+    "ru": "en",
+    "en": "ru"
+  },
+  "other_name": {
+    "ru": "English version",
+    "en": "Русская версия"
+  },
+  "switch_lang": {
+    "ru": "EN",
+    "en": "RU"
+  },
+  "theme": {
+    "ru": "Тёмная тема",
+    "en": "Dark theme"
+  },
+  "local": {
+    "ru": "Локальный помощник для hh.ru",
+    "en": "Local assistant for hh.ru"
+  },
+  "headline": {
+    "ru": "Подходит ли вам",
+    "en": "Does this job"
+  },
+  "headend": {
+    "ru": "вакансия?",
+    "en": "fit you?"
+  },
+  "summary": {
+    "ru": "Сверьте требования с резюме, выберите примеры для письма и подготовьтесь к разговору. Каждый вывод можно проверить по исходной записи. Отклик отправляете вы.",
+    "en": "Check the requirements against your résumé. Choose examples for your cover letter and prepare for the interview. Review the source of each claim. You send the application."
+  },
+  "launch": {
+    "ru": "Запустить у себя",
+    "en": "Run locally"
+  },
+  "cv": {
+    "ru": "Пример резюме",
+    "en": "Sample résumé"
+  },
+  "deps": {
+    "ru": "Стандартная библиотека",
+    "en": "Standard library"
+  },
+  "sample": {
+    "ru": "Учебная вакансия",
+    "en": "Sample job"
+  },
+  "job": {
+    "ru": "Python-разработчик",
+    "en": "Python developer"
+  },
+  "facts": {
+    "ru": "В резюме есть проекты на Python и PostgreSQL. Сведения о дипломе отсутствуют.",
+    "en": "The résumé lists Python and PostgreSQL projects. It does not mention a degree."
+  },
+  "degree": {
+    "ru": "Измените требование к образованию",
+    "en": "Change the degree requirement"
+  },
+  "req": {
+    "ru": "Обязательно",
+    "en": "Required"
+  },
+  "opt": {
+    "ru": "Будет плюсом",
+    "en": "Preferred"
+  },
+  "ignore": {
+    "ru": "Не требуется",
+    "en": "Not required"
+  },
+  "required_result": {
+    "ru": "Уточнить",
+    "en": "Check needed"
+  },
+  "required_note": {
+    "ru": "Есть ли у вас высшее образование? Пока это неизвестно, письмо остаётся на паузе.",
+    "en": "Do you have a degree? The draft is on hold until you clarify."
+  },
+  "optional_result": {
+    "ru": "На проверку",
+    "en": "Ready for review"
+  },
+  "optional_note": {
+    "ru": "Навыки совпали. Диплом даёт преимущество, но его отсутствие в резюме не блокирует черновик.",
+    "en": "The skills match. A degree is a plus, so leaving it out does not block the draft."
+  },
+  "ignored_result": {
+    "ru": "На проверку",
+    "en": "Ready for review"
+  },
+  "ignored_note": {
+    "ru": "Оба навыка есть в профиле. Образование исключено из расчёта.",
+    "en": "Both skills appear in the profile. Education is excluded from scoring."
+  },
+  "hint": {
+    "ru": "Оценка совпадения условий",
+    "en": "Requirement match score"
+  },
+  "source": {
+    "ru": "Исходные данные",
+    "en": "Source data"
+  },
+  "flow": {
+    "ru": "Порядок работы",
+    "en": "How it works"
+  },
+  "step01": {
+    "ru": "Сверьте условия",
+    "en": "Check the job"
+  },
+  "about01": {
+    "ru": "Вставьте текст вакансии. Проверьте зарплату, город и формат. Для обязательного условия без подтверждения появится вопрос.",
+    "en": "Paste the listing and check pay, location and work setup. A missing fact about a mandatory qualification prompts a question."
+  },
+  "step02": {
+    "ru": "Проверьте письмо",
+    "en": "Review the letter"
+  },
+  "about02": {
+    "ru": "Раскройте исходные фразы из резюме. Уберите лишние примеры, перечитайте текст и одобрите черновик.",
+    "en": "Open the supporting quotes from your résumé. Remove examples, review the result and approve the draft."
+  },
+  "step03": {
+    "ru": "Отметьте отправку",
+    "en": "Record submission"
+  },
+  "about03": {
+    "ru": "Отправьте отклик на сайте вакансии. Вернитесь в панель и отметьте отправку. На доске видны следующие этапы.",
+    "en": "Apply on the job site. Return to the dashboard to record that you applied. Track replies and invitations on the board."
+  },
+  "trainer": {
+    "ru": "Тренажёр интервью",
+    "en": "Interview practice"
+  },
+  "ask": {
+    "ru": "Зачем выбрали именно этот индекс?",
+    "en": "Why did you choose that index?"
+  },
+  "ask_note": {
+    "ru": "Один вопрос о PostgreSQL и два ответа. Сравните, как меняется разбор, когда кандидат объясняет цену решения и способ проверки.",
+    "en": "One PostgreSQL question, two answers. Compare the feedback when the candidate explains the trade-off and the verification method."
+  },
+  "role_note": {
+    "ru": "В локальной панели можно выбрать рекрутера, руководителя, технического специалиста или шесть задач по инженерии ИИ.",
+    "en": "Try the local dashboard for recruiter, manager and technical interviews or six AI engineering scenarios."
+  },
+  "more": {
+    "ru": "Как устроена тренировка",
+    "en": "Practice guide (RU)"
+  },
+  "compare": {
+    "ru": "Сравнить ответы",
+    "en": "Compare answers"
+  },
+  "short": {
+    "ru": "С процентом",
+    "en": "With a percentage"
+  },
+  "long": {
+    "ru": "С объяснением",
+    "en": "With reasoning"
+  },
+  "generic_why": {
+    "ru": "Есть контекст, действие и результат. Неясно, как измерили эффект и чем пришлось пожертвовать.",
+    "en": "Context, action and outcome are present. The trade-off and method of measurement are unclear."
+  },
+  "specific_why": {
+    "ru": "Указаны задача, выбор, результат, компромисс и способ проверки.",
+    "en": "The answer covers context, choice, outcome, trade-off and verification."
+  },
+  "score": {
+    "ru": "Балл описывает структуру учебного ответа. Он не подтверждает навык или цифры.",
+    "en": "Scores reflect the structure of the original Russian answers. They do not verify skills or figures."
+  },
+  "copy": {
+    "ru": "Скопировать",
+    "en": "Copy"
+  },
+  "startcap": {
+    "ru": "Быстрый старт",
+    "en": "Quick start"
+  },
+  "tryit": {
+    "ru": "Попробуйте на учебном профиле",
+    "en": "Try it with sample data"
+  },
+  "first": {
+    "ru": "Распакуйте архив и откройте терминал в папке проекта. Для демо нужен Python 3.12+. Доступ к hh.ru и ключи моделей не требуются.",
+    "en": "Extract the archive and open a terminal in the project folder. The demo needs Python 3.12+. You can try it without an hh.ru account or model keys."
+  },
+  "zip": {
+    "ru": "Скачать main · ZIP",
+    "en": "Download main · ZIP"
+  },
+  "guide": {
+    "ru": "Настройка",
+    "en": "Setup guide"
+  },
+  "os": {
+    "ru": "Как запустить",
+    "en": "Launch options"
+  },
+  "test": {
+    "ru": "Проверка",
+    "en": "Check"
+  },
+  "url": {
+    "ru": "Адрес панели",
+    "en": "Dashboard"
+  },
+  "token": {
+    "ru": "Если потребуется, введите HH_AGENT_MCP_TOKEN из локального файла .env.",
+    "en": "If prompted, enter HH_AGENT_MCP_TOKEN from your local .env file."
+  },
+  "store": {
+    "ru": "Для своего профиля уберите флаг демо. Docker использует отдельный том. Команда check_offline.py проверяет примеры без запуска сервера.",
+    "en": "Omit the demo flag for your own profile. Docker uses a separate volume. The check_offline.py command tests examples without starting a server."
+  },
+  "casecap": {
+    "ru": "Примеры из репозитория",
+    "en": "Repository examples"
+  },
+  "files": {
+    "ru": "Посмотрите результат до установки",
+    "en": "Preview the output"
+  },
+  "synth": {
+    "ru": "Все примеры ниже используют вымышленные данные. Оценки отражают правила программы. Они не предсказывают решение работодателя.",
+    "en": "All examples below use synthetic data. Scores describe the rules in this project. They cannot predict an employer’s decision."
+  },
+  "file0": {
+    "ru": "Резюме для одной вакансии",
+    "en": "Tailored résumé"
+  },
+  "file1": {
+    "ru": "Доска откликов",
+    "en": "Application board"
+  },
+  "file2": {
+    "ru": "Требования и ответы",
+    "en": "Requirements and answers"
+  },
+  "file3": {
+    "ru": "Проверка переезда",
+    "en": "Relocation check"
+  },
+  "file4": {
+    "ru": "Расширение поиска",
+    "en": "Search expansion"
+  },
+  "file5": {
+    "ru": "Пример разбора вакансии",
+    "en": "Vacancy breakdown"
+  },
+  "file6": {
+    "ru": "Причины остановки",
+    "en": "Reasons to pause"
+  },
+  "file7": {
+    "ru": "Карточка агента",
+    "en": "Agent card"
+  },
+  "file8": {
+    "ru": "Отчёт проверки",
+    "en": "Audit report"
+  },
+  "ranking": {
+    "ru": "Насколько хорошо упорядочены вакансии",
+    "en": "How well are the vacancies ranked?"
+  },
+  "metric": {
+    "ru": "nDCG@5 показывает, насколько порядок первых пяти позиций близок к учебной разметке. Единица — идеальный порядок. Проверьте результат на обоих наборах.",
+    "en": "nDCG@5 compares the top five positions with the reference labels. A value of one indicates an ideal ordering. Check both sets."
+  },
+  "ds": {
+    "ru": "Выборка",
+    "en": "Dataset"
+  },
+  "before": {
+    "ru": "Базовый",
+    "en": "Baseline"
+  },
+  "after": {
+    "ru": "С настройкой",
+    "en": "Tuned"
+  },
+  "primary": {
+    "ru": "Основная",
+    "en": "Primary"
+  },
+  "mixed": {
+    "ru": "Несколько профессий",
+    "en": "Multiple roles"
+  },
+  "method": {
+    "ru": "Методика",
+    "en": "Methodology"
+  },
+  "strategies": {
+    "ru": "Моделирование стратегий",
+    "en": "Strategy simulation"
+  },
+  "sim": {
+    "ru": "Как условия меняют оценку резюме",
+    "en": "How profile settings affect a score"
+  },
+  "toy": {
+    "ru": "Измените видимость и сравните два пути. Поиск зависит от того, видит ли работодатель резюме. Отклик уже доставлен. Это упрощённая модель с условными коэффициентами.",
+    "en": "Change visibility to compare two paths. Discovery depends on employers seeing your résumé. A submitted application has already reached them. These are illustrative scores from a simplified model."
+  },
+  "preset_fintech": {
+    "ru": "Видимое",
+    "en": "Visible"
+  },
+  "preset_hidden": {
+    "ru": "Скрытое",
+    "en": "Hidden"
+  },
+  "preset_stale": {
+    "ru": "Давно не обновлялось",
+    "en": "Stale"
+  },
+  "preset_cutoff": {
+    "ru": "Есть отсечка",
+    "en": "Threshold missed"
+  },
+  "chk_visible": {
+    "ru": "Резюме видно всем",
+    "en": "Public résumé"
+  },
+  "chk_fresh": {
+    "ru": "Обновляли за последние 42 дня",
+    "en": "Updated within 42 days"
+  },
+  "chk_area": {
+    "ru": "Подходит город",
+    "en": "Location matches"
+  },
+  "chk_format": {
+    "ru": "Подходит формат работы",
+    "en": "Work format matches"
+  },
+  "chk_verified": {
+    "ru": "Есть подтверждение навыка",
+    "en": "Skill verified"
+  },
+  "chk_cutoff": {
+    "ru": "Порог не пройден",
+    "en": "Failed a threshold"
+  },
+  "slide_waves": {
+    "ru": "Совпавшие этапы поиска",
+    "en": "Matching search stages"
+  },
+  "slide_dilution": {
+    "ru": "Доля лишних навыков, %",
+    "en": "Unrelated skills, %"
+  },
+  "slide_atom": {
+    "ru": "Неточные цитаты",
+    "en": "Inexact quotes"
+  },
+  "slide_tenure": {
+    "ru": "Стаж в роли, лет",
+    "en": "Years in role"
+  },
+  "push": {
+    "ru": "Отклик",
+    "en": "Application"
+  },
+  "pull": {
+    "ru": "Поиск",
+    "en": "Search"
+  },
+  "total": {
+    "ru": "Вместе",
+    "en": "Combined"
+  },
+  "privacy": {
+    "ru": "Контроль данных",
+    "en": "Data controls"
+  },
+  "control": {
+    "ru": "Что остаётся у вас",
+    "en": "What stays local"
+  },
+  "data": {
+    "ru": "В локальном режиме профиль, история и заметки хранятся на вашем устройстве. При подключении Telegram или облачной модели часть данных уходит выбранному сервису. Маскировка контактов снижает риск раскрытия.",
+    "en": "Local mode stores your profile, history and notes on your device. Telegram or a cloud model will receive data if you enable them. Contact masking reduces exposure."
+  },
+  "limits": {
+    "ru": "Программа сверяет текст с вашими записями. Подлинность опыта проверяет работодатель. При тесте, CAPTCHA или внешней форме действие остаётся за вами.",
+    "en": "The app checks text against your records. Employers verify your experience. Tests, CAPTCHAs and external forms require your involvement."
+  },
+  "limitslink": {
+    "ru": "Границы проекта",
+    "en": "Project limitations"
+  },
+  "verify": {
+    "ru": "Как перепроверить сборку",
+    "en": "Verify the build"
+  },
+  "runs": {
+    "ru": "Запуски тестов и проверки",
+    "en": "Test runs and checks"
+  },
+  "tf": {
+    "ru": "Функции test_* в исходниках",
+    "en": "Source functions named test_*"
+  },
+  "claims": {
+    "ru": "Утверждения с тестами",
+    "en": "Claims linked to tests"
+  },
+  "mcp": {
+    "ru": "Инструменты MCP для чтения",
+    "en": "Read-only MCP tools"
+  },
+  "testnote": {
+    "ru": "В pytest одна функция может выполняться с несколькими наборами параметров. Число пройденных сценариев смотрите в Actions.",
+    "en": "A single test function can generate several cases. See Actions for executed totals."
+  },
+  "manifest": {
+    "ru": "Сводка по учебным данным",
+    "en": "Sample data summary"
+  },
+  "package": {
+    "ru": "пакет",
+    "en": "package"
+  },
+  "changes": {
+    "ru": "Изменения",
+    "en": "Changelog"
+  },
+  "security": {
+    "ru": "Безопасность",
+    "en": "Security"
+  },
+  "docs": {
+    "ru": "Документация",
+    "en": "Docs"
+  },
+  "strategy0": {
+    "ru": "Стратегия",
+    "en": "Strategy"
+  },
+  "strategy1": {
+    "ru": "В день",
+    "en": "Per day"
+  },
+  "strategy2": {
+    "ru": "Всего",
+    "en": "Total"
+  },
+  "strategy3": {
+    "ru": "Встречи",
+    "en": "Interviews"
+  },
+  "strategy4": {
+    "ru": "Приглашения",
+    "en": "Invitations"
+  },
+  "strategy5": {
+    "ru": "Подходящие офферы",
+    "en": "Relevant offers"
+  },
+  "strategy6": {
+    "ru": "Продолжение поиска",
+    "en": "Survival"
+  },
+  "strategy7": {
+    "ru": "Потерянные контакты",
+    "en": "Lost contacts"
+  },
+  "strategy8": {
+    "ru": "Полезность",
+    "en": "Utility"
+  },
+  "stratcap": {
+    "ru": "Что меняется при разном числе откликов",
+    "en": "Changing the number of applications"
+  },
+  "modelnote": {
+    "ru": "Результаты симуляции зависят от выбранных параметров. В JSON можно проверить значения для каждой стратегии.",
+    "en": "These results depend on simulation settings. See the JSON for each strategy’s metrics."
+  }
+}
