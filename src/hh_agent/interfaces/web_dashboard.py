@@ -58,6 +58,7 @@ from hh_agent.application.radar_tools import (
 )
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.search_lab import compare_search
 from hh_agent.application.search_review import calendar_entry, compare_stages, mark_overlaps, meeting_values
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.domain.errors import (
@@ -777,6 +778,26 @@ _DASHBOARD_JS: Final = """(() => {
   document.getElementById("btn-demo-seed").addEventListener("click", seedDemo);
   document.getElementById("btn-demo-seed-2").addEventListener("click", seedDemo);
 
+  document.getElementById("btn-search-lab").addEventListener("click", async () => {
+    const out = document.getElementById("plan-out");
+    try {
+      const data = await apiPost("/api/search-lab", {});
+      const names = {title:"название", skills:"название или навыки", description:"описание"};
+      const summary = (name, row) => name + " · проверено " + row.checked + " · все обязательные подтверждены у "
+        + row.full_at_k + " · пустых мест " + row.empty + " · Q@" + data.k + " = " + row.q_at_k.toFixed(3);
+      const lines = ["Локальное сравнение среди готовых карточек из последних 100 вакансий.",
+        summary("По названию", data.strict), summary("С расширением", data.expanded),
+        "Q — средняя оценка требований. Пустое место даёт ноль. Лимит проверок " + data.budget + ".", ""];
+      for (const hit of data.expanded.results) {
+        const count = hit.mandatory ? hit.confirmed + "/" + hit.mandatory + " обязательных" : "нет обязательных";
+        const terms = hit.matched_terms.length ? " (" + hit.matched_terms.join(", ") + ")" : "";
+        lines.push(data.titles[hit.vacancy_id] + " · " + names[hit.wave] + terms + " · " + count);
+      }
+      if (!data.expanded.results.length) lines.push("Проверьте требования в карточках или добавьте вакансию.");
+      out.textContent = lines.join("\\n");
+    } catch (e) { out.textContent = "Не удалось сравнить поиск. " + e.message; }
+  });
+
   document.getElementById("btn-plan-day").addEventListener("click", async () => {
     try {
       const regime = document.getElementById("plan-regime").value;
@@ -1019,6 +1040,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool) -> str:
         '<div><h3>Быстрый запуск</h3><div class="row">'
         '<button type="button" class="primary" id="btn-demo-seed">Добавить учебные вакансии</button>'
         '<button type="button" id="btn-plan-day">План дня</button>'
+        '<button type="button" id="btn-search-lab">Сравнить способы поиска</button>'
         '<button type="button" id="btn-scorecard">Сравнить вакансии</button>'
         '<button type="button" id="btn-career-gap">Недостающие навыки</button></div></div>'
         '<div><label for="plan-regime">Режим портфеля</label>'
@@ -1820,7 +1842,7 @@ def _make_handler(
                     )
                     return
 
-                if path == "/api/plan-day":
+                if path in {"/api/plan-day", "/api/search-lab"}:
                     regime_raw = str(body.get("regime") or SearchRegime.CORE_PRECISION.value).strip()
                     regime = SearchRegime(regime_raw)
                     active_interviews = max(0, int(body.get("active_interviews_week", 0)))
@@ -1845,6 +1867,12 @@ def _make_handler(
                                 blocked[vid] = "REVIEW_REQUIRED"
                             else:
                                 scores[vid] = record.judge_score
+                    if path == "/api/search-lab":
+                        ready = [v for v in vacs if v.vacancy_id in scores]
+                        comparison = compare_search(ready, profile, runtime.policy)
+                        comparison["titles"] = {v.vacancy_id: v.title for v in ready}
+                        self._send_json(200, comparison)
+                        return
                     plan = PrecisionPortfolioPlanner().build_daily_plan(
                         vacs, profile, excluded=blocked, judge_scores=scores,
                         regime=regime,

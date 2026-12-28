@@ -53,15 +53,35 @@ def _clauses(text: str) -> Iterator[tuple[str, bool]]:
             yield clause, optional or bool(marker)
 
 
+def _active_clauses(text: str, excluded: set[str]) -> Iterator[tuple[str, bool]]:
+    for clause, optional in _clauses(text):
+        if _NOT_NEEDED.search(clause):
+            positive = _NOT_NEEDED.sub(" ", clause)
+            excluded.update(extract_positive_tech_terms(positive, KNOWN_TECH_TERMS, SYNONYM_MAP))
+        else:
+            yield clause, optional
+
+
+def searchable_terms(vacancy: Vacancy) -> tuple[set[str], set[str]]:
+    """Поля индекса следуют тем же отрицаниям, что и оценка требований."""
+    excluded: set[str] = set()
+    body = {
+        term for clause, _ in _active_clauses(vacancy.description, excluded)
+        for term in extract_positive_tech_terms(clause, KNOWN_TECH_TERMS, SYNONYM_MAP)
+    }
+    labels = (vacancy.reviewed_requirement,) if vacancy.reviewed_requirement else vacancy.key_skills
+    header = {
+        term for field in (vacancy.title, *labels)
+        for term in extract_positive_tech_terms(field, KNOWN_TECH_TERMS, SYNONYM_MAP)
+    }
+    return header - (excluded - body), body
+
+
 def extract_requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
     rules: dict[str, VacancyRequirement] = {}
     terms: dict[str, tuple[bool, str]] = {}
     excluded: set[str] = set()
-    for clause, optional in _clauses(vacancy.description):
-        if _NOT_NEEDED.search(clause):
-            positive = _NOT_NEEDED.sub(" ", clause)
-            excluded.update(extract_positive_tech_terms(positive, KNOWN_TECH_TERMS, SYNONYM_MAP))
-            continue
+    for clause, optional in _active_clauses(vacancy.description, excluded):
         required = not optional
         degree = _DEGREE.search(clause)
         if degree and ("req_edu" not in rules or required):
