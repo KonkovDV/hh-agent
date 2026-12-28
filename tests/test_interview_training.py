@@ -74,6 +74,16 @@ def test_topic_rubric_comparison_and_unconfirmed_metric(training):
     assert not repo.list_events(vacancy.vacancy_id)
 
 
+def test_measurements_are_complete_and_bounded(training):
+    repo, profile, vacancy = training
+    question = saved_interview(repo, profile, vacancy.vacancy_id, "technical").mock_questions[0]
+    assess = InterviewPrepEngine().evaluate_mock_answer
+    answer = "Сократил время с 1,25 секунды до 120 мс. Прирост 12.5%. 120 мс."
+    assert assess(question, answer, profile)["measurements_to_check"] == ["1,25 секунды", "120 мс", "12.5%"]
+    for value in ("9" * 5999 + "%", "9" * 100 + ",25%", "v1.5x", "2 секции"):
+        assert not assess(question, value, profile)["measurements_to_check"]
+
+
 def test_engineering_case_specific_feedback(training):
     repo, profile, vacancy = training
     pack = saved_interview(repo, profile, vacancy.vacancy_id, "ai")

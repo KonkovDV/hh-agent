@@ -93,7 +93,8 @@ def extract_requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
         )
 
     skills: dict[tuple[str, ...], str] = {}
-    for label in vacancy.key_skills:
+    labels = (vacancy.reviewed_requirement,) if vacancy.reviewed_requirement else vacancy.key_skills
+    for label in labels:
         tokens = canonicalize_skill_phrase(label)
         target = (tokens & KNOWN_TECH_TERMS or tokens) - (excluded - terms.keys())
         if target:

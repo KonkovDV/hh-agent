@@ -151,6 +151,11 @@ def test_no_automatic_bypass_on_manual_review(tmp_path):
         with pytest.raises(ValueError):
             pipe.recheck(vac.vacancy_id, p, requirement="говор")
         assert pipe.recheck(vac.vacancy_id, p, requirement="переговоры").state is ApplicationState.AWAITING_APPROVAL
+        saved = repo.get_vacancy(vac.vacancy_id)
+        assert saved.key_skills == vac.key_skills and saved.reviewed_requirement == "переговоры"
+        again = pipe.process_vacancy(vac, p)
+        assert again.reason == "SKIPPED_DUPLICATE" and again.state is ApplicationState.AWAITING_APPROVAL
+        assert pipe.process_vacancy(replace(vac, has_test=True), p).reason == "VACANCY_CHANGED"
         assert repo.verify_state_event_consistency()[0]
 
 

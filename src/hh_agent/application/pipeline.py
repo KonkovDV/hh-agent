@@ -481,7 +481,7 @@ class ApplicationPipeline:
                     rf"(?<!\w){re.escape(quote)}(?!\w)", vacancy.description, re.I,
                 ):
                     raise ValueError("Выберите требование из исходного описания вакансии (2–100 символов).")
-                vacancy = dataclasses.replace(vacancy, key_skills=(quote,))
+                vacancy = dataclasses.replace(vacancy, reviewed_requirement=quote)
                 self.repository.upsert_vacancy(vacancy)
             elif quote:
                 raise ValueError("Сначала уточните сведения в профиле.")

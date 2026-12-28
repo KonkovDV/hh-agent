@@ -208,6 +208,8 @@ class Vacancy:
     response_url: str | None = None
     response_letter_required: bool = False
     archived: bool = False
+    # Локальное уточнение не меняет условия исходного объявления при повторном импорте.
+    reviewed_requirement: str = field(default="", compare=False)
 
     @property
     def hh_url(self) -> str:

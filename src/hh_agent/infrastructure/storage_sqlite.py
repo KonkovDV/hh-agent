@@ -11,6 +11,7 @@ import secrets
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -299,6 +300,7 @@ class SQLiteStateRepository:
                 "response_url": vacancy.response_url,
                 "response_letter_required": vacancy.response_letter_required,
                 "archived": vacancy.archived,
+                "reviewed_requirement": vacancy.reviewed_requirement,
             },
             ensure_ascii=False,
         )
@@ -376,7 +378,7 @@ class SQLiteStateRepository:
                 "currency": row["salary_currency"] or "RUR",
                 "gross": bool(row["salary_gross"]),
             }
-        return vacancy_from_dict(payload)
+        return replace(vacancy_from_dict(payload), reviewed_requirement=payload.get("reviewed_requirement") or "")
 
     def list_vacancies(self, limit: int = 100, *, employer_id: str | None = None) -> list[Vacancy]:
         query = ("SELECT salary_from, salary_to, salary_currency, salary_gross, raw_json "

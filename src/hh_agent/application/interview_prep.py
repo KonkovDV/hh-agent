@@ -32,7 +32,8 @@ from .radar_tools import VacancyRedFlagReport
 from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, tokenize_tech
 
 _METRIC_RE = re.compile(
-    r"(?<![\w.])\d+(?:[.,]\d+)?\s*(?:%|мс|ms|сек\w*|ч|дн\w*|раз[а]?|x|х|млн|тыс|rps)(?!\w)", re.I,
+    r"(?<![\w.,])\d{1,15}(?:[.,]\d{1,8})?[ \t\u00a0\u202f]{0,8}"
+    r"(?:%|мс|ms|сек(?:унд(?:ы|у|а)?)?|ч|дн(?:я|ей)|раза?|x|х|млн|тыс|rps)(?!\w)", re.I,
 )
 _ACTION = re.compile(r"\b(?:выбрал[а]?|сравнил[а]?|проверил[а]?|измерил[а]?|решил[а]?|отказал[а]?сь)\b", re.I)
 _TRADEOFF = re.compile(
