@@ -26,6 +26,15 @@ def _load_script(name: str):
     return mod
 
 
+def test_offline_source_archive_examples() -> None:
+    summary = _load_script("check_offline").check_examples()
+    assert summary["offers"] == 6
+    assert summary["ranking"][0]["vacancy_id"] == "osint_fintech_fresh"
+    assert summary["other_city_office"] == {"default": 1.5, "relocation_ready": 3.8}
+    assert summary["relocation_changes_sample"] is False
+    assert summary["read_only_tools"] == 24
+
+
 def test_version_sync_three_way() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     mcp = (ROOT / "src" / "hh_agent" / "interfaces" / "mcp_server.py").read_text(encoding="utf-8")

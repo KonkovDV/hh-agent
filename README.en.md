@@ -22,6 +22,27 @@ Run one of these commands from the repository root. The demo uses synthetic vaca
 
 Open `http://127.0.0.1:8787/`. If prompted, enter `HH_AGENT_MCP_TOKEN` from the local `.env` file. Stop the server with `Ctrl+C`. The demo keeps its database, review cards and any imported profile under `outputs/demo/`. Run `start.bat` or `./start.sh` without flags to use a separate working database.
 
+## Run an offline check from a source archive
+
+Download the ZIP of `main` from **Code** and extract it. From the repository root, run the following with Python 3.12+.
+
+```bash
+python -S scripts/check_offline.py
+```
+
+The script runs `compare-offers` twice, checks the relocation option and inspects the MCP catalog. The sample ranking stays the same when relocation is enabled. For a separate office job in another city the location score changes from 1.5 to 3.8 out of 5.
+
+For the raw results set `$env:PYTHONPATH = "src"` in PowerShell or `export PYTHONPATH=src` in Bash.
+
+```bash
+python -S -m hh_agent compare-offers --relocation-ready
+python -S -m hh_agent search-lab --k 5 --budget 20
+```
+
+Offer comparison includes the entire input. The [search experiment](docs/evaluation.md) excludes closed listings and manual steps before it measures how many jobs the extra fields recover. The queue offers the same comparison for reviewable cards. Track changing requirements with the card history. The meetings tab flags schedule conflicts, exports a calendar entry without private notes and compares two sets of funnel counts.
+
+Open `konkovdv.github.io/hh-agent/en.html` for interactive examples built from `main`. See the [changelog](CHANGELOG.md) for changes since the latest tag.
+
 ## Reviewing a vacancy
 
 1. Open **Профиль** to import a résumé as hh.ru JSON, Markdown or text. Use the CLI for DOCX. Check the imported details before proceeding.
