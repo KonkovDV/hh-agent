@@ -15,7 +15,7 @@
   <meta property="og:description" content="{{desc}}">
   <meta property="og:url" content="{{canonical}}">
   <meta property="og:image" content="{{site}}assets/og-card.svg">
-  <meta property="og:image:alt" content="hh-agent · Python · SQLite · Docker · MCP">
+  <meta property="og:image:alt" content="hh-agent · Personal Career OS · Python · MCP · A2A">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
@@ -31,6 +31,7 @@
         <a href="#how">{{flow}}</a>
         <a class="nav-cta" href="try.html">{{try_online}}</a>
         <a href="#quickstart">{{install}}</a>
+        <a href="#career-os">{{career_nav}}</a>
         <a href="#faq">{{faq_nav}}</a>
         <a href="#demos">{{examples}}</a>
       </nav>
@@ -177,6 +178,45 @@
       </div>
     </section>
 
+    <section class="wrap block" id="career-os">
+      <p class="eyebrow">{{os_cap}}</p>
+      <h2>{{os_title}}</h2>
+      <p class="sub">{{os_sub}}</p>
+      <div class="roles">
+        <article class="role-card"><span class="mono">{{os_m0_tag}}</span><h3>{{os_m0_title}}</h3><p>{{os_m0_body}}</p></article>
+        <article class="role-card"><span class="mono">{{os_m1_tag}}</span><h3>{{os_m1_title}}</h3><p>{{os_m1_body}}</p></article>
+        <article class="role-card"><span class="mono">{{os_m2_tag}}</span><h3>{{os_m2_title}}</h3><p>{{os_m2_body}}</p></article>
+        <article class="role-card"><span class="mono">{{os_m3_tag}}</span><h3>{{os_m3_title}}</h3><p>{{os_m3_body}}</p></article>
+      </div>
+      <div class="paper terminal-wrap" data-switch>
+        <p id="os-tabs-label" class="label">{{os_tabs_label}}</p>
+        <div class="tabs" aria-labelledby="os-tabs-label" hidden>
+          <button aria-controls="os-agents">{{os_tab0}}</button>
+          <button aria-controls="os-a2a">{{os_tab1}}</button>
+          <button aria-controls="os-zopa">{{os_tab2}}</button>
+        </div>
+        <div class="panel" id="os-agents"><strong class="fallback">{{os_tab0}}</strong>
+          <h3>{{os_p0_title}}</h3>
+          <div class="verdict"><strong>{{os_p0_verdict}}</strong><span class="mono">24 MCP · SHA-256</span></div>
+          <p>{{os_p0_body}}</p>
+        </div>
+        <div class="panel" id="os-a2a"><strong class="fallback">{{os_tab1}}</strong>
+          <h3>{{os_p1_title}}</h3>
+          <div class="verdict"><strong>{{os_p1_verdict}}</strong><span class="mono">Σ={{career_spence_index}}</span></div>
+          <p>{{os_p1_body}}</p>
+        </div>
+        <div class="panel" id="os-zopa"><strong class="fallback">{{os_tab2}}</strong>
+          <h3>{{os_p2_title}}</h3>
+          <div class="verdict"><strong>{{os_p2_verdict}}</strong><span class="mono">{{zopa_settlement_net}} ₽</span></div>
+          <p>{{os_p2_body}}</p>
+        </div>
+        <div class="paper-foot">
+          <a href="{{repo}}/blob/main/docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md">{{os_foot_doc}} ↗</a>
+          <a href="demo/career-os.json">{{os_foot_json}} ↗</a>
+        </div>
+      </div>
+    </section>
+
     <section class="training" id="interview">
       <div class="wrap duo">
         <div>
@@ -246,6 +286,7 @@
         <a href="demo/hh-twin-fintech.json"><span>{{file5}}</span><small>JSON ↗</small></a>
         <a href="demo/hh-twin-bio.json"><span>{{file6}}</span><small>JSON ↗</small></a>
         <a href="demo/a2a-agent-card.json"><span>{{file7}}</span><small>JSON ↗</small></a>
+        <a href="demo/career-os.json"><span>{{file9}}</span><small>JSON ↗</small></a>
         <a href="demo/audit.sarif.json"><span>{{file8}}</span><small>JSON ↗</small></a>
       </div>
       <details id="strategy"><summary>{{ranking}}</summary>
@@ -320,6 +361,7 @@
         <p class="small">{{testnote}}</p>
         <a href="{{repo}}/releases/tag/v{{version}}"><span>{{rel_label}}</span>v{{version}} · SLSA ↗</a>
         <a href="{{repo}}/blob/main/docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md"><span>{{launch_arch_label}}</span>3 tiers · Express ↗</a>
+        <a href="{{repo}}/blob/main/docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md"><span>{{career_os_label}}</span>A2A · W3C VC ↗</a>
         <a href="{{repo}}/blob/main/docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md"><span>{{plan_label}}</span>2026–2028 ↗</a>
         <a href="evidence-summary.json"><span>{{manifest}}</span>JSON ↗</a>
       </div>

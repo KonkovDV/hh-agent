@@ -1,7 +1,7 @@
 {
   "title": {
-    "ru": "hh-agent — проверка вакансий, резюме и писем для hh.ru",
-    "en": "hh-agent — honest job check, résumé review & interview prep for hh.ru"
+    "ru": "hh-agent — Персональная карьерная ОС для hh.ru: вакансии, резюме, MCP и A2A",
+    "en": "hh-agent — Personal Career OS for hh.ru: job check, résumé ledger, MCP & A2A"
   },
   "desc": {
     "ru": "Бесплатный помощник для поиска работы на hh.ru. За 5 секунд в браузере проверит вакансию, посчитает зарплату на руки (НДФЛ 13–22%), найдёт риски и поможет собрать письмо на реальных фактах.",
@@ -56,8 +56,8 @@
     "en": "Toggle light and dark theme"
   },
   "local": {
-    "ru": "Бесплатный помощник для поиска работы",
-    "en": "Free local assistant for job seekers"
+    "ru": "Бесплатная Персональная карьерная ОС · без спама и подписок",
+    "en": "Free local Personal Career OS · zero spam or subscriptions"
   },
   "headline": {
     "ru": "Подходит ли вам",
@@ -734,5 +734,137 @@
   "launch_arch_label": {
     "ru": "Архитектура запуска и Express",
     "en": "Launch architecture & Express (RU)"
+  },
+  "career_nav": {
+    "ru": "Карьерная ОС",
+    "en": "Career OS"
+  },
+  "os_cap": {
+    "ru": "Персональная карьерная ОС · 2027",
+    "en": "Personal Career OS · 2027"
+  },
+  "os_title": {
+    "ru": "Работает на вас не только в момент увольнения",
+    "en": "Works for your career long before you need a new job"
+  },
+  "os_sub": {
+    "ru": "Четыре жизненных режима сопровождают специалиста непрерывно: от спокойного мониторинга рынка во время работы до управления облачными ИИ-агентами и прямого диалога A2A без раскрытия личных контактов.",
+    "en": "Four lifecycle modes accompany you continuously: from quiet market radar while employed to cloud AI agent governance and direct Zero-PII A2A negotiation."
+  },
+  "os_m0_tag": {
+    "ru": "passive_radar · 0/день",
+    "en": "passive_radar · 0/day"
+  },
+  "os_m0_title": {
+    "ru": "Радар во время работы",
+    "en": "Quiet radar while employed"
+  },
+  "os_m0_body": {
+    "ru": "Ноль исходящих откликов и защита от деанонимизации. Отслеживает квартили зарплат и находит 1 навык с наибольшим ростом дохода.",
+    "en": "Zero outbound replies and full anonymity. Tracks net salary quartiles and pinpoints the single highest-leverage skill to learn next."
+  },
+  "os_m1_tag": {
+    "ru": "selective_upgrade · до 3/день",
+    "en": "selective_upgrade · up to 3/day"
+  },
+  "os_m1_title": {
+    "ru": "Точечный переход Tier-S",
+    "en": "Selective Tier-S upgrade"
+  },
+  "os_m1_body": {
+    "ru": "Отбирает только позиции с ростом дохода от +15% на руки и удерживает телефон и почту в эскроу до реального приглашения.",
+    "en": "Screens strictly for roles offering +15% net pay uplift while keeping your phone and email in escrow until a real invite arrives."
+  },
+  "os_m2_tag": {
+    "ru": "active_precision · до 18/день",
+    "en": "active_precision · up to 18/day"
+  },
+  "os_m2_title": {
+    "ru": "Активный адресный поиск",
+    "en": "Active precision search"
+  },
+  "os_m2_body": {
+    "ru": "Снайперский портфель вместо спама: прогноз 3 папок ИИ hh.ru, проверенный одноколоночный .docx и изолированный нотариус OFF == ON.",
+    "en": "High-fit portfolio over blind volume: hh.ru 3-folder forecast, round-trip verified .docx and isolated OFF == ON notary checks."
+  },
+  "os_m3_tag": {
+    "ru": "calm_recovery · до 5/день",
+    "en": "calm_recovery · up to 5/day"
+  },
+  "os_m3_title": {
+    "ru": "Спокойный темп без выгорания",
+    "en": "Burnout-safe recovery pace"
+  },
+  "os_m3_body": {
+    "ru": "Не более 45 минут ревью в день, автоматический блок объявлений ниже МРОТ или с оплатой от кандидата и тренажёр интервью.",
+    "en": "Caps daily review at 45 minutes, blocks sub-minimum-wage or pay-to-apply schemes, and rehearses interviews calmly."
+  },
+  "os_tabs_label": {
+    "ru": "Архитектура для облачных агентов и протокола A2A (2027–2028):",
+    "en": "Cloud-agent governance & Zero-PII A2A architecture (2027–2028):"
+  },
+  "os_tab0": {
+    "ru": "Облачные ИИ-агенты",
+    "en": "Cloud AI agents"
+  },
+  "os_tab1": {
+    "ru": "Протокол A2A и W3C VC",
+    "en": "Zero-PII A2A & W3C VC"
+  },
+  "os_tab2": {
+    "ru": "Торг зарплаты по Нэшу",
+    "en": "Nash salary ZOPA"
+  },
+  "os_p0_title": {
+    "ru": "Claude Duet · OpenAI Dots · Meta Muse · xAI Grok Bot",
+    "en": "Claude Duet · OpenAI Dots · Meta Muse · xAI Grok Bot"
+  },
+  "os_p0_verdict": {
+    "ru": "Бюджетный мандат-конверт PolicyEnvelopeMandate",
+    "en": "PolicyEnvelopeMandate cryptographic budget envelope"
+  },
+  "os_p0_body": {
+    "ru": "Постоянно живущие облачные VM-агенты получают 24 read-only инструмента MCP и строгий конверт полномочий с отпечатком SHA-256 вашего реестра фактов. Любая правка профиля или спорное условие мгновенно ставит агента на паузу.",
+    "en": "Always-on cloud agent VMs operate through 24 read-only MCP tools and a signed policy envelope bound to your Master Fact Ledger SHA-256. Any profile change or ambiguous requirement pauses execution fail-closed."
+  },
+  "os_p1_title": {
+    "ru": "4-фазное рукопожатие A2A вместо слепой пересылки PDF",
+    "en": "4-phase A2A handshake instead of blind PDF uploads"
+  },
+  "os_p1_verdict": {
+    "ru": "Индекс сигнала Спенса · W3C VC eddsa-jcs-2022",
+    "en": "Spence Signal Index · W3C VC eddsa-jcs-2022"
+  },
+  "os_p1_body": {
+    "ru": "На шагах 1–3 агент работодателя проверяет совпадение опыта и подписи Ed25519 (RFC 8032) без доступа к ФИО, телефону и почте. Выбранный канал связи раскрывается только на шаге 4 по одноразовому мандату после приглашения.",
+    "en": "During phases 1–3 an employer agent verifies skill fit and RFC 8032 Ed25519 credentials with zero access to your name, phone, or email. Contact release requires a single-use consent mandate after an interview commitment."
+  },
+  "os_p2_title": {
+    "ru": "Справедливая точка оплаты без раскрытия вашего минимума",
+    "en": "Fair net salary settlement without leaking your floor"
+  },
+  "os_p2_verdict": {
+    "ru": "Симметричное решение Нэша (чистыми после НДФЛ)",
+    "en": "Symmetric Nash settlement (net RUB after tax)"
+  },
+  "os_p2_body": {
+    "ru": "Пересечение вилок считается в чистых рублях с учётом 5 ступеней НДФЛ 13–22%. Минимум кандидата никогда не раскрывается наружу, а защита A2ASalaryProbeGuard блокирует попытки вычислить его бинарным перебором.",
+    "en": "Salary overlap is computed in net pay across all 5 progressive tax brackets (13–22%). Your minimum floor is never disclosed, and A2ASalaryProbeGuard locks out binary-search probing attempts."
+  },
+  "os_foot_doc": {
+    "ru": "Глава 25: Personal Career OS и A2A",
+    "en": "Chapter 25: Personal Career OS & A2A (RU)"
+  },
+  "os_foot_json": {
+    "ru": "Снимок Career OS (JSON)",
+    "en": "Live Career OS proof (JSON)"
+  },
+  "file9": {
+    "ru": "Снимок Career OS, агентов и ZOPA",
+    "en": "Career OS, cloud agents & ZOPA"
+  },
+  "career_os_label": {
+    "ru": "Personal Career OS и протокол A2A",
+    "en": "Personal Career OS & A2A (RU)"
   }
 }

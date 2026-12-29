@@ -41,6 +41,7 @@ REQUIRED_FILES = (
     "demo/hh-twin-fintech.json",
     "demo/hh-twin-bio.json",
     "demo/a2a-agent-card.json",
+    "demo/career-os.json",
     "demo/audit.sarif.json",
     "demo/strategy-sim.json",
 )
@@ -155,12 +156,13 @@ def verify_site(site_dir: Path) -> list[str]:
         except json.JSONDecodeError as exc:
             errors.append(f"{rel_json}: невалидный JSON ({exc})")
 
-    a2a_path = root / "demo" / "a2a-agent-card.json"
-    if a2a_path.is_file():
-        a2a_text = a2a_path.read_text(encoding="utf-8")
-        for token in FORBIDDEN_A2A_PII:
-            if token in a2a_text:
-                errors.append(f"demo/a2a-agent-card.json: обнаружены ПДн ({token})")
+    for rel_zero_pii in ("demo/a2a-agent-card.json", "demo/career-os.json"):
+        zpath = root / rel_zero_pii
+        if zpath.is_file():
+            ztext = zpath.read_text(encoding="utf-8")
+            for token in FORBIDDEN_A2A_PII:
+                if token in ztext:
+                    errors.append(f"{rel_zero_pii}: обнаружены ПДн ({token})")
 
     return errors
 

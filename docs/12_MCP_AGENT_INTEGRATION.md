@@ -150,6 +150,22 @@ hh-agent-mcp --transport http --host 0.0.0.0 --port 8765 --auth-token-env HH_AGE
 python examples/mcp/streamable_http_client.py --url http://127.0.0.1:8765/mcp
 ```
 
-## 6. Тестирование
+## 6. Облачные агентские VM (`Claude Duet`, `OpenAI Dots`, `Meta Muse`, `xAI Grok Bot`) и протокол `A2A`
+
+Для постоянно живущих облачных агентских сред предусмотрена генерация `Zero-Secret` профилей управления и делегированных бюджетных мандатов-конвертов `PolicyEnvelopeMandate` ([глава 25](25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md)):
+
+```powershell
+# Zero-Secret профили для всех 4 облачных агентских платформ:
+hh-agent cloud-agent-config --platform all --mcp-url https://hh.your-domain.example/mcp
+
+# Снимок Personal Career OS и утренняя Zero-PII сводка изменений (Morning Brief):
+hh-agent career-os --mode passive_radar --current-net-rub 240000
+hh-agent a2a-handshake --morning-brief
+```
+
+Облачные агенты используют те же 24 read-only инструмента MCP (разделённые по ролям `scout`, `analyst`, `prep_and_audit`), компактный триаж `hh-agent express --compact` и атомарную очередь `VacancyInbox`, а выпуск одноразовых мандатов одобрения и раскрытие контактов на шаге 4 протокола `a2a-hiring-handshake/2027-v1` контролируются `MandateAuthority` и отпечатком SHA-256 `Master Fact Ledger`.
+
+## 7. Тестирование
 
 - [`tests/test_mcp_agents.py`](../tests/test_mcp_agents.py) покрывает согласование версий, уведомления без ответа, `structuredContent`, строгие схемы и `readOnlyHint`, бинарный framing (`Content-Length` + NDJSON), Zero-PII ресурсы и шаблоны, 4 промпта, Streamable HTTP e2e + `/.well-known/agent.json`, Origin/Bearer защиту (fail-closed) и генератор `mcp-config`.
+- [`tests/test_personal_career_os_a2a_2027.py`](../tests/test_personal_career_os_a2a_2027.py) проверяет криптографию RFC 8032 Ed25519 + W3C VC 2.0 `eddsa-jcs-2022`, конверты `PolicyEnvelopeMandate`, профили 4 облачных агентов, эскроу контактов A2A и зарплатный торг Нэша `ZOPA`.
