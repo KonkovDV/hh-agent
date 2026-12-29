@@ -98,6 +98,9 @@ hh-agent express --vacancy-id osint_fintech_fresh
 hh-agent coach-facts --vacancy-id osint_fintech_fresh
 hh-agent verify-ats --vacancy-id osint_fintech_fresh --contact-scope email
 hh-agent readiness --db outputs/demo.db
+hh-agent career-os --mode passive_radar --current-net-rub 240000
+hh-agent a2a-handshake --morning-brief
+hh-agent cloud-agent-config --platform claude-duet
 hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env
 hh-agent verify-audit --db outputs/demo.db
 hh-agent verify-consistency --db outputs/demo.db
@@ -114,4 +117,4 @@ The dashboard hosts 24 read-only MCP tools at `/mcp`. Only connect trusted clien
 
 Releases starting from `v1.7.0` (latest: `v1.13.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
 
-[Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 Quota Router (RU)](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Launch Architecture v1.12 (RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [Fact Ledger & ATS Round-Trip v1.13 (RU)](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Architecture](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 Quota Router (RU)](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Launch Architecture v1.12 (RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [Fact Ledger & ATS Round-Trip v1.13 (RU)](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Personal Career OS & A2A 2027 (RU)](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md) · [Architecture](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
