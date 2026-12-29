@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import io
-import ipaddress
 import json
 import secrets
 import sys
@@ -20,6 +19,7 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from hh_agent.safety.mandate_outbox import safe_equal_str as safe_equal_str
+from hh_agent.safety.url_guard import is_loopback_host as is_loopback_host
 
 from .mcp_framing import MAX_MESSAGE_BYTES
 from .mcp_server import (
@@ -32,18 +32,6 @@ from .mcp_server import (
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = MAX_MESSAGE_BYTES
-_LOOPBACK_NAMES: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
-
-
-def is_loopback_host(host: str) -> bool:
-    cleaned = host.strip().lower().strip("[]")
-    if cleaned in _LOOPBACK_NAMES:
-        return True
-    try:
-        return ipaddress.ip_address(cleaned).is_loopback
-    except ValueError:
-        return False
-
 
 def handle_mcp_http_delete(
     session_id: str | None,

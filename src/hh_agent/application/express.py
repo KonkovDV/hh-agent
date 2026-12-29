@@ -45,7 +45,7 @@ _FILTER_GUIDANCE = {
 
 
 def summarize_express_compact(full: dict[str, Any]) -> dict[str, Any]:
-    """Компактная сводка для LLM-агентов (~75% экономии токенов по образцу `job-mcp` / `careerflow-cli`)."""
+    """Краткая сводка с решением, причинами и ссылками на факты."""
     ai_aud = full.get("ai_assistant_audit") or {}
     gap = full.get("keyword_gap_diff") or {}
     rf = full.get("red_flags") or {}

@@ -1829,7 +1829,8 @@ def _cmd_connect_agents(args: argparse.Namespace) -> int:
         verify_live=not args.no_probe,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    probe = result["live_probe"]
+    return 1 if probe is not None and not probe["reachable"] else 0
 
 
 def _cmd_hh_oauth_status(args: argparse.Namespace) -> int:
@@ -2377,7 +2378,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
     p_exp.add_argument("--policy", default=DEFAULT_POLICY_PATH)
     p_exp.add_argument("--resume-id")
-    p_exp.add_argument("--compact", action="store_true", help="Компактная LLM-сводка (~75% экономии токенов)")
+    p_exp.add_argument("--compact", action="store_true", help="Краткая сводка без полного текста письма и подробных отчётов")
     p_exp.add_argument("--now", default=FIXTURE_TIME)
     p_exp.set_defaults(func=_cmd_express)
 

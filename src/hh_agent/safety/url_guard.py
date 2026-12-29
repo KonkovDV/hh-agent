@@ -38,6 +38,19 @@ _BLOCKED_HOSTS: frozenset[str] = frozenset(
 )
 
 
+_LOOPBACK_NAMES: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def is_loopback_host(host: str) -> bool:
+    cleaned = host.strip().lower().strip("[]")
+    if cleaned in _LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
 def _normalize_ip(addr: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     clean = addr.split("%", 1)[0]
     ip = ipaddress.ip_address(clean)
