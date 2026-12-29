@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.demo:
         if not Path(db).exists() and cli.main(["demo", *paths, "--review-dir", review]):
             return 1
-        serve.extend(["--fallback-profile", cli.DEFAULT_PROFILE_PATH, "--llm-mode", "heuristic"])
+        serve.extend(["--fallback-profile", cli.DEFAULT_PROFILE_PATH, "--llm-mode", "heuristic", "--no-inbox"])
     if args.open_browser:
         serve.append("--open-browser")
     if args.connect_agents and not args.demo:

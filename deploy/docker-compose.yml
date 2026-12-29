@@ -32,6 +32,7 @@ services:
     volumes:
       - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
       - hh-agent-state:/home/hhagent/outputs
+      - ../data/private/vacancies:/app/data/private/vacancies:ro
     restart: unless-stopped
 
   hh-agent-bot:

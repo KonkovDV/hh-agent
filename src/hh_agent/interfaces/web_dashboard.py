@@ -84,6 +84,7 @@ from hh_agent.domain.models import (
     ApplicationState,
     CandidateProfile,
     ChatQuestion,
+    ExecutionMode,
     SalaryRange,
     SearchQuerySpec,
     Vacancy,
@@ -109,6 +110,7 @@ from hh_agent.infrastructure.runtime_config import (
 )
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.infrastructure.submitter_hitl import HITLAssistedSubmitter
+from hh_agent.infrastructure.vacancy_inbox import VacancyInbox
 from hh_agent.safety import (
     BatchLimiter,
     ChallengeCooldown,
@@ -777,6 +779,24 @@ _DASHBOARD_JS: Final = """(() => {
           : "OAuth 2.0 не задан в .env (HH_CLIENT_ID / HH_CLIENT_SECRET). Доступен ручной ввод и Telegram.");
     }
     if (state.autopilot) renderAutopilot(state.autopilot);
+    if (state.inbox) renderInbox(state.inbox);
+  }
+
+  function renderInbox(st) {
+    const inbox = document.getElementById("inbox-status");
+    if (inbox && st) {
+      const notes = {
+        starting: "Проверяем папку вакансий…",
+        paused: "Папка вакансий на паузе. Для продолжения уберите файл .pause.",
+        missing: "Папка вакансий недоступна. Проверьте подключение каталога.",
+        error: "Не удалось прочитать папку. Повторим через 5 секунд.",
+        profile_required: "Импорт из папки ждёт сохранённого профиля."
+      };
+      inbox.hidden = false;
+      inbox.textContent = notes[st.state] || ("Локальная папка · обработано " + st.processed +
+        " · повторы " + st.duplicates + " · ожидают " + st.pending + " · не распознано " + st.invalid +
+        " · повторим " + st.retrying + ". Сохраните вакансии в формате TXT, MD или HTML. Отклики отправляете вы.");
+    }
   }
 
   async function refresh() {
@@ -796,6 +816,7 @@ _DASHBOARD_JS: Final = """(() => {
     document.querySelectorAll("button.tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
     document.querySelectorAll("section.panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + id));
     if (id === "wizard") updateAutopilot();
+    else clearTimeout(inboxTimer);
     if (id === "prep") loadClarifications();
     if (id === "meetings") loadMeetings();
   }
@@ -1201,7 +1222,24 @@ _DASHBOARD_JS: Final = """(() => {
     if (busy) apTimer = setTimeout(updateAutopilot, st.cycle_active ? 1500 : 10000);
   }
 
+  let inboxTimer;
+  async function updateInbox() {
+    clearTimeout(inboxTimer);
+    if (!currentState?.inbox || !document.getElementById("panel-wizard").classList.contains("active")) return;
+    if (!document.hidden) {
+      try {
+        renderInbox(await apiGet("/api/inbox/status"));
+      } catch (e) {
+        setStatus(e.message, "warn");
+        return;
+      }
+    }
+    clearTimeout(inboxTimer);
+    inboxTimer = setTimeout(updateInbox, 5000);
+  }
+
   async function updateAutopilot() {
+    updateInbox();
     if (!document.getElementById("panel-wizard").classList.contains("active")) return;
     const rev = ++apRevision;
     try {
@@ -1471,6 +1509,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<div class="row"><button type="button" class="primary" id="btn-ap-start">Запустить автопилот</button>'
         '<button type="button" id="btn-ap-once">Прогнать 1 цикл</button>'
         '<button type="button" id="btn-ap-stop">Пауза</button></div>'
+        '<p id="inbox-status" role="status" hidden></p>'
         '<p id="ap-summary" role="status" aria-live="polite"></p>'
         '<details><summary>Параметры и результаты цикла</summary><pre id="ap-out"></pre></details></div>'
         '<div class="card"><h3>4. Подключить Antigravity и Codex (MCP)</h3>'
@@ -1623,6 +1662,7 @@ class _DashboardRuntime:
                     env_token=self.settings.hh_access_token
                 )[0],
             )
+        self.inbox: VacancyInbox | None = None
         self.autopilot = AutopilotController(
             db_path=self.db_path,
             review_dir=self.review_dir,
@@ -1766,41 +1806,65 @@ class _DashboardRuntime:
             self._import_key = secrets.token_bytes(32)
             return info
 
-    def _build_pipeline(self, repo: SQLiteStateRepository, *, demo: bool = False) -> ApplicationPipeline:
-        mode = "heuristic" if demo else self.llm_mode
-        llm = build_llm_provider(self.policy, self.settings, cache_repo=repo, provider_mode=mode)
-        linter = AntiSlopLinter(self.policy)
+    def _ingest_local(self, vacancy: Vacancy) -> str:
+        with self.lock, SQLiteStateRepository(self.db_path) as repo:
+            saved = repo.get_vacancy(vacancy.vacancy_id)
+            if (saved is not None and dataclasses.replace(vacancy, published_at=saved.published_at) == saved
+                    and repo.get_application(vacancy.vacancy_id) is not None):
+                return "duplicate"
+            pipeline = self._build_pipeline(repo, local_only=True)
+            pipeline.process_vacancy(vacancy, self.profile)
+            return "processed"
+
+    def start_inbox(self, directory: Path) -> None:
+        if self.inbox is not None:
+            raise ValueError("Папка уже подключена")
+        self.inbox = VacancyInbox(directory, self._ingest_local, profile_ready=self._profile_ready)
+        self.inbox.start()
+
+    def _profile_ready(self) -> bool:
+        return self.profile_path is not None and self.profile_path.is_file()
+
+    def _build_pipeline(self, repo: SQLiteStateRepository, *, demo: bool = False, local_only: bool = False) -> ApplicationPipeline:
+        policy = self.policy
+        if local_only:
+            policy = dataclasses.replace(
+                policy, mode=ExecutionMode.APPROVAL, auto_apply_enabled=False, enable_real_apply=False,
+            )
+        mode = "heuristic" if demo or local_only else self.llm_mode
+        llm = build_llm_provider(policy, self.settings, cache_repo=repo, provider_mode=mode)
+        linter = AntiSlopLinter(policy)
         cooldown = ChallengeCooldown()
         pacer = PacingController(
             PacingProfile(
-                base_delay=self.policy.pacing_base_delay,
-                long_pause_chance=self.policy.pacing_long_pause_chance,
-                long_pause=self.policy.pacing_long_pause,
-                micro_rest_every=self.policy.pacing_micro_rest_every,
-                micro_rest=self.policy.pacing_micro_rest,
-                rest_after_applies=self.policy.pacing_rest_after_applies,
-                rest_seconds=self.policy.pacing_rest_seconds,
+                base_delay=policy.pacing_base_delay,
+                long_pause_chance=policy.pacing_long_pause_chance,
+                long_pause=policy.pacing_long_pause,
+                micro_rest_every=policy.pacing_micro_rest_every,
+                micro_rest=policy.pacing_micro_rest,
+                rest_after_applies=policy.pacing_rest_after_applies,
+                rest_seconds=policy.pacing_rest_seconds,
             ),
             cooldown=cooldown,
         )
         initial = repo.counted_timestamps_since(utc_now() - timedelta(days=1))
         return ApplicationPipeline(
-            policy=self.policy,
+            policy=policy,
             repository=repo,
             submitter=HITLAssistedSubmitter(self.review_dir),
-            tier0_filter=Tier0Filter(self.policy),
+            tier0_filter=Tier0Filter(policy),
             tier1_scorer=Tier1HybridScorer(),
-            slot_selector=ResumeSlotSelector(self.policy.dilution_penalty_weight),
-            judge=MirrorHHJudge(llm, self.policy),
+            slot_selector=ResumeSlotSelector(policy.dilution_penalty_weight),
+            judge=MirrorHHJudge(llm, policy),
             cover_letter_gen=CoverLetterGenerator(llm, linter),
             circuit_breaker=CircuitBreaker(
-                failure_threshold=self.policy.breaker_failure_threshold,
-                reset_after_sec=self.policy.breaker_reset_after_sec,
+                failure_threshold=policy.breaker_failure_threshold,
+                reset_after_sec=policy.breaker_reset_after_sec,
             ),
             challenge_cooldown=cooldown,
-            daily_limiter=RollingDailyLimiter(self.policy.max_daily_applications, initial=initial),
-            batch_limiter=BatchLimiter(self.policy.batch_size),
-            work_window=WorkWindow(self.policy.work_window_start_hour, self.policy.work_window_end_hour),
+            daily_limiter=RollingDailyLimiter(policy.max_daily_applications, initial=initial),
+            batch_limiter=BatchLimiter(policy.batch_size),
+            work_window=WorkWindow(policy.work_window_start_hour, policy.work_window_end_hour),
             pacer=pacer,
             bandit_router=ThompsonSamplingRouter(),
             mandate_authority=self.mandate_authority,
@@ -1903,6 +1967,7 @@ class _DashboardRuntime:
             },
             "oauth": self.oauth_client.status(env_token=self.settings.hh_access_token),
             "autopilot": self.autopilot.status(),
+            "inbox": self.inbox.status() if self.inbox else None,
         }
 
     def upload_resume_file(
@@ -2404,6 +2469,11 @@ def _make_handler(
                     "text/html; charset=utf-8",
                     {"Content-Security-Policy": "default-src 'none'; base-uri 'none'"},
                 )
+                return
+            if path == "/api/inbox/status":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(200, runtime.inbox.status() if runtime.inbox else {"state": "disabled"})
                 return
             if path == "/api/autopilot/status":
                 if not self._check_origin() or not self._check_auth():
@@ -3130,6 +3200,7 @@ def serve_web_dashboard(
     allowed_hosts: Sequence[str] = (),
     llm_mode: str = "auto",
     open_browser: bool = False,
+    inbox_dir: Path | None = None,
 ) -> None:
     server, runtime = create_web_dashboard_server(
         policy=policy,
@@ -3154,12 +3225,15 @@ def serve_web_dashboard(
     if open_browser:
         webbrowser.open(url)
     try:
+        if inbox_dir is not None:
+            runtime.start_inbox(inbox_dir)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if runtime.inbox is not None:
+            runtime.inbox.stop()
         runtime.autopilot.stop()
-        server.shutdown()
         server.server_close()
 
 

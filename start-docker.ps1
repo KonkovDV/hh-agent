@@ -38,7 +38,7 @@ if (-not $hasNonEmptyToken) {
     Write-Host "Generated random HH_AGENT_MCP_TOKEN and saved it in .env (value not printed)."
 }
 
-$composeArgs = @("compose", "-f", "deploy/docker-compose.yml")
+$composeArgs = @("compose", "--env-file", ".env", "-f", "deploy/docker-compose.yml")
 if ($WithTelegram) {
     $composeArgs += @("--profile", "telegram")
 }

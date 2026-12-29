@@ -1682,6 +1682,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         allowed_hosts=tuple(args.allowed_host),
         llm_mode=args.llm_mode,
         open_browser=args.open_browser,
+        inbox_dir=args.inbox_dir,
     )
     return 0
 
@@ -2332,6 +2333,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--allowed-host", action="append", default=[])
     p_srv.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
     p_srv.add_argument("--open-browser", action="store_true")
+    inbox = p_srv.add_mutually_exclusive_group()
+    inbox.add_argument(
+        "--inbox-dir", type=Path, help="Локальная папка вакансий для разбора без API и отправки",
+        default=Path("data/private/vacancies") if os.environ.get("HH_AGENT_INBOX_ENABLED", "").lower() in {"true", "1"} else None,
+    )
+    inbox.add_argument("--no-inbox", dest="inbox_dir", action="store_const", const=None, help="Отключить импорт из папки")
     p_srv.set_defaults(func=_cmd_serve)
 
     p_bot = sub.add_parser("bot-telegram", help="Запустить интерактивный Telegram HITL-бот (команды + пересылка постов)")

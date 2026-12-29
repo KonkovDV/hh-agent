@@ -24,7 +24,7 @@ if [ "${1:-}" = "--with-telegram" ]; then
   SERVICES+=(hh-agent-bot)
 fi
 
-docker compose -f deploy/docker-compose.yml "${PROFILE_ARGS[@]}" up -d --build --wait "${SERVICES[@]}"
+docker compose --env-file .env -f deploy/docker-compose.yml "${PROFILE_ARGS[@]}" up -d --build --wait "${SERVICES[@]}"
 curl -fsS http://127.0.0.1:8787/health
 echo ""
 echo "Control Center UI : http://127.0.0.1:8787/"
