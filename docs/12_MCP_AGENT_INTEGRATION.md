@@ -2,7 +2,7 @@
 title: "12. Интеграция внешних ИИ-агентов через MCP"
 doc_id: "12"
 status: active
-version: "1.12.0"
+version: "1.13.0"
 last_updated: "2026-12-29"
 ---
 
@@ -18,7 +18,7 @@ last_updated: "2026-12-29"
 sequenceDiagram
     participant A as "External AI Agent (Claude/Cursor/Codex/etc.)"
     participant T as "Transport (stdio NDJSON/Content-Length or Streamable HTTP)"
-    participant S as "MCPToolRegistry (v1.12.0)"
+    participant S as "MCPToolRegistry (v1.13.0)"
     participant Core as "hh-agent Kernel (Read-Only + Zero-PII)"
 
     A->>T: "initialize (protocolVersion=2025-11-25)"
@@ -123,6 +123,7 @@ hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
 - `antigravity_mcp.json`
 - `antigravity_live_mcp.json` (живой Docker `/mcp` через `hh-agent mcp-bridge`, без секретов в конфиге)
 - `codex_live_mcp.toml` (живой `/mcp` для OpenAI Codex CLI через `hh-agent mcp-bridge`)
+- [`examples/skills/hh-agent/SKILL.md`](../examples/skills/hh-agent/SKILL.md) — переносимый Agent Skill для Antigravity, Claude Code (`claude mcp add hh-agent -- hh-agent-mcp --transport stdio`), Codex CLI и Cursor с компактным режимом `hh-agent express --compact` (~75% экономии контекста)
 - [`streamable_http_client.py`](../examples/mcp/streamable_http_client.py) — запускаемый stdlib-клиент проверки Streamable HTTP.
 
 ### Запуск Streamable HTTP локально и с токеном

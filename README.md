@@ -97,7 +97,7 @@ hh-agent check-profile --profile data/private/candidate_profile.json
 hh-agent serve --with-mcp --policy config/config.local.toml --profile data/private/candidate_profile.json
 ```
 
-`init` сохраняет существующие настройки. [Сравнить два резюме](docs/operations.md) без записи можно командой `hh-agent import-resume --compare-with earlier.docx --file resume.docx`. Исходник резюме держите вне репозитория или в `data/private/`.
+`init` сохраняет существующие настройки. [Сравнить два резюме](docs/operations.md) без записи можно командой `hh-agent import-resume --compare-with earlier.docx --file resume.docx`, а объединить 2–3 резюме без потери ролевых слотов — командой `hh-agent merge-resumes --files cv1.docx cv2.docx --preview` ([архитектура SOTA 2026 `v1.13.0`](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md)). Исходник резюме держите вне репозитория или в `data/private/`.
 
 Для отдельной проверки на [учебных данных](data/fixtures/) можно выполнить следующие команды.
 
@@ -108,6 +108,8 @@ hh-agent stats --db outputs/demo.db
 hh-agent verify-audit --db outputs/demo.db
 hh-agent verify-consistency --db outputs/demo.db
 hh-agent adapt-resume --vacancy-id osint_fintech_fresh --contact-scope email --out-html outputs/resume.html --out-docx outputs/resume.docx
+hh-agent verify-ats --vacancy-id osint_fintech_fresh --contact-scope email
+hh-agent coach-facts --vacancy-id osint_fintech_fresh
 hh-agent plan-day --regime calm_pace
 hh-agent readiness --db outputs/demo.db
 hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env
@@ -135,6 +137,6 @@ hh-agent backup --db outputs/demo.db --profile data/fixtures/candidate_profile.e
 
 ## Разработка
 
-Актуальный релиз `v1.12.0` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
+Актуальный релиз `v1.13.0` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
 
-[План работ на 12 недель](docs/roadmap.md) · [Стратегия SOTA 2026–2028](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 и экономия квоты](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Архитектура запуска v1.12](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [Архитектура](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Реестр проверок](CLAIMS_REGISTRY.md) · [Вклад в проект](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [Поддержка](SUPPORT.md) · [Цитирование](CITATION.cff)
+[План работ на 12 недель](docs/roadmap.md) · [Стратегия SOTA 2026–2028](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 и экономия квоты](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Архитектура запуска v1.12](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [SOTA 2026 Fact Ledger v1.13](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Архитектура](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Реестр проверок](CLAIMS_REGISTRY.md) · [Вклад в проект](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [Поддержка](SUPPORT.md) · [Цитирование](CITATION.cff)

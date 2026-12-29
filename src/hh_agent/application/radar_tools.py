@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from hh_agent.domain.models import (
     ApplicationState,
     SalaryRange,
     Vacancy,
+    parse_iso_dt,
     utc_now,
 )
 
@@ -49,6 +51,180 @@ _SALARY_USD_EUR_RE = re.compile(
 )
 
 _CITIES: tuple[str, ...] = ("Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Иннополис", "Нижний Новгород")
+_LD_JSON_SCRIPT_RE = re.compile(
+    r"<script\b[^>]*type\s*=\s*[\"']application/ld\+json[\"'][^>]*>(.*?)</script>",
+    re.IGNORECASE | re.DOTALL,
+)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_HH_VAC_ID_RE = re.compile(r"hh\.(?:ru|kz)/vacancy/(\d{5,12})", re.IGNORECASE)
+_CEILING_ONLY_TEXT_RE = re.compile(
+    r"(?<!от\s)(?<!от\t)\bдо[ \t]+(\d{2,3}(?:[ \t_]\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:₽|руб\w*|net|gross|на\s+руки|до\s+вычета)",
+    re.IGNORECASE,
+)
+
+
+def _strip_html_clean(raw: str) -> str:
+    no_tags = _HTML_TAG_RE.sub(" ", raw or "")
+    return " ".join(html.unescape(no_tags).split())
+
+
+def _find_job_posting_node(node: Any) -> dict[str, Any] | None:
+    if isinstance(node, dict):
+        t = node.get("@type")
+        if t == "JobPosting" or (isinstance(t, list) and "JobPosting" in t):
+            return node
+        graph = node.get("@graph")
+        if isinstance(graph, list):
+            for item in graph:
+                found = _find_job_posting_node(item)
+                if found is not None:
+                    return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_job_posting_node(item)
+            if found is not None:
+                return found
+    return None
+
+
+def parse_hh_jobposting_html(
+    raw_html: str,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Разбор HTML-страницы hh.ru через schema.org `JobPosting` + `validThrough` (`topics/headhunter` SOTA).
+
+    Игнорирует ложную шаблонную фразу «Вакансия в архиве» в вёрстке hh.ru и определяет
+    реальный статус `OPEN` / `CLOSED_EXPIRED` / `CLOSED_NO_JSONLD` строго по JSON-LD.
+    """
+    ref_now = now or utc_now()
+    template_trap_present = "вакансия в архиве" in raw_html.lower()
+    posting: dict[str, Any] | None = None
+    for match in _LD_JSON_SCRIPT_RE.finditer(raw_html):
+        block = match.group(1).strip()
+        if not block:
+            continue
+        try:
+            parsed = json.loads(block)
+        except json.JSONDecodeError:
+            continue
+        posting = _find_job_posting_node(parsed)
+        if posting is not None:
+            break
+
+    vid_match = _HH_VAC_ID_RE.search(raw_html)
+    fallback_vid = vid_match.group(1) if vid_match else f"html_{hashlib.sha256(raw_html.encode('utf-8')).hexdigest()[:8]}"
+
+    if posting is None:
+        title_m = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.IGNORECASE | re.DOTALL)
+        fallback_title = _strip_html_clean(title_m.group(1))[:120] if title_m else "Закрытая или нераспознанная страница вакансии"
+        vac_closed = Vacancy(
+            vacancy_id=fallback_vid,
+            employer_id="emp_html_closed",
+            employer_name="Неизвестный работодатель",
+            title=fallback_title or "Вакансия без JobPosting",
+            area="Москва",
+            work_format="office",
+            professional_role="",
+            key_skills=(),
+            description="",
+            published_at=ref_now,
+            archived=True,
+        )
+        return {
+            "status": "CLOSED_NO_JSONLD",
+            "is_open": False,
+            "valid_through": None,
+            "template_archive_trap_ignored": template_trap_present,
+            "vacancy": vac_closed,
+        }
+
+    ident = posting.get("identifier")
+    vid = fallback_vid
+    if isinstance(ident, dict) and ident.get("value"):
+        vid = str(ident["value"]).strip()
+    elif isinstance(ident, (str, int)) and str(ident).strip():
+        vid = str(ident).strip()
+
+    title = _strip_html_clean(str(posting.get("title") or "Вакансия hh.ru"))[:140]
+    desc = _strip_html_clean(str(posting.get("description") or ""))
+    org = posting.get("hiringOrganization")
+    emp_name = (
+        _strip_html_clean(str(org.get("name") or "Работодатель"))
+        if isinstance(org, dict)
+        else "Работодатель"
+    )
+    emp_id = f"emp_ld_{hashlib.sha256(emp_name.casefold().encode('utf-8')).hexdigest()[:8]}"
+
+    area = "Москва"
+    loc = posting.get("jobLocation")
+    if isinstance(loc, list) and loc:
+        loc = loc[0]
+    if isinstance(loc, dict):
+        addr = loc.get("address")
+        if isinstance(addr, dict) and addr.get("addressLocality"):
+            area = _strip_html_clean(str(addr["addressLocality"]))
+        elif isinstance(addr, str) and addr.strip():
+            area = _strip_html_clean(addr)
+
+    loc_type = str(posting.get("jobLocationType") or "").upper()
+    low_all = f"{title} {desc}".lower()
+    if "TELECOMMUTE" in loc_type or any(w in low_all for w in ("удален", "удалён", "remote")):
+        work_format = "remote"
+    elif any(w in low_all for w in ("гибрид", "hybrid")):
+        work_format = "hybrid"
+    else:
+        work_format = "office"
+
+    salary: SalaryRange | None = None
+    base_sal = posting.get("baseSalary")
+    if isinstance(base_sal, dict):
+        cur = str(base_sal.get("currency") or "RUR").strip().upper()
+        val_obj = base_sal.get("value")
+        lo_val: int | None = None
+        hi_val: int | None = None
+        if isinstance(val_obj, dict):
+            if val_obj.get("minValue") is not None:
+                lo_val = int(float(val_obj["minValue"]))
+            if val_obj.get("maxValue") is not None:
+                hi_val = int(float(val_obj["maxValue"]))
+            if lo_val is None and hi_val is None and val_obj.get("value") is not None:
+                lo_val = int(float(val_obj["value"]))
+        elif isinstance(val_obj, (int, float)):
+            lo_val = int(float(val_obj))
+        if lo_val is not None or hi_val is not None:
+            is_gross = not ("на руки" in low_all or "net" in low_all)
+            salary = SalaryRange(from_amount=lo_val, to_amount=hi_val, currency=cur, gross=is_gross)
+
+    pub_dt = parse_iso_dt(str(posting["datePosted"])) if posting.get("datePosted") else ref_now
+    valid_raw = str(posting.get("validThrough") or "").strip() or None
+    valid_dt = parse_iso_dt(valid_raw) if valid_raw else None
+    is_expired = valid_dt is not None and valid_dt < ref_now
+    is_open = not is_expired
+    status = "OPEN" if is_open else "CLOSED_EXPIRED"
+
+    skills = tuple(sorted(extract_positive_tech_terms(f"{title}\n{desc}", KNOWN_TECH_TERMS, SYNONYM_MAP)))
+    vac = Vacancy(
+        vacancy_id=vid,
+        employer_id=emp_id,
+        employer_name=emp_name,
+        title=title,
+        area=area,
+        work_format=work_format,
+        professional_role="",
+        key_skills=skills,
+        description=desc,
+        published_at=pub_dt or ref_now,
+        salary=salary,
+        archived=not is_open,
+    )
+    return {
+        "status": status,
+        "is_open": is_open,
+        "valid_through": valid_dt.isoformat() if valid_dt is not None else valid_raw,
+        "template_archive_trap_ignored": template_trap_present and is_open,
+        "vacancy": vac,
+    }
 
 
 @dataclass(frozen=True)
@@ -82,6 +258,18 @@ class TelegramVacancyParser:
         text = raw_text.strip()
         warnings: list[str] = []
         pub_dt = published_at or utc_now()
+
+        if "<script" in text.lower() and "application/ld+json" in text.lower():
+            ld = parse_hh_jobposting_html(text, now=pub_dt)
+            if not ld["is_open"]:
+                warnings.append(f"VACANCY_CLOSED:{ld['status']}")
+            return ParsedExternalVacancy(
+                vacancy=ld["vacancy"],
+                source="hh_html_jsonld",
+                channel=channel,
+                direct_contacts=(),
+                parsing_warnings=tuple(warnings),
+            )
 
         # Заголовок — первая непустая строка без хэштегов
         title = "Вакансия из Telegram"
@@ -291,38 +479,61 @@ class VacancyRedFlagDetector:
                 )
 
         if vacancy.salary is None:
-            raw_score += 0.08
-            findings.append(
-                RedFlagFinding(
-                    code="VAGUE_COMPENSATION_NO_FORK",
-                    severity="info",
-                    evidence="salary=None",
-                    question_to_ask="Какой ориентировочный диапазон компенсации (net/gross) заложен в бюджет роли?",
-                )
-            )
-        elif vacancy.salary.currency.upper() in {"RUR", "RUB"}:
-            s_lo = vacancy.salary.from_amount
-            s_hi = vacancy.salary.to_amount
-            if (s_lo is not None and 0 < s_lo < 27_093) or (s_hi is not None and 0 < s_hi < 27_093):
-                raw_score += 0.35
+            m_ceil = _CEILING_ONLY_TEXT_RE.search(text)
+            if m_ceil and not re.search(r"\bот[ \t]+\d{2,3}", text, re.IGNORECASE):
+                raw_score += 0.10
                 findings.append(
                     RedFlagFinding(
-                        code="BELOW_MROT_2026",
-                        severity="high",
-                        evidence=f"salary={s_lo}..{s_hi}",
-                        question_to_ask="Указанная сумма ниже МРОТ 2026 (27 093 ₽, 429-ФЗ) — это неполная ставка или опечатка?",
-                    )
-                )
-            if s_lo and s_hi and s_lo > 0 and s_hi > s_lo * 3.5:
-                raw_score += 0.14
-                findings.append(
-                    RedFlagFinding(
-                        code="WIDE_SALARY_FORK",
+                        code="CEILING_ONLY_SALARY_FORK",
                         severity="warning",
-                        evidence=f"ratio={s_hi / s_lo:.2f}x",
-                        question_to_ask="Вилка шире 3.5× — какой реалистичный диапазон заложен именно под ваш грейд?",
+                        evidence=m_ceil.group(0),
+                        question_to_ask="Указан только потолок «до …» без минимального оклада «от» — какая базовая сумма гарантирована на старте?",
                     )
                 )
+            else:
+                raw_score += 0.08
+                findings.append(
+                    RedFlagFinding(
+                        code="VAGUE_COMPENSATION_NO_FORK",
+                        severity="info",
+                        evidence="salary=None",
+                        question_to_ask="Какой ориентировочный диапазон компенсации (net/gross) заложен в бюджет роли?",
+                    )
+                )
+        else:
+            if vacancy.salary.from_amount is None and vacancy.salary.to_amount is not None:
+                raw_score += 0.10
+                findings.append(
+                    RedFlagFinding(
+                        code="CEILING_ONLY_SALARY_FORK",
+                        severity="warning",
+                        evidence=f"to_only={vacancy.salary.to_amount} {vacancy.salary.currency}",
+                        question_to_ask="Указана только верхняя граница «до …» без минимального оклада «от» — какая гарантированная базовая часть заложена на старте?",
+                    )
+                )
+            if vacancy.salary.currency.upper() in {"RUR", "RUB"}:
+                s_lo = vacancy.salary.from_amount
+                s_hi = vacancy.salary.to_amount
+                if (s_lo is not None and 0 < s_lo < 27_093) or (s_hi is not None and 0 < s_hi < 27_093):
+                    raw_score += 0.35
+                    findings.append(
+                        RedFlagFinding(
+                            code="BELOW_MROT_2026",
+                            severity="high",
+                            evidence=f"salary={s_lo}..{s_hi}",
+                            question_to_ask="Указанная сумма ниже МРОТ 2026 (27 093 ₽, 429-ФЗ) — это неполная ставка или опечатка?",
+                        )
+                    )
+                if s_lo and s_hi and s_lo > 0 and s_hi > s_lo * 3.5:
+                    raw_score += 0.14
+                    findings.append(
+                        RedFlagFinding(
+                            code="WIDE_SALARY_FORK",
+                            severity="warning",
+                            evidence=f"ratio={s_hi / s_lo:.2f}x",
+                            question_to_ask="Вилка шире 3.5× — какой реалистичный диапазон заложен именно под ваш грейд?",
+                        )
+                    )
 
         for sig in detect_tk_rf_risk_signals(text):
             if sig.startswith("TK_RF_ADVISORY:"):

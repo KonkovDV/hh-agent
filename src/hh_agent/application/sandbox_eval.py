@@ -46,10 +46,13 @@ class SandboxConfig:
     reorder_by_requirements: bool = True
     apply_queue_threshold: bool = False
     tier1_blend_weight: float = 0.0
+    min_criteria_for_reorder: int = 0
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.tier1_blend_weight <= 1.0:
             raise ValueError("tier1_blend_weight must be between 0.0 and 1.0")
+        if self.min_criteria_for_reorder < 0:
+            raise ValueError("min_criteria_for_reorder must be >= 0")
 
 
 @dataclass(frozen=True)
@@ -181,7 +184,7 @@ class SandboxEvaluator:
                 report = judge.evaluate(item.vacancy, slot, profile)
                 if report.deterministic_score is None or report.cutoff_failed or (config.apply_queue_threshold and report.bucket == FitBucket.SKIP):
                     continue
-                if config.reorder_by_requirements:
+                if config.reorder_by_requirements and len(report.evaluations) >= config.min_criteria_for_reorder:
                     w = config.tier1_blend_weight
                     pred_score = (
                         round(w * t1.score + (1.0 - w) * report.deterministic_score, 6)

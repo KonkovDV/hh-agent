@@ -60,6 +60,17 @@ hh-agent import-resume --file proposed.json --confirm REVISION
 
 Подтверждение относится к конкретному вводу и цели. Если исходник или профиль изменился, повторите сравнение.
 
+Чтобы **объединить 2 и более резюме** без потери отдельных ролевых слотов и редких фактов (с дедупликацией формулировок, явной отметкой конфликтующих дат `date_conflicts` и автоматическим снимком предыдущего профиля), используйте `merge-resumes`:
+
+```bash
+hh-agent merge-resumes --files backend.docx lead.md --include-current --preview
+hh-agent merge-resumes --files backend.docx lead.md --include-current --confirm REVISION
+hh-agent coach-facts --profile data/private/candidate_profile.json --vacancy-id osint_fintech_fresh
+hh-agent verify-ats --vacancy-id osint_fintech_fresh --profile data/private/candidate_profile.json --contact-scope email
+```
+
+В веб-панели для тех же проверок доступны `POST /api/profile/merge-preview`, `POST /api/profile/merge` (с `revision`), `POST /api/profile/coach-facts` и `GET /api/ats-verify/{id}?channels=email`.
+
 ### История профиля
 
 При замене сохранённого профиля и при откате программа сначала создаёт снимок предыдущей версии рядом с файлом. Если снимок записать не удалось, рабочий файл остаётся прежним. После успешной замены сохраняются последние 10 снимков. Если система запретила очистку, старые версии могут остаться на диске.

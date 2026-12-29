@@ -20,6 +20,7 @@ from hh_agent.application.ats_templates import (
     export_adapted_resume_json_resume,
     export_adapted_resume_latex,
     preview_llm_payload,
+    verify_ats_roundtrip,
 )
 from hh_agent.application.bandit import DEFAULT_LETTER_STYLES, ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
@@ -32,6 +33,7 @@ from hh_agent.application.employer_osint import (
     detect_tk_rf_risk_signals,
 )
 from hh_agent.application.express import analyze_vacancy_express
+from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
@@ -51,11 +53,13 @@ from hh_agent.application.precision_strategy import (
     StrategySimulator,
 )
 from hh_agent.application.profile_comparison import compare_profiles
+from hh_agent.application.profile_merge import merge_candidate_profiles
 from hh_agent.application.query_sharding import QueryShardingPlanner
 from hh_agent.application.radar_tools import (
     KanbanTrackerEngine,
     TelegramVacancyParser,
     VacancyRedFlagDetector,
+    parse_hh_jobposting_html,
 )
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
@@ -411,6 +415,7 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
         policy=ApplicationPolicy(min_salary_rub=160000, min_tier1_score=0.35),
         use_tier1_gate=True,
         use_mirror_judge=True,
+        min_criteria_for_reorder=int(getattr(args, "min_criteria_for_reorder", 0) or 0),
     )
 
     evaluator = SandboxEvaluator(llm_factory=LocalHeuristicLLMProvider)
@@ -448,6 +453,10 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
             ("+ оценка требований", cmp.tuned),
             ("+ порог очереди", measure(dataclasses.replace(tuned_cfg, apply_queue_threshold=True))),
             ("Гибрид T1+судья (0.5/0.5)", measure(dataclasses.replace(tuned_cfg, tier1_blend_weight=0.5))),
+            (
+                "Порог >=5 крит. + гибрид",
+                measure(dataclasses.replace(tuned_cfg, tier1_blend_weight=0.5, min_criteria_for_reorder=5)),
+            ),
         ]
         for name, result in stages:
             print(f"{name:<26} | {result.ranked_count:>8} | {result.ndcg_at_k:>6.3f} | {result.tie_averaged_ndcg:.3f}")
@@ -1504,6 +1513,100 @@ def _cmd_import_resume(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_merge_resumes(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    sources = [Path(p) for p in args.files]
+    if not args.include_current and len(sources) < 2:
+        raise ValueError("Передайте минимум два файла в --files либо добавьте --include-current.")
+    for src in sources:
+        if src.resolve() == out.resolve() or (out.exists() and src.samefile(out)):
+            raise ValueError("Целевой файл --out не должен совпадать ни с одним из исходных резюме.")
+
+    before = file_revision(out)
+    current = load_candidate_profile(out) if before is not None else None
+    source_revs = [file_revision(src) for src in sources]
+    if any(r is None for r in source_revs):
+        raise ValueError("Один из файлов резюме не найден.")
+
+    imported = [import_resume_to_profile(src, candidate_id=args.candidate_id) for src in sources]
+    if [file_revision(src) for src in sources] != source_revs or file_revision(out) != before:
+        raise ValueError("Входные файлы изменились во время чтения. Повторите сравнение.")
+
+    to_merge = ([current, *imported] if (args.include_current and current is not None) else imported)
+    merge_res = merge_candidate_profiles(to_merge, candidate_id=args.candidate_id)
+    inputs = json.dumps(
+        [
+            before,
+            source_revs,
+            bool(args.include_current),
+            args.candidate_id,
+            [str(s.resolve()) for s in sources],
+            str(out.resolve()),
+        ],
+        ensure_ascii=False,
+    )
+    revision = hashlib.sha256(inputs.encode("utf-8")).hexdigest()[:24]
+    if args.preview:
+        payload = {
+            "merge_summary": merge_res.summary_dict(),
+            "comparison": compare_profiles(current, merge_res.merged_profile),
+            "revision": revision,
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    if (before is not None or args.confirm is not None) and args.confirm != revision:
+        raise ValueError("Для сохранения объединённого профиля выполните --preview, затем --confirm REVISION.")
+    save_profile_json(merge_res.merged_profile, out, expected_revision=before)
+    print(
+        json.dumps(
+            {
+                "saved_to": str(out.resolve()),
+                "merge_summary": merge_res.summary_dict(),
+                "truth_grounded_source": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_coach_facts(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    target = None
+    if args.vacancy_id:
+        from hh_agent.infrastructure.loaders import load_vacancies
+
+        vacs = load_vacancies(args.vacancies)
+        target = next((v for v in vacs if v.vacancy_id == args.vacancy_id), None)
+        if target is None:
+            raise ValueError(f"Вакансия не найдена: {args.vacancy_id}")
+    report = audit_fact_ledger_star_car(profile, target)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_verify_ats(args: argparse.Namespace) -> int:
+    from hh_agent.infrastructure.loaders import load_vacancies
+
+    profile = load_candidate_profile(args.profile)
+    vacs = load_vacancies(args.vacancies)
+    target = next((v for v in vacs if v.vacancy_id == args.vacancy_id), None)
+    if target is None:
+        raise ValueError(f"Вакансия не найдена: {args.vacancy_id}")
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    channels = [c.strip() for c in args.contact_scope.split(",") if c.strip()] if args.contact_scope is not None else None
+    pkg = ZeroFabricationResumeAdapter().adapt(
+        target,
+        profile,
+        contact_channels=channels,
+        now=ref_now,
+    )
+    audit = verify_ats_roundtrip(pkg, profile, contact_channels=channels)
+    print(json.dumps(audit, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_sync_live(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
     profile = load_candidate_profile(args.profile)
@@ -1669,7 +1772,9 @@ def _cmd_express(args: argparse.Namespace) -> int:
     ref_now = parse_iso_dt(args.now) if args.now else None
     if args.vacancy_file:
         raw_text = Path(args.vacancy_file).read_text(encoding="utf-8")
-        target = TelegramVacancyParser().parse_raw_post(raw_text, channel="cli_express").vacancy
+        target = TelegramVacancyParser().parse_raw_post(
+            raw_text, channel="cli_express", published_at=ref_now
+        ).vacancy
     else:
         vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
         found = next((v for v in vacancies if v.vacancy_id == args.vacancy_id), None)
@@ -1678,9 +1783,39 @@ def _cmd_express(args: argparse.Namespace) -> int:
             return 1
         target = found
     slot = profile.get_slot(args.resume_id) if args.resume_id else None
-    result = analyze_vacancy_express(target, profile, policy=policy, slot=slot, now=ref_now)
+    result = analyze_vacancy_express(
+        target,
+        profile,
+        policy=policy,
+        slot=slot,
+        now=ref_now,
+        compact=bool(getattr(args, "compact", False)),
+    )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
+
+
+def _cmd_check_vacancy_html(args: argparse.Namespace) -> int:
+    raw_html = Path(args.file).read_text(encoding="utf-8")
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    parsed = parse_hh_jobposting_html(raw_html, now=ref_now)
+    vac = parsed["vacancy"]
+    payload = {
+        "status": parsed["status"],
+        "is_open": parsed["is_open"],
+        "valid_through": parsed["valid_through"],
+        "template_archive_trap_ignored": parsed["template_archive_trap_ignored"],
+        "vacancy_id": vac.vacancy_id,
+        "title": vac.title,
+        "employer_name": vac.employer_name,
+        "area": vac.area,
+        "work_format": vac.work_format,
+        "archived": vac.archived,
+        "salary": dataclasses.asdict(vac.salary) if vac.salary is not None else None,
+        "key_skills": list(vac.key_skills),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if parsed["is_open"] else 4
 
 
 def _cmd_connect_agents(args: argparse.Namespace) -> int:
@@ -1860,6 +1995,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--dataset", default="data/fixtures/sandbox_dataset.json")
     p_eval.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_eval.add_argument("--k", type=int, default=5)
+    p_eval.add_argument("--min-criteria-for-reorder", type=int, default=0)
     p_eval.add_argument("--explain", action="store_true", help="Сравнить этапы отбора и влияние равных баллов")
     p_eval.add_argument("--now", default=FIXTURE_TIME)
     p_eval.set_defaults(func=_cmd_eval_sandbox)
@@ -2241,8 +2377,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
     p_exp.add_argument("--policy", default=DEFAULT_POLICY_PATH)
     p_exp.add_argument("--resume-id")
+    p_exp.add_argument("--compact", action="store_true", help="Компактная LLM-сводка (~75% экономии токенов)")
     p_exp.add_argument("--now", default=FIXTURE_TIME)
     p_exp.set_defaults(func=_cmd_express)
+
+    p_cvh = sub.add_parser(
+        "check-vacancy-html",
+        help="Проверить открытость HTML-страницы hh.ru по schema.org/JobPosting validThrough (код 4 = закрыта)",
+    )
+    p_cvh.add_argument("--file", required=True, help="Путь к сохранённому HTML вакансии hh.ru")
+    p_cvh.add_argument("--now")
+    p_cvh.set_defaults(func=_cmd_check_vacancy_html)
 
     p_ca = sub.add_parser("connect-agents", help="Автоподключение Antigravity и Codex CLI к живому MCP в 1 шаг")
     p_ca.add_argument("--url", default=os.environ.get("HH_AGENT_MCP_URL", "http://127.0.0.1:8787/mcp"))
@@ -2275,6 +2420,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_ap.add_argument("--review-dir", default="outputs/review_queue")
     p_ap.add_argument("--llm-mode", choices=("auto", "heuristic", "openai_compat"), default="auto")
     p_ap.set_defaults(func=_cmd_autopilot)
+
+    p_mrg = sub.add_parser("merge-resumes", help="Объединить 2+ резюме в единый Master Fact Ledger без потери слотов")
+    p_mrg.add_argument("--files", nargs="+", required=True, help="Пути к исходным резюме (.docx, .json, .md, .txt)")
+    p_mrg.add_argument("--include-current", action="store_true", help="Включить текущий --out профиль в слияние")
+    p_mrg.add_argument("--out", default=LOCAL_PROFILE_PATH)
+    p_mrg.add_argument("--candidate-id", default="cand_local_001")
+    mrg_mode = p_mrg.add_mutually_exclusive_group()
+    mrg_mode.add_argument("--preview", action="store_true")
+    mrg_mode.add_argument("--confirm", metavar="REVISION")
+    p_mrg.set_defaults(func=_cmd_merge_resumes)
+
+    p_cf = sub.add_parser("coach-facts", help="CAR/STAR разбор силы формулировок и личной роли в профиле (без фабрикации)")
+    p_cf.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_cf.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_cf.add_argument("--vacancy-id")
+    p_cf.set_defaults(func=_cmd_coach_facts)
+
+    p_va = sub.add_parser("verify-ats", help="Круговая проверка читаемости одноколоночного .docx и фильтрации контактов для ATS")
+    p_va.add_argument("--vacancy-id", default="osint_fintech_fresh")
+    p_va.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_va.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_va.add_argument("--contact-scope", help="Разрешённые каналы контактов через запятую (например email)")
+    p_va.add_argument("--now", default=FIXTURE_TIME)
+    p_va.set_defaults(func=_cmd_verify_ats)
 
     return parser
 

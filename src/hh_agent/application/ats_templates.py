@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Sequence
 from datetime import datetime
@@ -231,6 +233,134 @@ def export_adapted_resume_docx(
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, xml_body.encode("utf-8"))
     return buf.getvalue()
+
+
+_WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_NUM_TOKEN_RE = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def extract_docx_plain_text(docx_bytes: bytes) -> str:
+    """Безопасно извлекает плоский текст из одноколоночного `.docx` в порядке чтения ATS."""
+    with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
+        if "word/document.xml" not in zf.namelist():
+            raise ValueError("В архиве .docx отсутствует word/document.xml")
+        raw_xml = zf.read("word/document.xml").decode("utf-8")
+    if "<!DOCTYPE" in raw_xml.upper() or "<!ENTITY" in raw_xml.upper():
+        raise ValueError("Отклонён небезопасный XML с DTD/ENTITY")
+    root = ET.fromstring(raw_xml)
+    lines: list[str] = []
+    for para in root.iter(f"{_WORD_NS}p"):
+        chunks = [node.text for node in para.iter(f"{_WORD_NS}t") if node.text]
+        line = "".join(chunks).strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def verify_ats_roundtrip(
+    pkg: AdaptedResumePackage,
+    profile: CandidateProfile,
+    *,
+    contact_channels: Sequence[str] | None = None,
+    docx_bytes: bytes | None = None,
+) -> dict[str, Any]:
+    """Круговая проверка читаемости `.docx` и `.html` глазами корпоративных ATS-экстракторов (задача E2)."""
+    raw_docx = (
+        docx_bytes
+        if docx_bytes is not None
+        else export_adapted_resume_docx(pkg, profile, contact_channels=contact_channels)
+    )
+    with zipfile.ZipFile(io.BytesIO(raw_docx), "r") as zf:
+        doc_xml = zf.read("word/document.xml").decode("utf-8")
+    xml_root = ET.fromstring(doc_xml)
+
+    has_tables = any(True for _ in xml_root.iter(f"{_WORD_NS}tbl"))
+    multi_col = False
+    for cols_el in xml_root.iter(f"{_WORD_NS}cols"):
+        num_attr = cols_el.attrib.get(f"{_WORD_NS}num") or cols_el.attrib.get("num") or "1"
+        if num_attr.isdigit() and int(num_attr) > 1:
+            multi_col = True
+    single_column_no_tables = not has_tables and not multi_col
+
+    extracted_text = extract_docx_plain_text(raw_docx)
+    cyrillic_preserved = bool(re.search(r"[А-Яа-яЁё]", extracted_text)) or not bool(
+        re.search(r"[А-Яа-яЁё]", pkg.target_title + " ".join(b["exact_claim"] for b in pkg.tailored_bullets))
+    )
+
+    # Проверка 100% сохранности и порядка чтения всех фактов `tailored_bullets`
+    missing_claims: list[str] = []
+    last_pos = -1
+    reading_order_preserved = True
+    for bullet in pkg.tailored_bullets:
+        claim = bullet["exact_claim"]
+        pos = extracted_text.find(claim)
+        if pos < 0:
+            missing_claims.append(bullet["fact_id"])
+            reading_order_preserved = False
+        else:
+            if pos < last_pos:
+                reading_order_preserved = False
+            last_pos = pos
+    facts_roundtrip_ok = len(missing_claims) == 0
+
+    # Проверка контактов: разрешённые присутствуют, скрытые НЕ утекли в шапку `.docx`
+    scoped = select_contact_scope(profile, contact_channels)
+    raw_channel_values = {
+        "email": profile.email.strip(),
+        "phone": profile.phone.strip(),
+        "telegram": profile.telegram.strip(),
+    }
+    leaked_channels: list[str] = []
+    header_lines = "\n".join(extracted_text.splitlines()[:4])
+    for ch_name in scoped["omitted_channels"]:
+        val = raw_channel_values.get(ch_name, "")
+        if val and val in header_lines:
+            leaked_channels.append(ch_name)
+    contact_scope_enforced = len(leaked_channels) == 0
+
+    # Numerical Whitelisting: ни одно число в буллетах не появилось «из воздуха»
+    allowed_numbers: set[str] = {
+        m.group(0).replace(",", ".")
+        for f in profile.evidence_facts
+        for m in _NUM_TOKEN_RE.finditer(f"{f.exact_claim} {f.personal_role}")
+    }
+    if profile.total_years_experience:
+        allowed_numbers.add(f"{profile.total_years_experience:g}")
+    ungrounded_numbers: list[str] = []
+    for bullet in pkg.tailored_bullets:
+        for m in _NUM_TOKEN_RE.finditer(bullet["exact_claim"]):
+            norm_num = m.group(0).replace(",", ".")
+            if norm_num not in allowed_numbers:
+                ungrounded_numbers.append(norm_num)
+    zero_ungrounded_numbers = len(ungrounded_numbers) == 0
+
+    long_bullets = sum(1 for b in pkg.tailored_bullets if len(b["exact_claim"]) > 260)
+    estimated_lines = max(1, sum(max(1, (len(line) + 79) // 80) for line in extracted_text.splitlines()))
+    estimated_pages = max(1, (estimated_lines + 44) // 45)
+
+    passed = (
+        single_column_no_tables
+        and cyrillic_preserved
+        and facts_roundtrip_ok
+        and reading_order_preserved
+        and contact_scope_enforced
+        and zero_ungrounded_numbers
+    )
+    return {
+        "passed": passed,
+        "single_column_no_tables": single_column_no_tables,
+        "cyrillic_preserved": cyrillic_preserved,
+        "facts_roundtrip_100pct": facts_roundtrip_ok,
+        "reading_order_preserved": reading_order_preserved,
+        "missing_fact_ids": missing_claims,
+        "contact_scope_enforced": contact_scope_enforced,
+        "leaked_contact_channels": leaked_channels,
+        "zero_ungrounded_numbers": zero_ungrounded_numbers,
+        "ungrounded_numbers": ungrounded_numbers,
+        "estimated_pages": estimated_pages,
+        "long_bullets_over_260_chars": long_bullets,
+        "extracted_chars": len(extracted_text),
+    }
 
 
 def build_application_submission_bundle(

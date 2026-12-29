@@ -17,10 +17,12 @@ from hh_agent.domain.models import (
     utc_now,
 )
 from hh_agent.domain.ports import LLMProviderPort
+from hh_agent.domain.salary_tax import normalize_salary_to_rub
 
 from .cover_letter import AntiSlopLinter, CoverLetterGenerator
 from .draft_review import draft_rejection_reason
 from .employer_osint import detect_ai_inflated_vacancy
+from .fact_coach import audit_fact_ledger_star_car
 from .filters import Tier0Filter
 from .hh_engine_twin import HH8ReaderDigitalTwin
 from .local_heuristics import LocalHeuristicLLMProvider
@@ -42,6 +44,34 @@ _FILTER_GUIDANCE = {
 }
 
 
+def summarize_express_compact(full: dict[str, Any]) -> dict[str, Any]:
+    """Компактная сводка для LLM-агентов (~75% экономии токенов по образцу `job-mcp` / `careerflow-cli`)."""
+    ai_aud = full.get("ai_assistant_audit") or {}
+    gap = full.get("keyword_gap_diff") or {}
+    rf = full.get("red_flags") or {}
+    fc = full.get("fact_coach") or {}
+    cl = full.get("cover_letter") or {}
+    return {
+        "vacancy_id": full.get("vacancy_id"),
+        "title": full.get("title"),
+        "employer_name": full.get("employer_name"),
+        "verdict": full.get("verdict"),
+        "verdict_ru": full.get("verdict_ru"),
+        "decision_reason": full.get("decision_reason"),
+        "predicted_folder_ru": ai_aud.get("predicted_folder_ru"),
+        "scores": full.get("scores"),
+        "salary_normalized": full.get("salary_normalized"),
+        "exact_matches_count": len(gap.get("exact_matches") or []),
+        "top_3_gaps": list((gap.get("genuine_gaps") or [])[:3]),
+        "red_flag_codes": [f.get("code") for f in (rf.get("findings") or []) if isinstance(f, dict)],
+        "strong_car_ratio": fc.get("strong_car_ratio"),
+        "cover_letter_status": cl.get("status"),
+        "cited_fact_ids": cl.get("cited_fact_ids") or [],
+        "next_steps": full.get("next_steps") or [],
+        "elapsed_ms": full.get("elapsed_ms"),
+    }
+
+
 def analyze_vacancy_express(
     vacancy: Vacancy,
     profile: CandidateProfile,
@@ -50,6 +80,7 @@ def analyze_vacancy_express(
     slot: ResumeSlot | None = None,
     llm: LLMProviderPort | None = None,
     now: datetime | None = None,
+    compact: bool = False,
 ) -> dict[str, Any]:
     """Сохраняет диагностические оценки отдельно от решения о подготовке письма."""
     t0 = time.perf_counter()
@@ -67,12 +98,23 @@ def analyze_vacancy_express(
         "cited_fact_ids": [],
         "evidence": [],
     }
+    sal_norm = (
+        normalize_salary_to_rub(
+            vacancy.salary.from_amount,
+            vacancy.salary.to_amount,
+            vacancy.salary.currency,
+            vacancy.salary.gross,
+        )
+        if vacancy.salary is not None
+        else None
+    )
     result: dict[str, Any] = {
         "vacancy_id": vacancy.vacancy_id,
         "title": vacancy.title,
         "employer_name": vacancy.employer_name,
         "area": vacancy.area,
         "work_format": vacancy.work_format,
+        "salary_normalized": sal_norm,
         "tier0": {
             "passed": tier0.passed,
             "reason": tier0.reason,
@@ -84,7 +126,7 @@ def analyze_vacancy_express(
     }
 
     def finish(verdict: str, title: str, reason: str, *steps: str) -> dict[str, Any]:
-        return {
+        out_payload = {
             **result,
             "verdict": verdict,
             "verdict_ru": title,
@@ -92,6 +134,7 @@ def analyze_vacancy_express(
             "next_steps": list(steps),
             "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
         }
+        return summarize_express_compact(out_payload) if compact else out_payload
 
     if not tier0.passed and not manual:
         result.update(
@@ -145,6 +188,7 @@ def analyze_vacancy_express(
 
     gap_diff = compute_keyword_gap_diff(vacancy, profile, slot=chosen_slot, now=ref)
     ats_pkg = ZeroFabricationResumeAdapter().adapt(vacancy, profile, slot=chosen_slot, now=ref)
+    coach = audit_fact_ledger_star_car(profile, vacancy)
     result.update(
         {
             "selected_resume_id": chosen_slot.resume_id,
@@ -167,6 +211,13 @@ def analyze_vacancy_express(
                 "ai_inflated_jd": ai_jd,
             },
             "keyword_gap_diff": gap_diff,
+            "fact_coach": {
+                "total_facts": coach["total_facts"],
+                "strong_car_count": coach["strong_car_count"],
+                "strong_car_ratio": coach["strong_car_ratio"],
+                "average_score_10": coach["average_score_10"],
+                "priority_questions": coach["priority_questions"],
+            },
         }
     )
 

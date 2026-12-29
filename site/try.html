@@ -49,9 +49,12 @@
       <div class="grid">
         <div class="field-card">
           <div class="field-head">
-            <label class="label" for="try-resume">1. Ваше резюме или список достижений</label>
-            <label class="file-pick" for="try-resume-file">Загрузить .txt / .md</label>
-            <input class="sr-only" id="try-resume-file" type="file" accept=".txt,.md,.json,text/plain">
+            <label class="label" for="try-resume">1. Ваше резюме (можно склеить 2–3 файла)</label>
+            <div class="field-actions">
+              <label class="file-pick" for="try-resume-file">+ Добавить .txt / .md</label>
+              <input class="sr-only" id="try-resume-file" type="file" multiple accept=".txt,.md,.json,text/plain">
+              <button type="button" class="btn sm" id="try-merge-btn">Убрать повторы</button>
+            </div>
           </div>
           <textarea id="try-resume" rows="9" placeholder="Вставьте резюме или 3–5 главных фактов вашего опыта. Например:
 • Руководил запуском CRM (Bitrix24) и аналитикой в Power BI

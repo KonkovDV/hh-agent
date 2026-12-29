@@ -30,6 +30,7 @@ from hh_agent.application.ats_templates import (
     export_adapted_resume_json_resume,
     export_adapted_resume_latex,
     preview_llm_payload,
+    verify_ats_roundtrip,
 )
 from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
@@ -37,6 +38,7 @@ from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
 from hh_agent.application.draft_review import approval_revision, batch_reviewer
 from hh_agent.application.express import analyze_vacancy_express
+from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
@@ -57,6 +59,7 @@ from hh_agent.application.precision_strategy import (
     SearchRegime,
 )
 from hh_agent.application.profile_comparison import compare_profiles
+from hh_agent.application.profile_merge import merge_candidate_profiles
 from hh_agent.application.radar_tools import (
     KanbanTrackerEngine,
     TelegramVacancyParser,
@@ -1674,6 +1677,75 @@ class _DashboardRuntime:
         with self.lock:
             return list_profile_snapshots(self.profile_path) if self.profile_path else []
 
+    def merge_profile(self, body: dict[str, Any], *, preview: bool) -> dict[str, Any]:
+        """Атомарное слияние нового резюме (или списка sources) с текущим профилем через ревизию."""
+        include_current = body.get("include_current", True)
+        persist = body.get("persist", True)
+        candidate = body.get("candidate_id", "cand_local_001")
+        if not isinstance(include_current, bool) or not isinstance(persist, bool):
+            raise ValueError("Параметры include_current и persist должны быть логическими.")
+        if not isinstance(candidate, str) or not candidate.strip():
+            raise ValueError("Нужен идентификатор профиля.")
+        candidate = candidate.strip()
+
+        raw_sources = body.get("sources")
+        parsed_inputs: list[tuple[str, str]] = []
+        if isinstance(raw_sources, list) and raw_sources:
+            for item in raw_sources:
+                if not isinstance(item, dict):
+                    raise ValueError("Каждый элемент sources должен быть объектом.")
+                r_txt = item.get("raw_text")
+                r_fmt = item.get("format", "auto")
+                if not isinstance(r_txt, str) or not r_txt.strip() or not isinstance(r_fmt, str):
+                    raise ValueError("Укажите непустой raw_text и format для каждого резюме.")
+                parsed_inputs.append((r_txt.strip(), r_fmt.strip().lower()))
+        else:
+            r_txt = body.get("raw_text")
+            r_fmt = body.get("format", "auto")
+            if not isinstance(r_txt, str) or not r_txt.strip() or not isinstance(r_fmt, str):
+                raise ValueError("Передайте raw_text или непустой список sources для объединения.")
+            parsed_inputs.append((r_txt.strip(), r_fmt.strip().lower()))
+
+        if not include_current and len(parsed_inputs) < 2:
+            raise ValueError("Без include_current передайте минимум два резюме в sources.")
+
+        payload = json.dumps(["merge", parsed_inputs, include_current, candidate, persist], ensure_ascii=False).encode("utf-8")
+        with self.lock:
+            revision = hmac.digest(self._import_key, payload, "sha256").hex()
+            confirmation = body.get("revision")
+            if not preview and (not isinstance(confirmation, str) or not safe_equal_str(confirmation, revision)):
+                raise DraftChangedError("Сначала выполните предварительный просмотр слияния (merge-preview).")
+            target = self.profile_path if persist else None
+            if target and file_revision(target) != self._profile_file_revision:
+                raise DraftChangedError("Файл профиля изменился вне панели. Перезапустите сервер и повторите сравнение.")
+            imported = [
+                import_resume_text_to_profile(txt, fmt=fmt, candidate_id=candidate)
+                for txt, fmt in parsed_inputs
+            ]
+            to_merge = [self.profile, *imported] if include_current else imported
+            merge_res = merge_candidate_profiles(to_merge, candidate_id=candidate)
+            if preview:
+                return {
+                    "merge_summary": merge_res.summary_dict(),
+                    "comparison": compare_profiles(self.profile, merge_res.merged_profile),
+                    "revision": revision,
+                    "will_persist": target is not None,
+                }
+            merged = merge_res.merged_profile
+            registry = MCPToolRegistry(policy=self.policy, profile=merged, db_path=self.db_path)
+            if target:
+                save_profile_json(merged, target, expected_revision=self._profile_file_revision)
+                self._profile_file_revision = file_revision(target)
+            self.profile = merged
+            self.mcp_registry = registry
+            self._import_key = secrets.token_bytes(32)
+            return {
+                "merge_summary": merge_res.summary_dict(),
+                "slots_count": len(merged.resume_slots),
+                "facts_count": len(merged.evidence_facts),
+                "persisted_path": target.name if target else None,
+            }
+
     def rollback_profile(self, snapshot_id: str) -> dict[str, Any]:
         with self.lock:
             if self.profile_path is None:
@@ -1893,6 +1965,9 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
     salary_text = str(body.get("salary_text") or "").strip()
     if not desc:
         raise ValueError("title and description are required")
+
+    if "<script" in desc.lower() and "application/ld+json" in desc.lower():
+        return TelegramVacancyParser().parse_raw_post(desc, channel="browser_hh").vacancy
 
     combined_for_parse = "\n".join(p for p in (title, salary_text, desc) if p)
     parsed = TelegramVacancyParser().parse_raw_post(combined_for_parse, channel="browser_hh").vacancy
@@ -2222,6 +2297,26 @@ def _make_handler(
                 if not self._check_origin() or not self._check_auth():
                     return
                 self._send_json(200, {"snapshots": runtime.list_snapshots()}, {"Cache-Control": "no-store"})
+                return
+            ats_ver_m = re.fullmatch(r"/api/ats-verify/(.+)", path)
+            if ats_ver_m:
+                if not self._check_origin() or not self._check_auth():
+                    return
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                channels = [c for c in params["channels"][0].split(",") if c] if "channels" in params else None
+                vid = unquote(ats_ver_m[1]).strip()
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    vac = repo.get_vacancy(vid)
+                    prof_snap = runtime.profile
+                if vac is None:
+                    self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                    return
+                pkg = ZeroFabricationResumeAdapter().adapt(vac, prof_snap, contact_channels=channels)
+                self._send_json(
+                    200,
+                    verify_ats_roundtrip(pkg, prof_snap, contact_channels=channels),
+                    {"Cache-Control": "no-store"},
+                )
                 return
             if path == "/api/hh/oauth/status":
                 if not self._check_origin() or not self._check_auth():
@@ -2661,6 +2756,25 @@ def _make_handler(
                     self._send_json(200, result, {"Cache-Control": "no-store"})
                     return
 
+                if path in {"/api/profile/merge-preview", "/api/profile/merge"}:
+                    merge_out = runtime.merge_profile(body, preview=path.endswith("-preview"))
+                    self._send_json(200, merge_out, {"Cache-Control": "no-store"})
+                    return
+
+                if path == "/api/profile/coach-facts":
+                    vid_opt = str(body.get("vacancy_id") or "").strip()
+                    target_vac = None
+                    if vid_opt:
+                        with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                            target_vac = repo.get_vacancy(vid_opt)
+                        if target_vac is None:
+                            self._send_json(404, {"error": f"Vacancy not found: {vid_opt}"})
+                            return
+                    with runtime.lock:
+                        prof_cur = runtime.profile
+                    self._send_json(200, audit_fact_ledger_star_car(prof_cur, target_vac), {"Cache-Control": "no-store"})
+                    return
+
                 if path == "/api/profile/rollback":
                     sid = str(body.get("snapshot_id") or "").strip()
                     if not sid:
@@ -2867,7 +2981,12 @@ def _make_handler(
                     with runtime.lock:
                         prof_snap = runtime.profile
                         pol_snap = runtime.policy
-                    exp_res = analyze_vacancy_express(vac, prof_snap, policy=pol_snap)
+                    exp_res = analyze_vacancy_express(
+                        vac,
+                        prof_snap,
+                        policy=pol_snap,
+                        compact=bool(body.get("compact", False)),
+                    )
                     self._send_json(200, exp_res)
                     return
 

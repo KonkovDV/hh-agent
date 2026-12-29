@@ -216,8 +216,8 @@
     "en": "Progressive 13–22% tax calculator (gross ↔ net)"
   },
   "tier1_p3": {
-    "ru": "Красные флаги, Anti-Slop и шаблон письма",
-    "en": "Red flags, Anti-Slop check & clean letter helper"
+    "ru": "CAR/STAR разбор буллетов, склейка резюме и Anti-Slop",
+    "en": "CAR/STAR bullet coach, multi-CV dedup & Anti-Slop"
   },
   "tier1_btn": {
     "ru": "Открыть проверку сейчас",
@@ -236,8 +236,8 @@
     "en": "Complete local web dashboard for organized job hunting with zero subscriptions or cloud lock-in."
   },
   "tier2_p1": {
-    "ru": "Загрузка .docx резюме и экспорт под вакансию",
-    "en": "Import .docx résumés & export tailored DOCX/PDF"
+    "ru": "Слияние 2–3 резюме и проверенный ATS-экспорт .docx",
+    "en": "Merge 2–3 résumés & round-trip verified .docx export"
   },
   "tier2_p2": {
     "ru": "Канбан откликов, календарь и тренажёр интервью",

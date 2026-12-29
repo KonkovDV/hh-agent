@@ -7,6 +7,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
+DEFAULT_FX_TO_RUB: dict[str, float] = {
+    "RUR": 1.0,
+    "RUB": 1.0,
+    "USD": 95.0,
+    "EUR": 102.0,
+    "KZT": 0.19,
+    "BYN": 29.0,
+    "UZS": 0.0075,
+    "GEL": 35.0,
+}
+
 _BANDS: tuple[tuple[int | None, int], ...] = (
     (2_400_000, 13),
     (5_000_000, 15),
@@ -57,3 +71,55 @@ def gross_for_net(net: int) -> int:
 
 def as_gross(amount: int, basis: str) -> int:
     return gross_for_net(amount) if basis == "net" else amount
+
+
+def normalize_salary_to_rub(
+    from_amount: int | None,
+    to_amount: int | None,
+    currency: str = "RUR",
+    gross: bool = True,
+    *,
+    rates: Mapping[str, float] | None = None,
+) -> dict[str, Any]:
+    """Оффлайн-пересчёт вилки СНГ/валюты (`KZT`, `BYN`, `USD`, `EUR`) в рубли gross/net (НК РФ ст. 224)."""
+    cur = (currency or "RUR").strip().upper()
+    fx_table = dict(DEFAULT_FX_TO_RUB)
+    if rates:
+        for k, v in rates.items():
+            if v > 0:
+                fx_table[k.strip().upper()] = float(v)
+    rate = fx_table.get(cur)
+    if rate is None:
+        return {
+            "supported_currency": False,
+            "currency": cur,
+            "fx_rate_to_rub": None,
+            "is_fx_estimate": False,
+            "rub_gross_from": None,
+            "rub_gross_to": None,
+            "rub_net_from": None,
+            "rub_net_to": None,
+            "ceiling_only": from_amount is None and to_amount is not None,
+        }
+
+    def conv(val: int | None) -> tuple[int | None, int | None]:
+        if val is None or val <= 0:
+            return None, None
+        rub_val = int(round(val * rate))
+        if gross:
+            return rub_val, net_monthly(rub_val)
+        return gross_for_net(rub_val), int(round(rub_val / 100) * 100)
+
+    g_from, n_from = conv(from_amount)
+    g_to, n_to = conv(to_amount)
+    return {
+        "supported_currency": True,
+        "currency": cur,
+        "fx_rate_to_rub": rate,
+        "is_fx_estimate": cur not in {"RUR", "RUB"},
+        "rub_gross_from": g_from,
+        "rub_gross_to": g_to,
+        "rub_net_from": n_from,
+        "rub_net_to": n_to,
+        "ceiling_only": from_amount is None and to_amount is not None,
+    }

@@ -249,6 +249,138 @@
     return Math.round(value).toLocaleString("ru-RU") + " ₽";
   }
 
+  // Parse pasted hh.ru page HTML via schema.org JobPosting + validThrough (ignores hidden template archive label)
+  function tryExtractJobPostingHtml(rawInput) {
+    const src = String(rawInput || "");
+    if (!/<html|<script[^>]+application\/ld\+json/i.test(src)) return null;
+    const rx = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    let posting = null;
+    let m;
+    while ((m = rx.exec(src)) !== null) {
+      try {
+        const obj = JSON.parse(m[1].trim());
+        const stack = Array.isArray(obj) ? obj.slice() : [obj];
+        while (stack.length) {
+          const cur = stack.shift();
+          if (!cur || typeof cur !== "object") continue;
+          const t = cur["@type"];
+          if (t === "JobPosting" || (Array.isArray(t) && t.includes("JobPosting"))) {
+            posting = cur;
+            break;
+          }
+          if (Array.isArray(cur["@graph"])) stack.push(...cur["@graph"]);
+        }
+        if (posting) break;
+      } catch { /* ignore malformed block */ }
+    }
+    if (!posting) {
+      return { isOpen: false, status: "CLOSED_NO_JSONLD", text: src.replace(/<[^>]+>/g, " "), salary: null, currency: "RUR" };
+    }
+    const validThrough = posting.validThrough ? String(posting.validThrough) : null;
+    const isExpired = validThrough ? (new Date(validThrough).getTime() < Date.now()) : false;
+    const title = String(posting.title || "").replace(/<[^>]+>/g, " ").trim();
+    const desc = String(posting.description || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    let salVal = null;
+    let salFrom = null;
+    let salTo = null;
+    let currency = "RUR";
+    if (posting.baseSalary && typeof posting.baseSalary === "object") {
+      currency = String(posting.baseSalary.currency || "RUR").toUpperCase();
+      const v = posting.baseSalary.value;
+      if (v && typeof v === "object") {
+        salFrom = v.minValue != null ? Number(v.minValue) : null;
+        salTo = v.maxValue != null ? Number(v.maxValue) : null;
+        salVal = salFrom || salTo || (v.value != null ? Number(v.value) : null);
+      } else if (typeof v === "number") {
+        salVal = v;
+      }
+    }
+    return {
+      isOpen: !isExpired,
+      status: isExpired ? "CLOSED_EXPIRED" : "OPEN",
+      validThrough,
+      text: (title + "\n" + desc).trim(),
+      salary: salVal,
+      ceilingOnly: salFrom == null && salTo != null,
+      currency
+    };
+  }
+
+  // Deterministic Zero-Fabrication STAR / CAR bullet coach in browser
+  const STRONG_ACTION_RX = /(?:разработал|спроектировал|внедрил|запустил|автоматизировал|сократил|ускорил|построил|выстроил|заключил|согласовал|подготовил|реализовал|оптимизировал|пров[её]л|выполнил)/i;
+  const BLURRED_ROLE_RX = /(?:^|\s)(?:участвовал\w*|принимал\w*\s+участие|мы\s+\w+|в\s+составе\s+команды|занималс[яь]|осуществлял\w*|отвечал\w*\s+за)(?:\s|$|[.,;])/i;
+  const GROUNDED_OUTCOME_RX = /(?:\b\d+(?:[.,]\d+)?\s*(?:мс|ms|сек|мин|ч|дн|раз|rps|чел|клиент|заяв|квартал|млн|тыс|₽|руб)|с\s+\d+\s*до\s+\d+|на\s+\d{1,2}(?:[.,]\d+)?%\s*(?:за\s+сч[её]т|благодаря|после))/i;
+  const NAKED_PCT_RX = /\b\d{1,3}(?:[.,]\d+)?\s*%/;
+  const METHOD_RX = /(?:за\s+сч[её]т|с\s+помощью|через|используя|на\s+базе|в\s+jira|в\s+power\s*bi|в\s+bitrix24|в\s+amocrm|индекс\w*|кэш\w*|пайплайн\w*)/i;
+
+  function auditResumeBullets(resumeText) {
+    const bullets = String(resumeText || "")
+      .split(/\n+/)
+      .map((s) => s.replace(/^[\s•\-–—*]+/, "").trim())
+      .filter((s) => s.length >= 22);
+    const items = [];
+    let strongCount = 0;
+    for (const line of bullets.slice(0, 8)) {
+      const blurred = BLURRED_ROLE_RX.test(line);
+      const strongVerb = STRONG_ACTION_RX.test(line);
+      const grounded = GROUNDED_OUTCOME_RX.test(line);
+      const method = METHOD_RX.test(line);
+      const nakedPct = NAKED_PCT_RX.test(line) && !grounded && !method;
+      if (blurred) {
+        items.push({
+          badge: "Личная роль",
+          cls: "chip-miss",
+          line,
+          tip: "Размыт личный вклад («участвовал / занимался / мы»). Назовите то, что сделали лично вы."
+        });
+      } else if (nakedPct) {
+        items.push({
+          badge: "Уточнить замер",
+          cls: "chip-info",
+          line,
+          tip: "Процент без контекста выглядит шаблонно — укажите исходную точку, период и за счёт чего получили эффект."
+        });
+      } else if (strongVerb && (grounded || method)) {
+        strongCount += 1;
+        items.push({
+          badge: "Сильный CAR",
+          cls: "chip-ok",
+          line,
+          tip: "Видны личное действие, предметная задача и проверяемый способ или итог."
+        });
+      } else {
+        items.push({
+          badge: "Добавить итог",
+          cls: "chip-info",
+          line,
+          tip: "Добавьте реальный масштаб или практический результат задачи (без выдуманных цифр)."
+        });
+      }
+    }
+    return { total: items.length, strongCount, items };
+  }
+
+  function deduplicateResumeLines(rawText) {
+    const seen = new Set();
+    const kept = [];
+    let removed = 0;
+    for (const rawLine of String(rawText || "").split(/\r?\n/)) {
+      const clean = rawLine.trim();
+      if (!clean) {
+        if (kept.length && kept[kept.length - 1] !== "") kept.push("");
+        continue;
+      }
+      const normKey = clean.replace(/^[\s•\-–—*]+/, "").replace(/\s+/g, " ").toLowerCase();
+      if (seen.has(normKey)) {
+        removed += 1;
+      } else {
+        seen.add(normKey);
+        kept.push(clean);
+      }
+    }
+    return { text: kept.join("\n").trim(), removed };
+  }
+
   function buildGroundedDraft(resumeText, exact, implied) {
     const lines = String(resumeText || "")
       .split(/\n+/)
@@ -317,8 +449,13 @@
     }
 
     const t0 = performance.now();
+    const htmlParsed = tryExtractJobPostingHtml(vacText);
+    const effectiveVacText = htmlParsed ? htmlParsed.text : vacText;
+    if (htmlParsed && htmlParsed.salary && htmlParsed.currency === "RUR" && !salVal) {
+      document.getElementById("try-gross").value = String(Math.round(htmlParsed.salary));
+    }
     const resSkills = extractSkills(resumeText);
-    const vacSkills = extractSkills(vacText);
+    const vacSkills = extractSkills(effectiveVacText);
     const resSet = new Set(resSkills);
     const impliedMap = new Map();
     for (const s of resSkills) {
@@ -346,8 +483,24 @@
     const aiInflated = vacSkills.length >= 15 || (vacSkills.length >= 12 && domainsHit.length >= 4);
 
     const flags = [];
+    if (htmlParsed && !htmlParsed.isOpen) {
+      flags.push({
+        level: "HIGH",
+        msg: htmlParsed.status === "CLOSED_EXPIRED"
+          ? "Вакансия закрыта: истёк срок schema.org validThrough (" + htmlParsed.validThrough + ")."
+          : "В HTML отсутствует блок schema.org JobPosting — вакансия снята с публикации или в архиве."
+      });
+    }
     for (const rule of RED_FLAGS) {
-      if (rule.rx.test(vacText)) flags.push({ level: rule.level, msg: rule.msg });
+      if (rule.rx.test(effectiveVacText)) flags.push({ level: rule.level, msg: rule.msg });
+    }
+    const ceilingTextHit = /(?:^|\s)до\s+\d{2,3}(?:[\s_]\d{3})?\s*(?:к|k)?\s*(?:₽|руб|на\s+руки|gross|net)/i.test(effectiveVacText) &&
+      !/\bот\s+\d{2,3}/i.test(effectiveVacText);
+    if ((htmlParsed && htmlParsed.ceilingOnly) || ceilingTextHit) {
+      flags.push({
+        level: "WARN",
+        msg: "Указан только потолок «до …» без нижней границы «от» — уточните гарантированный базовый оклад на старте."
+      });
     }
     if (ndfl.grossMonthly > 0 && ndfl.grossMonthly < 27093) {
       flags.push({ level: "HIGH", msg: "Доход ниже МРОТ 2026 (27 093 ₽, 429-ФЗ)" });
@@ -499,6 +652,29 @@
     detailGrid.append(skillBox, riskBox);
     shell.appendChild(detailGrid);
 
+    // 3b. SOTA 2026 STAR / CAR Bullet & Personal-Role Coach
+    const coach = auditResumeBullets(resumeText);
+    if (coach.total > 0) {
+      const coachBox = el("div", "coach-box");
+      coachBox.appendChild(
+        el(
+          "h3",
+          "",
+          "Сила формулировок резюме (CAR / STAR): сильных " + coach.strongCount + " из " + coach.total
+        )
+      );
+      const cList = el("ul", "coach-list");
+      for (const item of coach.items) {
+        const li = el("li");
+        li.appendChild(el("span", "chip " + item.cls, item.badge));
+        li.appendChild(el("span", "coach-quote", " «" + (item.line.length > 110 ? item.line.slice(0, 110) + "…" : item.line) + "»"));
+        li.appendChild(el("span", "coach-tip", item.tip));
+        cList.appendChild(li);
+      }
+      coachBox.appendChild(cList);
+      shell.appendChild(coachBox);
+    }
+
     // 4. Clean grounded cover letter helper
     const draftBox = el("div", "draft-box");
     const draftHead = el("div", "draft-head");
@@ -540,19 +716,44 @@
     analyze();
   }
 
-  // Local-only file reading via FileReader (zero network calls)
+  // Local-only multi-file reading & deduplication via FileReader (zero network calls)
   const fileInput = document.getElementById("try-resume-file");
   if (fileInput) {
-    fileInput.addEventListener("change", () => {
-      const file = fileInput.files && fileInput.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        document.getElementById("try-resume").value = String(reader.result || "").slice(0, 25000);
-        updateCountersAndSalary();
-        if (document.getElementById("try-vacancy").value.trim()) analyze();
-      };
-      reader.readAsText(file, "utf-8");
+    fileInput.addEventListener("change", async () => {
+      const files = Array.from(fileInput.files || []);
+      if (!files.length) return;
+      const chunks = [];
+      const existing = document.getElementById("try-resume").value.trim();
+      if (existing) chunks.push(existing);
+      for (const file of files.slice(0, 5)) {
+        const txt = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => resolve("");
+          reader.readAsText(file, "utf-8");
+        });
+        if (txt.trim()) chunks.push(txt.trim());
+      }
+      const merged = deduplicateResumeLines(chunks.join("\n")).text.slice(0, 25000);
+      document.getElementById("try-resume").value = merged;
+      updateCountersAndSalary();
+      if (document.getElementById("try-vacancy").value.trim()) analyze();
+    });
+  }
+
+  const mergeBtn = document.getElementById("try-merge-btn");
+  if (mergeBtn) {
+    mergeBtn.addEventListener("click", () => {
+      const area = document.getElementById("try-resume");
+      const res = deduplicateResumeLines(area.value);
+      area.value = res.text;
+      updateCountersAndSalary();
+      const cnt = document.getElementById("cnt-resume");
+      if (cnt) {
+        cnt.textContent =
+          area.value.length + " символов · объединено (убрано повторов: " + res.removed + ")";
+      }
+      if (document.getElementById("try-vacancy").value.trim()) analyze();
     });
   }
 

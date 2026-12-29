@@ -774,12 +774,22 @@ progress.match-bar.bar-bad::-moz-progress-bar { background: var(--bad); }
 .chip-miss { background: var(--wait-bg); color: var(--wait); }
 .chip-bad { background: var(--bad-bg); color: var(--bad); }
 
-.alert-list, .action-list {
+.alert-list, .action-list, .coach-list {
   margin: 8px 0 0;
   padding-left: 18px;
   font-size: 0.92rem;
 }
-.alert-list li + li, .action-list li + li { margin-top: 6px; }
+.alert-list li + li, .action-list li + li, .coach-list li + li { margin-top: 8px; }
+.coach-box {
+  margin-top: 18px;
+  background: var(--bg);
+  border: 1px solid var(--thin);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+}
+.coach-quote { font-weight: 600; color: var(--ink); }
+.coach-tip { display: block; font-size: 0.85rem; color: var(--quiet); margin-top: 2px; }
+.field-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .alert-high { color: var(--bad); font-weight: 600; }
 .alert-warn { color: var(--wait); }
 
