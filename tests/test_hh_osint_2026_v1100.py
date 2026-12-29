@@ -39,7 +39,7 @@ REF_NOW = datetime(2026, 12, 26, 15, 0, tzinfo=UTC)
 
 
 class _HallucinatingQuoteLLM(LocalHeuristicLLMProvider):
-    """Имитирует дешёвую LLM, галлюцинирующую цитаты из резюме (Habr 900898)."""
+    """Имитирует дешёвую LLM, галлюцинирующую цитаты из резюме (Habr 1074382)."""
 
     def evaluate_criterion(
         self,
