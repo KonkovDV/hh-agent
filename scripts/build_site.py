@@ -32,6 +32,14 @@ for source in (SRC, ROOT / "scripts"):
 from check_offline import check_examples  # noqa: E402
 
 from hh_agent import __version__  # noqa: E402
+from hh_agent.application.a2a_protocol import (  # noqa: E402
+    build_cloud_agent_profile,
+    evaluate_bilateral_zopa,
+)
+from hh_agent.application.career_os import (  # noqa: E402
+    CareerLifecycleMode,
+    evaluate_personal_career_os,
+)
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator  # noqa: E402
 from hh_agent.application.filters import Tier0Filter  # noqa: E402
 from hh_agent.application.freshness import UnifiedProfileAuditor  # noqa: E402
@@ -255,13 +263,52 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     (demo_dir / "kanban-board.html").write_text(kanban_html, encoding="utf-8")
     _write_json(demo_dir / "audit.sarif.json", sarif_payload)
 
-    # 4. Zero-PII A2A Agent Card + W3C VC 2.0
+    # 4. Zero-PII A2A Agent Card + W3C VC 2.0 + Personal Career OS / Cloud Agents / Nash ZOPA
     policy = ApplicationPolicy()
     a2a_bundle = {
         "agentCard": build_a2a_agent_card(profile, policy),
         "verifiableCredentials": build_vc_claim_bundle(profile),
     }
     _write_json(demo_dir / "a2a-agent-card.json", a2a_bundle)
+
+    career_modes = {
+        mode.value: evaluate_personal_career_os(
+            profile,
+            osint_vacs,
+            mode=mode,
+            policy=policy,
+            current_net_salary_rub=240_000,
+            now=REF_NOW,
+        )
+        for mode in CareerLifecycleMode
+    }
+    cloud_profiles = {
+        platform: build_cloud_agent_profile(
+            platform,
+            mcp_url="https://career.example.invalid/mcp",
+        )
+        for platform in ("claude-duet", "openai-dots", "meta-muse", "xai-grok-bot")
+    }
+    zopa_demo = evaluate_bilateral_zopa(
+        candidate_min_net_rub=250_000,
+        employer_from_amount=310_000,
+        employer_to_amount=410_000,
+        currency="RUR",
+        gross=False,
+        employer_id="emp_fintech_demo",
+    )
+    career_os_bundle = {
+        "schemaVersion": "hh-agent-career-os-showcase/2027-v1",
+        "zeroPii": True,
+        "modes": career_modes,
+        "cloudAgentProfiles": cloud_profiles,
+        "bilateralZopaDemo": zopa_demo,
+    }
+    _write_json(demo_dir / "career-os.json", career_os_bundle)
+    spence_val = float(
+        career_modes["passive_radar"]["evidenceVaultHealth"]["spenceSignal"]["spenceSignalIndex"]
+    )
+    zopa_net_val = int(zopa_demo["settlementNetRub"] or 0)
 
     # 5. Precision-First strategy simulation & Sandbox evaluation
     strategy_results = StrategySimulator().compare_strategies(
@@ -310,6 +357,12 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
         "multidomain": multidomain,
         "ats_score_10": ats_pkg.ats_score.total_score_10,
         "kanban_cards": kanban_cards,
+        "career_os": {
+            "modes": sorted(career_modes.keys()),
+            "cloud_agents": sorted(cloud_profiles.keys()),
+            "spence_signal_index": spence_val,
+            "zopa_settlement_net_rub": zopa_net_val,
+        },
         "hh_twin": {
             "osint_fintech_fresh": {
                 "resume_id": fin_report.resume_id,
@@ -343,6 +396,8 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
         "tests_count": str(tests_count), "mcp_tools_count": str(mcp_tools_count),
         "claims_count": str(claims_count), "kanban_cards": str(kanban_cards),
         "ats_score_10": f"{ats_pkg.ats_score.total_score_10:.2f}",
+        "career_spence_index": f"{spence_val:.2f}",
+        "zopa_settlement_net": f"{zopa_net_val:,}".replace(",", " "),
         "strategy_rows": _strategy_rows_html(strategy_results),
     }
     for prefix, dataset in (("primary", sandbox), ("mixed", multidomain)):

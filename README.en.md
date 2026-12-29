@@ -2,7 +2,7 @@
 
 [Русский](README.md) · [Documentation](docs/README.md) · [Limitations](LIMITS.md) · [Changelog](CHANGELOG.md)
 
-**A local assistant for job applications on hh.ru.** Paste a vacancy, compare it with your experience and prepare a résumé and cover letter. The review screen shows the profile entries used for each résumé bullet. By default, you submit the application yourself. Before you start a search, the dashboard shows whether the current settings allow automatic submission.
+**A sovereign Personal Career OS for `hh.ru` and AI agent workflows.** Paste a vacancy to verify requirements against your `Master Fact Ledger`, compute net salary after progressive 13–22% tax, preview `hh.ru` 3-folder AI triage, and generate a round-trip verified `.docx` résumé and grounded cover letter. Every résumé bullet links back to a concrete profile entry. By default, you submit applications yourself (`HITL`), while an isolated `OFF == ON` notary blocks fabricated claims regardless of external LLMs. Before you start a background cycle, the dashboard shows whether automatic submission is enabled.
 
 Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT license](LICENSE).
 
@@ -11,9 +11,17 @@ Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT lic
 - **Job seekers:** checks job requirements against concrete résumé records, flags conflicting dates before replacing a profile, compares offers (including progressive tax net pay), tracks interviews without leaking private notes, and lets you rehearse tough questions beforehand.
 - **People searching under pressure or between jobs:** runs fully offline on Python 3.12+ standard library with zero subscriptions, API keys, or hh.ru API dependency; includes a burnout-safe `calm_pace` regime (`<= 5` vacancies and `<= 45` min/day, blocking sub-minimum-wage and payment-scam listings); asks for clarification instead of showing a misleading `0/10`.
 - **Recruiters and employers:** discourages spray-and-pray spam and generic AI filler, separates personal leadership from team participation, and respects employer-group cooldowns.
-- **Career coaches and AI agents (MCP):** exposes evidence-linked review cards and 24 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources.
+- **Career coaches, local and cloud AI agents (`MCP` / `A2A`):** exposes evidence-linked review cards, 24 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources, bounded `PolicyEnvelopeMandate` envelopes for always-on cloud agent VMs (`Claude Duet`, `OpenAI Dots`, `Meta Muse`, `xAI Grok Bot`), and a 4-phase `Zero-PII` `Agent-to-Agent (A2A)` handshake.
 
-See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md), the [2025–2026 hh.ru / Habr / `hhru/api` OSINT synthesis (`v1.10.0`, RU)](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md), and the [3-tier launch & simplification architecture (`v1.12.0`, RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md).
+## Four career lifecycle modes & agentic architecture (2026–2028)
+
+Unlike one-off auto-apply scripts used only between jobs, `hh-agent` operates across your entire career lifecycle ([Chapter 25, RU](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md)):
+
+1. **Four lifecycle modes (`hh-agent career-os`):** `passive_radar` (`0` outbound replies while employed, tracking net salary quartiles and your single highest-leverage skill gap), `selective_upgrade` (up to `3`/day requiring `+15%` net pay uplift with contact escrow), `active_precision` (targeted portfolio up to `18`/day), and `calm_recovery` (burnout-safe `<= 5` vacancies and `<= 45` min/day, blocking sub-minimum-wage and pay-to-apply schemes).
+2. **Cloud-VM agent governance (`hh-agent cloud-agent-config`):** always-on cloud agent computers (`Anthropic Claude Duet`, `OpenAI Dots`, `Meta Muse`, `xAI Grok Bot`) and local hosts (`Antigravity`, `OpenAI Codex CLI`) operate via 24 read-only MCP tools and a cryptographic `PolicyEnvelopeMandate` pinned to your `Master Fact Ledger` SHA-256. Any profile edit or Kleene-unknown mandatory requirement pauses execution fail-closed.
+3. **Zero-PII `Agent-to-Agent (A2A)` handshake & Nash `ZOPA` (`hh-agent a2a-handshake`):** 4-phase capability verification without blind PDF uploads, pure-stdlib **W3C VC 2.0 `eddsa-jcs-2022`** (**RFC 8032 Ed25519** + `TrustedIssuerRegistry`), and symmetric Nash salary settlement in net RUB after 5-bracket progressive tax with anti-binary-search probing protection (`A2ASalaryProbeGuard`).
+
+See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md), the [2025–2026 hh.ru / Habr / `hhru/api` OSINT synthesis (`v1.10.0`, RU)](docs/21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md), the [3-tier launch & simplification architecture (`v1.12.0`, RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md), and [Personal Career OS, Cloud Agents & A2A (`2027`, RU)](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md).
 
 ## Quick start (3 launch tiers)
 

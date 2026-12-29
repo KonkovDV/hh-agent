@@ -83,6 +83,16 @@ def test_build_and_verify_github_pages_site(tmp_path: Path) -> None:
         assert f'<html lang="{lang}">' in html
         assert "80/100" in html and "100/100" in html
         assert "check_offline.py" in html and "demo/search-lab.json" in html
+        assert 'id="career-os"' in html and "demo/career-os.json" in html and "Claude Duet" in html
+    career_os = json.loads((site_out / "demo/career-os.json").read_text(encoding="utf-8"))
+    assert career_os["zeroPii"] is True
+    assert set(career_os["modes"]) == {
+        "passive_radar",
+        "selective_upgrade",
+        "active_precision",
+        "calm_recovery",
+    }
+    assert career_os["bilateralZopaDemo"]["candidateFloorDisclosed"] is False
     training = json.loads((site_out / "demo/training.json").read_text(encoding="utf-8"))
     assert training["degree_required"]["score"] is None
     assert training["answers"][0]["score"] > training["answers"][1]["score"]
