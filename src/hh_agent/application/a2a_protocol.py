@@ -695,6 +695,106 @@ def build_cloud_agent_profile(
     return base
 
 
+class A2ASalaryProbeGuard:
+    """Защита от бинарного зондирования зарплатного дна кандидата ботом работодателя.
+
+    После `max_failed_probes` отказов по бюджету для одного `employer_id` блокирует
+    дальнейшие запросы без раскрытия расстояния до реального минимума `min_salary_rub`.
+    """
+
+    def __init__(self, *, max_failed_probes: int = 2) -> None:
+        if max_failed_probes < 1:
+            raise ValueError("max_failed_probes должен быть >= 1")
+        self.max_failed_probes = max_failed_probes
+        self._failed_by_employer: dict[str, int] = {}
+
+    def is_locked(self, employer_id: str) -> bool:
+        key = employer_id.strip().lower()
+        return self._failed_by_employer.get(key, 0) >= self.max_failed_probes
+
+    def record_outcome(self, employer_id: str, *, zopa_exists: bool) -> bool:
+        """Возвращает True, если после текущего ответа включилась блокировка оракула."""
+        key = employer_id.strip().lower()
+        if not key:
+            return False
+        if not zopa_exists:
+            self._failed_by_employer[key] = self._failed_by_employer.get(key, 0) + 1
+        return self.is_locked(key)
+
+
+def evaluate_bilateral_zopa(
+    *,
+    candidate_min_net_rub: int,
+    employer_from_amount: int | None,
+    employer_to_amount: int | None,
+    currency: str = "RUR",
+    gross: bool = True,
+    probe_guard: A2ASalaryProbeGuard | None = None,
+    employer_id: str = "",
+) -> dict[str, Any]:
+    """Двусторонний расчёт ZOPA и симметричного решения торга Нэша без утечки зарплатного дна.
+
+    Максимизирует произведение излишков `(S - C_min) * (E_max - S)` на допустимом отрезке
+    `[max(C_min, E_min), E_max]` в чистых рублях после 5-ступенчатого НДФЛ 13–22%.
+    При пустом пересечении возвращает `zopaExists=False` без раскрытия `candidate_min_net_rub`.
+    """
+    if probe_guard is not None and employer_id and probe_guard.is_locked(employer_id):
+        return {
+            "status": "A2A_SALARY_ORACLE_LOCKED",
+            "zopaExists": False,
+            "settlementNetRub": None,
+            "candidateFloorDisclosed": False,
+        }
+
+    if employer_from_amount is None and employer_to_amount is None:
+        return {
+            "status": "EMPLOYER_RANGE_UNSPECIFIED",
+            "zopaExists": None,
+            "settlementNetRub": None,
+            "candidateFloorDisclosed": False,
+        }
+
+    lo_raw = employer_from_amount if employer_from_amount is not None else employer_to_amount
+    hi_raw = employer_to_amount if employer_to_amount is not None else employer_from_amount
+    norm = normalize_salary_to_rub(lo_raw, hi_raw, currency, gross=gross)
+    e_min_net = norm.get("rub_net_from")
+    e_max_net = norm.get("rub_net_to") or e_min_net
+    if not isinstance(e_min_net, int) or not isinstance(e_max_net, int) or e_max_net < e_min_net:
+        return {
+            "status": "UNSUPPORTED_OR_INVALID_RANGE",
+            "zopaExists": False,
+            "settlementNetRub": None,
+            "candidateFloorDisclosed": False,
+        }
+
+    c_min = max(0, int(candidate_min_net_rub))
+    if e_max_net < c_min:
+        locked = probe_guard.record_outcome(employer_id, zopa_exists=False) if probe_guard else False
+        return {
+            "status": "A2A_SALARY_ORACLE_LOCKED" if locked else "NO_ZOPA_BELOW_CANDIDATE_FLOOR",
+            "zopaExists": False,
+            "settlementNetRub": None,
+            "candidateFloorDisclosed": False,
+        }
+
+    if probe_guard is not None:
+        probe_guard.record_outcome(employer_id, zopa_exists=True)
+
+    lower_bound = max(c_min, e_min_net)
+    upper_bound = e_max_net
+    unconstrained_nash = (c_min + upper_bound) / 2.0
+    clipped = min(float(upper_bound), max(float(lower_bound), unconstrained_nash))
+    settlement = int(round(clipped / 100.0) * 100)
+    return {
+        "status": "ZOPA_NASH_SETTLED",
+        "zopaExists": True,
+        "settlementNetRub": settlement,
+        "employerBandNetRub": [e_min_net, e_max_net],
+        "candidateProtectedByEmployerFloor": e_min_net > c_min,
+        "candidateFloorDisclosed": False,
+    }
+
+
 def build_agent_morning_brief(
     presentations: Sequence[A2ACapabilityPresentation],
     *,

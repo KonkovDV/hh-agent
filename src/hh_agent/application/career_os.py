@@ -104,6 +104,61 @@ def count_unbacked_skill_tags(profile: CandidateProfile) -> dict[str, list[str]]
     return result
 
 
+def compute_spence_signal_index(
+    profile: CandidateProfile,
+    *,
+    strong_car_ratio: float,
+    verified_vc_count: int = 0,
+    unbacked_tags_count: int = 0,
+) -> dict[str, Any]:
+    """Оценивает индекс дороговизны сигнала Спенса `Sigma_Spence in [0, 1]` против ИИ-шума (`workslop`).
+
+    Учитывает барьер имитации каждого утверждения:
+    - голословные плашки навыков без контекста (`unbacked_skill_tags`) штрафуют сигнал;
+    - пассивные `self_declared` обязанности дают низкий вес `0.20`;
+    - структурные CAR/STAR факты с методом и компромиссом — `0.55`;
+    - факты с внешними источниками (`github_public`, `hh_test`, `etk_verified`, `gosuslugi_skill`) — `0.80`;
+    - криптографически подписанные аттестации W3C VC 2.0 `eddsa-jcs-2022` — `1.00`.
+    """
+    total_facts = len(profile.evidence_facts)
+    if total_facts == 0:
+        return {"spenceSignalIndex": 0.0, "tier": "empty_ledger", "imitationResistance": "none"}
+
+    external_facts = sum(
+        1 for f in profile.evidence_facts if f.verification_status is not VerificationLevel.SELF_DECLARED
+    )
+    self_facts = total_facts - external_facts
+    clamped_car = max(0.0, min(1.0, float(strong_car_ratio)))
+    vc_capped = min(total_facts, max(0, int(verified_vc_count)))
+    ext_non_vc = max(0, external_facts - vc_capped)
+
+    strong_self = self_facts * clamped_car
+    weak_self = self_facts * (1.0 - clamped_car)
+
+    weighted_sum = (
+        1.00 * vc_capped
+        + 0.80 * ext_non_vc
+        + 0.55 * strong_self
+        + 0.20 * weak_self
+    )
+    raw_score = weighted_sum / float(total_facts)
+    dilution_penalty = min(0.25, 0.03 * max(0, int(unbacked_tags_count)))
+    index_val = round(max(0.0, min(1.0, raw_score - dilution_penalty)), 4)
+
+    if index_val >= 0.75:
+        tier, resistance = "cryptographic_and_artifact_backed", "high"
+    elif index_val >= 0.45:
+        tier, resistance = "structured_engineering_evidence", "medium"
+    else:
+        tier, resistance = "low_cost_declarative_text", "low"
+    return {
+        "spenceSignalIndex": index_val,
+        "tier": tier,
+        "imitationResistance": resistance,
+        "dilutionPenalty": round(dilution_penalty, 4),
+    }
+
+
 def vacancy_to_a2a_inquiry(vacancy: Vacancy, *, challenge_nonce: str) -> A2AVacancyInquiry:
     """Преобразует вакансию в типизированный A2A-запрос для фонового аудита Career OS."""
     sal = vacancy.salary
@@ -203,6 +258,12 @@ def evaluate_personal_career_os(
     # 4. Приоритизированные действия Personal Career OS без выдумывания фактов
     next_actions: list[str] = []
     strong_ratio = float(coach.get("strong_car_ratio") or 0.0)
+    spence = compute_spence_signal_index(
+        profile,
+        strong_car_ratio=strong_ratio,
+        verified_vc_count=verified_vc_count,
+        unbacked_tags_count=total_unbacked,
+    )
     if strong_ratio < 0.6:
         next_actions.append(
             "Усилить записи опыта по CAR/STAR (hh-agent coach-facts): уточнить личный вклад и метод измерения без фабрикации цифр."
@@ -243,6 +304,7 @@ def evaluate_personal_career_os(
             "cryptographicallyVerifiedVcCount": verified_vc_count,
             "strongCarStarRatio": strong_ratio,
             "unbackedSkillTagsCount": total_unbacked,
+            "spenceSignal": spence,
         },
         "marketAndSkillLeverage": {
             "salaryQuartilesNetRub": {

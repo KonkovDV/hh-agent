@@ -13,13 +13,16 @@ import pytest
 from hh_agent.application.a2a_protocol import (
     A2ADecision,
     A2AEmployerCommitment,
+    A2ASalaryProbeGuard,
     A2AVacancyInquiry,
     build_cloud_agent_profile,
     evaluate_a2a_inquiry,
+    evaluate_bilateral_zopa,
     release_a2a_contacts_with_consent,
 )
 from hh_agent.application.career_os import (
     CareerLifecycleMode,
+    compute_spence_signal_index,
     evaluate_personal_career_os,
 )
 from hh_agent.domain.errors import MandateError
@@ -486,3 +489,73 @@ def test_personal_career_os_modes_cloud_profiles_morning_brief_and_cli(
     out_a2a = json.loads(capsys.readouterr().out)
     assert out_a2a["inquiry_id"] == "cli_inq_01"
     assert out_a2a["contacts_withheld"] is True
+
+
+def test_spence_signal_index_and_bilateral_nash_zopa_anti_probing() -> None:
+    profile = load_candidate_profile("data/fixtures/candidate_profile.example.json")
+
+    # Индекс Спенса монотонно растёт при добавлении криптографических W3C VC и падает от голословных тегов
+    low_sig = compute_spence_signal_index(profile, strong_car_ratio=0.1, verified_vc_count=0, unbacked_tags_count=6)
+    high_sig = compute_spence_signal_index(
+        profile,
+        strong_car_ratio=0.9,
+        verified_vc_count=len(profile.evidence_facts),
+        unbacked_tags_count=0,
+    )
+    assert high_sig["spenceSignalIndex"] > low_sig["spenceSignalIndex"]
+    assert high_sig["imitationResistance"] == "high"
+
+    # Торг Нэша: защита кандидата от занижения, когда вилка компании уже выше его минимума
+    generous = evaluate_bilateral_zopa(
+        candidate_min_net_rub=220_000,
+        employer_from_amount=300_000,
+        employer_to_amount=360_000,
+        currency="RUR",
+        gross=False,
+    )
+    assert generous["zopaExists"] is True
+    assert generous["settlementNetRub"] == 300_000
+    assert generous["candidateProtectedByEmployerFloor"] is True
+    assert generous["candidateFloorDisclosed"] is False
+
+    # Симметричный оптимум Нэша при частичном пересечении: (240k + 320k) / 2 = 280k net
+    overlap = evaluate_bilateral_zopa(
+        candidate_min_net_rub=240_000,
+        employer_from_amount=200_000,
+        employer_to_amount=320_000,
+        currency="RUR",
+        gross=False,
+    )
+    assert overlap["zopaExists"] is True
+    assert overlap["settlementNetRub"] == 280_000
+
+    # Защита от бинарного зондирования дна зарплаты ботом одного и того же работодателя
+    guard = A2ASalaryProbeGuard(max_failed_probes=2)
+    p1 = evaluate_bilateral_zopa(
+        candidate_min_net_rub=250_000,
+        employer_from_amount=180_000,
+        employer_to_amount=190_000,
+        gross=False,
+        probe_guard=guard,
+        employer_id="emp_prober",
+    )
+    assert p1["status"] == "NO_ZOPA_BELOW_CANDIDATE_FLOOR"
+    p2 = evaluate_bilateral_zopa(
+        candidate_min_net_rub=250_000,
+        employer_from_amount=200_000,
+        employer_to_amount=210_000,
+        gross=False,
+        probe_guard=guard,
+        employer_id="emp_prober",
+    )
+    assert p2["status"] == "A2A_SALARY_ORACLE_LOCKED"
+    # Даже высокий третий запрос от заблокированного оракула отвергается до сброса сессии
+    p3 = evaluate_bilateral_zopa(
+        candidate_min_net_rub=250_000,
+        employer_from_amount=400_000,
+        employer_to_amount=500_000,
+        gross=False,
+        probe_guard=guard,
+        employer_id="emp_prober",
+    )
+    assert p3["status"] == "A2A_SALARY_ORACLE_LOCKED"
