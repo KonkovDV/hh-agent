@@ -2037,11 +2037,17 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
     if not desc:
         raise ValueError("title and description are required")
 
-    if "<script" in desc.lower() and "application/ld+json" in desc.lower():
-        return TelegramVacancyParser().parse_raw_post(desc, channel="browser_hh").vacancy
-
     combined_for_parse = "\n".join(p for p in (title, salary_text, desc) if p)
-    parsed = TelegramVacancyParser().parse_raw_post(combined_for_parse, channel="browser_hh").vacancy
+    result = TelegramVacancyParser().parse_raw_post(combined_for_parse, channel="browser_hh")
+    parsed = result.vacancy
+    if not isinstance(body.get("has_test", False), bool):
+        raise ValueError("Уточните, есть ли у вакансии тестовое задание.")
+    if url_raw and (urlsplit(url_raw).scheme not in {"https", "http"} or not urlsplit(url_raw).hostname):
+        raise ValueError("Укажите полную ссылку на вакансию или оставьте поле пустым.")
+    has_test = parsed.has_test or bool(body.get("has_test"))
+    if result.source == "hh_html_jsonld":
+        external = url_raw and not _HH_VAC_URL_RE.fullmatch(url_raw.split("?")[0].split("#")[0].rstrip("/"))
+        return dataclasses.replace(parsed, has_test=has_test, response_url=url_raw if external else None)
     if not title:
         title = parsed.title
     if not employer_name:
@@ -2051,8 +2057,6 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
     if work_format not in {"remote", "hybrid", "office", "field"}:
         work_format = parsed.work_format
 
-    if url_raw and (urlsplit(url_raw).scheme not in {"https", "http"} or not urlsplit(url_raw).hostname):
-        raise ValueError("Укажите полную ссылку на вакансию или оставьте поле пустым.")
     hh_match = (_HH_VAC_URL_RE.fullmatch(url_raw.split("?")[0].split("#")[0].rstrip("/"))
                 if url_raw else _HH_VAC_URL_RE.search(desc))
     if hh_match:
@@ -2063,8 +2067,6 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
         vid = safe_slug(f"jd_{digest[:12]}", "vacancy_id")
         resp_url = url_raw or None
 
-    if not isinstance(body.get("has_test", False), bool):
-        raise ValueError("Уточните, есть ли у вакансии тестовое задание.")
     emp_digest = hashlib.sha256(employer_name.casefold().encode()).hexdigest()[:10]
     emp_id = safe_slug(f"emp_jd_{emp_digest}", "employer_id")
 
@@ -2099,7 +2101,7 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
         published_at=utc_now(),
         salary=salary,
         response_url=resp_url,
-        has_test=body.get("has_test", False),
+        has_test=has_test,
     )
 
 

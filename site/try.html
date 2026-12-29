@@ -51,7 +51,7 @@
           <div class="field-head">
             <label class="label" for="try-resume">1. Ваше резюме (можно склеить 2–3 файла)</label>
             <div class="field-actions">
-              <label class="file-pick" for="try-resume-file">+ Добавить .txt / .md</label>
+              <label class="file-pick" for="try-resume-file">+ Добавить .txt / .md / .json</label>
               <input class="sr-only" id="try-resume-file" type="file" multiple accept=".txt,.md,.json,text/plain">
               <button type="button" class="btn sm" id="try-merge-btn">Убрать повторы</button>
             </div>
@@ -80,7 +80,7 @@
           </div>
           <div class="salary-row">
             <div>
-              <input id="try-gross" type="number" min="0" step="10000" value="250000" placeholder="Например, 250000">
+              <input id="try-gross" type="number" min="0" step="1" placeholder="Например, 250000">
             </div>
             <div>
               <label class="sr-only" for="try-salary-mode">Режим расчёта зарплаты</label>
