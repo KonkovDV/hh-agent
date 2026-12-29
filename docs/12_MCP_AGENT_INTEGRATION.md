@@ -99,7 +99,14 @@ hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env
 hh-agent connect-agents --url https://hh.your-domain.example/mcp --env-file .env
 ```
 
-Та же кнопка доступна во вкладке **«Старт и Автопилот»** Web Control Center (`POST /api/agents/connect`). Команда обновляет `~/.gemini/antigravity/mcp_config.json` и `~/.codex/config.toml` на запуск через `hh-agent mcp-bridge --env-file .env` и проверяет живое рукопожатие `/mcp` (`24` инструмента).
+Выполните команду на компьютере с клиентами, в каталоге проекта. Для Docker сперва запустите контейнер. Кнопка в панели на сетевом адресе покажет команду для хоста. В локальном режиме панель может записать настройки напрямую.
+
+Команда проверяет оба файла и запрашивает у `/mcp` сведения о сервере и каталог из 24 разных инструментов с `readOnlyHint=true`. Ошибка проверки даёт ненулевой код возврата. Конфигурации клиентов в этом случае остаются на месте. Режим `--dry-run` показывает план без записи. Флаг `--no-probe` нужен только при настройке до старта сервера.
+
+- Antigravity использует `~/.gemini/config/mcp_config.json`. Для старого клиента укажите его файл через `--antigravity-config`.
+- Codex использует `$CODEX_HOME/config.toml` или `~/.codex/config.toml`. Проверить регистрацию можно командой `codex mcp get hh-agent`.
+- Мост читает ключ из указанного файла окружения, затем из переменной окружения. Не добавляйте ключ к URL. Вне loopback требуется HTTPS.
+- После первого подключения обновите список серверов в клиенте или откройте новую сессию. Проверьте доступность `get_funnel_stats`. Успешная проверка HTTP сама по себе не подтверждает перезагрузку клиента.
 
 ### Ручная генерация конфигураций для других хостов
 
@@ -123,7 +130,7 @@ hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
 - `antigravity_mcp.json`
 - `antigravity_live_mcp.json` (живой Docker `/mcp` через `hh-agent mcp-bridge`, без секретов в конфиге)
 - `codex_live_mcp.toml` (живой `/mcp` для OpenAI Codex CLI через `hh-agent mcp-bridge`)
-- [`examples/skills/hh-agent/SKILL.md`](../examples/skills/hh-agent/SKILL.md) — переносимый Agent Skill для Antigravity, Claude Code (`claude mcp add hh-agent -- hh-agent-mcp --transport stdio`), Codex CLI и Cursor с компактным режимом `hh-agent express --compact` (~75% экономии контекста)
+- [`examples/skills/hh-agent/SKILL.md`](../examples/skills/hh-agent/SKILL.md) — переносимый Agent Skill для Antigravity, Claude Code (`claude mcp add hh-agent -- hh-agent-mcp --transport stdio`), Codex CLI и Cursor с краткой сводкой `hh-agent express --compact`. Для установки в обоих клиентах сохраните файл как `~/.agents/skills/hh-agent/SKILL.md`. На шести синтетических вакансиях из `sample_vacancies_osint.json` краткие ответы CLI занимали на 76–88% меньше байтов UTF-8 при фиксированной дате 29 декабря 2026 года. Доля зависит от входных данных. Расход токенов не измерялся.
 - [`streamable_http_client.py`](../examples/mcp/streamable_http_client.py) — запускаемый stdlib-клиент проверки Streamable HTTP.
 
 ### Запуск Streamable HTTP локально и с токеном

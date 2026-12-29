@@ -4,20 +4,16 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, BinaryIO, Final
-from urllib.parse import urlsplit
 
 from hh_agent import __version__
-from hh_agent.infrastructure.runtime_config import parse_dotenv_lines
-from hh_agent.safety.url_guard import check_url_syntax
+from hh_agent.infrastructure.mcp_client import mcp_opener, read_mcp_token, validate_mcp_url
 
 from .mcp_framing import FramingError, read_frame
-from .mcp_http import is_loopback_host
 
 DEFAULT_MCP_URL: Final = "http://127.0.0.1:8787/mcp"
 DEFAULT_PROTOCOL_VERSION: Final = "2025-11-25"
@@ -28,15 +24,6 @@ CLEANUP_TIMEOUT_SEC: Final = 2.0
 def _log(msg: str) -> None:
     sys.stderr.write(f"[hh-agent-bridge] {msg}\n")
     sys.stderr.flush()
-
-
-def read_mcp_token(env_file: Path | None = None, *, token_env: str = "HH_AGENT_MCP_TOKEN") -> str:
-    """Читает Bearer-токен из указанного `.env` файла (если задан и содержит ключ) или из окружения."""
-    if env_file is not None and env_file.is_file():
-        for key, val in parse_dotenv_lines(env_file.read_text(encoding="utf-8-sig", errors="ignore")):
-            if key == token_env and val:
-                return val
-    return os.environ.get(token_env, "").strip()
 
 
 def _read_framed_message(stream: BinaryIO) -> tuple[Any, str] | None:
@@ -56,13 +43,6 @@ def _write_framed_message(stream: BinaryIO, payload: dict[str, Any], framing: st
     stream.flush()
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Сеанс MCP и токен принадлежат только явно указанному адресу."""
-
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
 class StreamableHTTPBridge:
     """Мост stdio ↔ Streamable HTTP (`2025-11-25`) с авто-восстановлением сессии."""
 
@@ -74,16 +54,8 @@ class StreamableHTTPBridge:
         token_env: str = "HH_AGENT_MCP_TOKEN",
     ) -> None:
         cleaned_url = mcp_url.strip() or DEFAULT_MCP_URL
-        parts = urlsplit(cleaned_url)
-        if parts.scheme not in {"http", "https"}:
-            raise ValueError(f"Unsupported MCP URL scheme: {parts.scheme!r} (expected http or https)")
-        if not parts.hostname or parts.username is not None or parts.password is not None or parts.port == 0:
-            raise ValueError("Invalid MCP endpoint")
-        if parts.scheme == "http" and not is_loopback_host(parts.hostname):
-            raise ValueError("Remote MCP endpoints require HTTPS")
-        check_url_syntax(cleaned_url, require_https=False, allow_private=True)
-        self.mcp_url = cleaned_url
-        self._opener = urllib.request.build_opener(_NoRedirect())
+        self.mcp_url = validate_mcp_url(cleaned_url)
+        self._opener = mcp_opener()
         self.env_file = env_file
         self.token_env = token_env
         self.token = read_mcp_token(env_file, token_env=token_env)

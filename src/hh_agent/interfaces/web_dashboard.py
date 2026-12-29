@@ -1240,7 +1240,13 @@ _DASHBOARD_JS: Final = """(() => {
     try {
       const res = await apiPost("/api/agents/connect", { verify_live: true });
       if (agentsOut) agentsOut.textContent = JSON.stringify(res, null, 2);
-      setStatus("Antigravity и Codex настроены автоматически.", "ok");
+      if (res.host_setup_required) {
+        setStatus("Запустите указанную команду на компьютере с клиентами.", "info");
+      } else if (!res.live_probe || !res.live_probe.reachable) {
+        setStatus("MCP недоступен или вернул неверный каталог. Настройки сохранены без изменений.", "err");
+      } else {
+        setStatus("Сервер подтвердил 24 инструмента для чтения. Обновите список MCP в клиентах.", "ok");
+      }
     } catch (e) { setStatus("Ошибка подключения агентов: " + e.message, "err"); }
     finally { btnConnectAgents.disabled = false; }
   });
@@ -1248,7 +1254,7 @@ _DASHBOARD_JS: Final = """(() => {
     try {
       const res = await apiGet("/api/agents/status");
       if (agentsOut) agentsOut.textContent = JSON.stringify(res, null, 2);
-      setStatus("Проверены пути конфигов Antigravity и Codex.", "ok");
+      setStatus(res.host_setup_required ? "Настройте клиенты на компьютере с IDE." : "Проверены файлы настроек клиентов.", "ok");
     } catch (e) { setStatus("Ошибка проверки агентов: " + e.message, "err"); }
   });
 
@@ -1468,7 +1474,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<p id="ap-summary" role="status" aria-live="polite"></p>'
         '<details><summary>Параметры и результаты цикла</summary><pre id="ap-out"></pre></details></div>'
         '<div class="card"><h3>4. Подключить Antigravity и Codex (MCP)</h3>'
-        '<p class="note">Автоматически пропишет локальный MCP-мост в конфиги Antigravity и OpenAI Codex CLI (без сохранения секрета в JSON/TOML).</p>'
+        '<p class="note">Клиенты читают ключ через локальный мост. При запуске в Docker выполните команду подключения на компьютере с клиентами.</p>'
         '<div class="row"><button type="button" class="primary" id="btn-connect-agents">Подключить Antigravity и Codex</button>'
         '<button type="button" id="btn-probe-agents">Проверить статус конфигов</button></div>'
         '<pre id="agents-out"></pre></div>'
@@ -2127,6 +2133,19 @@ def _make_handler(
                 return None
             return parsed
 
+        def _agent_settings(self, *, preview: bool) -> dict[str, Any]:
+            addr = self.server.server_address
+            if not isinstance(addr, tuple) or not is_loopback_host(str(addr[0])):
+                return {
+                    "host_setup_required": True,
+                    "command": "hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env",
+                    "note": "Для Docker выполните команду на хосте из папки проекта. Для VPS укажите свой HTTPS URL.",
+                }
+            return connect_all_agents(
+                mcp_url=f"http://127.0.0.1:{int(addr[1])}/mcp", workspace_root=Path.cwd(),
+                dry_run=preview, verify_live=not preview,
+            )
+
         def do_GET(self) -> None:  # noqa: N802
             if not self._check_host():
                 return
@@ -2394,10 +2413,7 @@ def _make_handler(
             if path == "/api/agents/status":
                 if not self._check_origin() or not self._check_auth():
                     return
-                srv_addr = self.server.server_address
-                srv_port = int(srv_addr[1]) if isinstance(srv_addr, tuple) and len(srv_addr) >= 2 else 8787
-                mcp_url = f"http://127.0.0.1:{srv_port}/mcp"
-                self._send_json(200, connect_all_agents(mcp_url=mcp_url, dry_run=True, verify_live=False))
+                self._send_json(200, self._agent_settings(preview=True))
                 return
             resume = re.fullmatch(r"/api/resume-(tex|json|html|docx)/(.+)", path)
             if resume:
@@ -3024,22 +3040,12 @@ def _make_handler(
                     return
 
                 if path == "/api/agents/connect":
-                    srv_addr = self.server.server_address
-                    srv_port = int(srv_addr[1]) if isinstance(srv_addr, tuple) and len(srv_addr) >= 2 else 8787
-                    mcp_url = str(body.get("mcp_url") or f"http://127.0.0.1:{srv_port}/mcp")
-                    env_file = str(body.get("env_file") or ".env")
-                    dry_run = bool(body.get("dry_run", False))
-                    verify_live = bool(body.get("verify_live", False))
-                    agents_res = connect_all_agents(
-                        mcp_url=mcp_url,
-                        env_file=env_file,
-                        workspace_root=Path.cwd(),
-                        antigravity_config_path=body.get("antigravity_config_path"),
-                        codex_config_path=body.get("codex_config_path"),
-                        dry_run=dry_run,
-                        verify_live=verify_live,
-                    )
-                    self._send_json(200, agents_res)
+                    preview = body.get("dry_run", False)
+                    if type(preview) is not bool:
+                        raise ValueError("dry_run должен быть логическим значением")
+                    if not preview and body.keys() - {"dry_run", "verify_live"}:
+                        raise ValueError("Адрес и файлы конфигурации можно задать только через CLI")
+                    self._send_json(200, self._agent_settings(preview=preview))
                     return
 
                 self._send_json(404, {"error": "Not found"})

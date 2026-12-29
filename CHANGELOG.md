@@ -1,5 +1,10 @@
 # История изменений
 
+## До следующего релиза
+
+- Подключение клиентов учитывает текущий каталог Antigravity и `CODEX_HOME`. Команда проверяет каталог инструментов и форматы файлов до записи. В Docker панель показывает команду для хоста.
+- Исправлено описание `express --compact`. Сравнение размеров JSON приведено в [инструкции по MCP](docs/12_MCP_AGENT_INTEGRATION.md).
+
 ## [1.13.0] — 2026-12-29
 
 - **Слияние нескольких резюме в Master Fact Ledger (`profile_merge.py`, `cli.py`, `web_dashboard.py`, задача `D2`):** добавлены `merge_candidate_profiles()`, CLI `hh-agent merge-resumes` (`--files ... --preview` / `--confirm REVISION`, `--include-current`) и Web `/api/profile/merge-preview` + `/api/profile/merge` — объединяют 2+ резюме без потери ролевых слотов, дедуплицируют факты с сохранением старшего `VerificationLevel`, явно показывают конфликты дат `DateConflict` и сохраняют атомарный снимок предыдущего профиля (`C-160`).
