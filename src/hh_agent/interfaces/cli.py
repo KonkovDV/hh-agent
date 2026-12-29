@@ -14,6 +14,12 @@ from datetime import timedelta
 from pathlib import Path
 
 from hh_agent import __version__
+from hh_agent.application.a2a_protocol import (
+    build_agent_morning_brief,
+    build_cloud_agent_profile,
+    evaluate_a2a_inquiry,
+    inquiry_from_dict,
+)
 from hh_agent.application.ats_templates import (
     build_application_submission_bundle,
     export_adapted_resume_docx,
@@ -23,6 +29,11 @@ from hh_agent.application.ats_templates import (
     verify_ats_roundtrip,
 )
 from hh_agent.application.bandit import DEFAULT_LETTER_STYLES, ThompsonSamplingRouter
+from hh_agent.application.career_os import (
+    CareerLifecycleMode,
+    evaluate_personal_career_os,
+    vacancy_to_a2a_inquiry,
+)
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
@@ -1929,6 +1940,88 @@ def _cmd_autopilot(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_a2a_handshake(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    policy = load_policy(args.policy) if args.policy and Path(args.policy).exists() else ApplicationPolicy()
+    ref_now = parse_iso_dt(args.now) if getattr(args, "now", None) else utc_now()
+
+    if args.inquiry_file:
+        raw_inq = load_json(args.inquiry_file)
+        if not isinstance(raw_inq, dict):
+            raise ValueError("Файл A2A-запроса должен содержать JSON-объект")
+        if "challenge_nonce" not in raw_inq:
+            raw_inq = {**raw_inq, "challenge_nonce": args.challenge_nonce}
+        inq = inquiry_from_dict(raw_inq)
+        pres = evaluate_a2a_inquiry(inq, profile, policy=policy, now=ref_now)
+        print(json.dumps(pres.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    vacs = [vacancy_from_dict(v) for v in load_json(args.vacancies)]
+    if args.vacancy_id and not args.morning_brief:
+        matched = [v for v in vacs if v.vacancy_id == args.vacancy_id]
+        if not matched:
+            raise ValueError(f"Вакансия {args.vacancy_id!r} не найдена в {args.vacancies}")
+        inq = vacancy_to_a2a_inquiry(matched[0], challenge_nonce=args.challenge_nonce)
+        pres = evaluate_a2a_inquiry(inq, profile, policy=policy, now=ref_now)
+        print(json.dumps(pres.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    presentations = [
+        evaluate_a2a_inquiry(
+            vacancy_to_a2a_inquiry(v, challenge_nonce=f"{args.challenge_nonce}_{idx}"),
+            profile,
+            policy=policy,
+            now=ref_now,
+        )
+        for idx, v in enumerate(vacs)
+    ]
+    brief = build_agent_morning_brief(presentations)
+    print(json.dumps(brief, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_cloud_agent_config(args: argparse.Namespace) -> int:
+    platforms = (
+        ("claude-duet", "openai-dots", "meta-muse", "xai-grok-bot", "vps-mcp")
+        if args.platform == "all"
+        else (args.platform,)
+    )
+    payload: dict[str, object]
+    if len(platforms) == 1:
+        payload = build_cloud_agent_profile(
+            platforms[0],
+            mcp_url=args.mcp_url,
+            inbox_dir=args.inbox_dir,
+        )
+    else:
+        payload = {
+            "platforms": {
+                p: build_cloud_agent_profile(p, mcp_url=args.mcp_url, inbox_dir=args.inbox_dir)
+                for p in platforms
+            }
+        }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_career_os(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    policy = load_policy(args.policy) if args.policy and Path(args.policy).exists() else ApplicationPolicy()
+    vacs = [vacancy_from_dict(v) for v in load_json(args.vacancies)]
+    ref_now = parse_iso_dt(args.now) if getattr(args, "now", None) else utc_now()
+    mode = CareerLifecycleMode(args.mode)
+    report = evaluate_personal_career_os(
+        profile,
+        vacs,
+        mode=mode,
+        policy=policy,
+        current_net_salary_rub=args.current_net_rub,
+        now=ref_now,
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hh-agent", description="Подбор вакансий, подготовка резюме и учёт откликов")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -2452,6 +2545,49 @@ def build_parser() -> argparse.ArgumentParser:
     p_va.add_argument("--contact-scope", help="Разрешённые каналы контактов через запятую (например email)")
     p_va.add_argument("--now", default=FIXTURE_TIME)
     p_va.set_defaults(func=_cmd_verify_ats)
+
+    p_a2a = sub.add_parser(
+        "a2a-handshake",
+        help="Zero-PII двустороннее рукопожатие Agent-to-Agent (A2A) и сводка Morning Brief для облачных агентов",
+    )
+    p_a2a.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_a2a.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_a2a.add_argument("--inquiry-file", help="JSON-файл запроса возможностей от агента работодателя")
+    p_a2a.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_a2a.add_argument("--vacancy-id", help="Оценить конкретную вакансию из --vacancies как A2A-запрос")
+    p_a2a.add_argument("--challenge-nonce", default="nonce_2027_a2a_handshake_01")
+    p_a2a.add_argument("--morning-brief", action="store_true", help="Построить пакетную сводку Morning Brief по всем вакансиям")
+    p_a2a.add_argument("--now", default=FIXTURE_TIME)
+    p_a2a.set_defaults(func=_cmd_a2a_handshake)
+
+    p_cac = sub.add_parser(
+        "cloud-agent-config",
+        help="Сгенерировать Zero-Secret манифест управления для Claude Duet, OpenAI Dots, Meta Muse и xAI Grok Bot",
+    )
+    p_cac.add_argument(
+        "--platform",
+        choices=("claude-duet", "openai-dots", "meta-muse", "xai-grok-bot", "vps-mcp", "all"),
+        default="all",
+    )
+    p_cac.add_argument("--mcp-url", default="http://127.0.0.1:8787/mcp")
+    p_cac.add_argument("--inbox-dir", default="data/private/vacancies")
+    p_cac.set_defaults(func=_cmd_cloud_agent_config)
+
+    p_cos = sub.add_parser(
+        "career-os",
+        help="Снимок Personal Career OS: жизненный режим карьеры, здоровье фактов, рычаг навыков и A2A Morning Brief",
+    )
+    p_cos.add_argument(
+        "--mode",
+        choices=[m.value for m in CareerLifecycleMode],
+        default=CareerLifecycleMode.ACTIVE_PRECISION.value,
+    )
+    p_cos.add_argument("--current-net-rub", type=int, help="Текущий чистый доход на руки для расчёта порога апгрейда")
+    p_cos.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_cos.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_cos.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_cos.add_argument("--now", default=FIXTURE_TIME)
+    p_cos.set_defaults(func=_cmd_career_os)
 
     return parser
 
