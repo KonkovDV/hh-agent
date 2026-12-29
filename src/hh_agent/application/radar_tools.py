@@ -38,11 +38,11 @@ _COMPANY_LINE_RE = re.compile(r"(?:компан\w*|работодатель)\s*[
 _IN_COMPANY_RE = re.compile(r"\bв\s+([A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9\- ]{1,35}?)(?=[.,;\n]|$)")
 
 _SALARY_RANGE_RUB_RE = re.compile(
-    r"(?:от[ \t]+)?(\d{2,3}(?:[ \t_]\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:[-–—]|до)[ \t]*(\d{2,3}(?:[ \t_]\d{3})?)(?:[ \t]*([кk]))?",
+    r"(?:от[ \t]+)?(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:[-–—]|до)[ \t]*(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)(?:[ \t]*([кk]))?",
     re.IGNORECASE,
 )
 _SALARY_FROM_RUB_RE = re.compile(
-    r"от[ \t]+(\d{2,3}(?:[ \t_]\d{3})?)(?:[ \t]*([кk]))?",
+    r"от[ \t]+(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)(?:[ \t]*([кk]))?",
     re.IGNORECASE,
 )
 _SALARY_USD_EUR_RE = re.compile(
@@ -57,8 +57,9 @@ _LD_JSON_SCRIPT_RE = re.compile(
 )
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _HH_VAC_ID_RE = re.compile(r"hh\.(?:ru|kz)/vacancy/(\d{5,12})", re.IGNORECASE)
+_TEST_TASK = re.compile(r"тестов\w*\s+задан|нужно\s+выполнить\s+тест", re.IGNORECASE)
 _CEILING_ONLY_TEXT_RE = re.compile(
-    r"(?<!от\s)(?<!от\t)\bдо[ \t]+(\d{2,3}(?:[ \t_]\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:₽|руб\w*|net|gross|на\s+руки|до\s+вычета)",
+    r"(?<!от\s)(?<!от\t)\bдо[ \t]+(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:₽|руб\w*|net|gross|на\s+руки|до\s+вычета)",
     re.IGNORECASE,
 )
 
@@ -87,17 +88,60 @@ def _find_job_posting_node(node: Any) -> dict[str, Any] | None:
     return None
 
 
+def _posting_time(raw: Any, *, deadline: bool = False) -> datetime | None:
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("Некорректная дата JobPosting")
+    text = raw.strip()
+    if not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?",
+        text, re.ASCII,
+    ):
+        raise ValueError("Некорректный формат даты JobPosting")
+    dt = parse_iso_dt(text)
+    if deadline and len(text) == 10 and dt is not None:
+        return dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+    return dt
+
+
+def _salary_amount(raw: Any) -> int | None:
+    if not isinstance(raw, (str, int, float)) or isinstance(raw, bool):
+        return None
+    try:
+        amount = float(raw)
+    except (ValueError, OverflowError):
+        return None
+    return int(amount) if 1 <= amount <= 2**53 - 1 else None
+
+
+def _monthly_salary(base: Any, text: str) -> SalaryRange | None:
+    if not isinstance(base, dict):
+        return None
+    value = base.get("value")
+    fields = value if isinstance(value, dict) else {"value": value}
+    unit = fields.get("unitText") or base.get("unitText")
+    if unit and str(unit).strip().upper() != "MONTH":
+        return None
+    lo = _salary_amount(fields.get("minValue"))
+    hi = _salary_amount(fields.get("maxValue"))
+    if lo is None and hi is None:
+        lo = _salary_amount(fields.get("value"))
+    if (lo is None and hi is None) or (lo is not None and hi is not None and lo > hi):
+        return None
+    gross = not re.search(r"\bна\s+руки\b|(?<![.\w])net\b", text, re.IGNORECASE)
+    return SalaryRange(
+        from_amount=lo, to_amount=hi, currency=str(base.get("currency") or "RUR").strip().upper(), gross=gross,
+    )
+
+
 def parse_hh_jobposting_html(
     raw_html: str,
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Разбор HTML-страницы hh.ru через schema.org `JobPosting` + `validThrough` (`topics/headhunter` SOTA).
-
-    Игнорирует ложную шаблонную фразу «Вакансия в архиве» в вёрстке hh.ru и определяет
-    реальный статус `OPEN` / `CLOSED_EXPIRED` / `CLOSED_NO_JSONLD` строго по JSON-LD.
-    """
-    ref_now = now or utc_now()
+    """Состояние на момент проверки сохранённой страницы. Статус на сайте может измениться."""
+    ref_now = parse_iso_dt(now) or utc_now()
     template_trap_present = "вакансия в архиве" in raw_html.lower()
     posting: dict[str, Any] | None = None
     for match in _LD_JSON_SCRIPT_RE.finditer(raw_html):
@@ -106,9 +150,9 @@ def parse_hh_jobposting_html(
             continue
         try:
             parsed = json.loads(block)
-        except json.JSONDecodeError:
+            posting = _find_job_posting_node(parsed)
+        except (ValueError, RecursionError):
             continue
-        posting = _find_job_posting_node(parsed)
         if posting is not None:
             break
 
@@ -145,6 +189,8 @@ def parse_hh_jobposting_html(
         vid = str(ident["value"]).strip()
     elif isinstance(ident, (str, int)) and str(ident).strip():
         vid = str(ident).strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", vid):
+        vid = "html_" + hashlib.sha256(vid.encode("utf-8")).hexdigest()[:32]
 
     title = _strip_html_clean(str(posting.get("title") or "Вакансия hh.ru"))[:140]
     desc = _strip_html_clean(str(posting.get("description") or ""))
@@ -176,32 +222,22 @@ def parse_hh_jobposting_html(
     else:
         work_format = "office"
 
-    salary: SalaryRange | None = None
-    base_sal = posting.get("baseSalary")
-    if isinstance(base_sal, dict):
-        cur = str(base_sal.get("currency") or "RUR").strip().upper()
-        val_obj = base_sal.get("value")
-        lo_val: int | None = None
-        hi_val: int | None = None
-        if isinstance(val_obj, dict):
-            if val_obj.get("minValue") is not None:
-                lo_val = int(float(val_obj["minValue"]))
-            if val_obj.get("maxValue") is not None:
-                hi_val = int(float(val_obj["maxValue"]))
-            if lo_val is None and hi_val is None and val_obj.get("value") is not None:
-                lo_val = int(float(val_obj["value"]))
-        elif isinstance(val_obj, (int, float)):
-            lo_val = int(float(val_obj))
-        if lo_val is not None or hi_val is not None:
-            is_gross = not ("на руки" in low_all or "net" in low_all)
-            salary = SalaryRange(from_amount=lo_val, to_amount=hi_val, currency=cur, gross=is_gross)
-
-    pub_dt = parse_iso_dt(str(posting["datePosted"])) if posting.get("datePosted") else ref_now
-    valid_raw = str(posting.get("validThrough") or "").strip() or None
-    valid_dt = parse_iso_dt(valid_raw) if valid_raw else None
-    is_expired = valid_dt is not None and valid_dt < ref_now
-    is_open = not is_expired
-    status = "OPEN" if is_open else "CLOSED_EXPIRED"
+    salary = _monthly_salary(posting.get("baseSalary"), low_all)
+    valid_raw = posting.get("validThrough")
+    pub_dt, valid_dt = None, None
+    try:
+        pub_dt = _posting_time(posting.get("datePosted"))
+        valid_dt = _posting_time(valid_raw, deadline=True)
+    except ValueError:
+        status = "UNKNOWN_DATES"
+    else:
+        if valid_dt is not None and valid_dt < ref_now:
+            status = "CLOSED_EXPIRED"
+        elif pub_dt and valid_dt and pub_dt > valid_dt:
+            status = "UNKNOWN_DATES"
+        else:
+            status = "OPEN"
+    is_open = status == "OPEN"
 
     skills = tuple(sorted(extract_positive_tech_terms(f"{title}\n{desc}", KNOWN_TECH_TERMS, SYNONYM_MAP)))
     vac = Vacancy(
@@ -217,11 +253,12 @@ def parse_hh_jobposting_html(
         published_at=pub_dt or ref_now,
         salary=salary,
         archived=not is_open,
+        has_test=bool(_TEST_TASK.search(desc)),
     )
     return {
         "status": status,
         "is_open": is_open,
-        "valid_through": valid_dt.isoformat() if valid_dt is not None else valid_raw,
+        "valid_through": valid_dt.isoformat() if valid_dt is not None else None,
         "template_archive_trap_ignored": template_trap_present and is_open,
         "vacancy": vac,
     }
@@ -259,7 +296,7 @@ class TelegramVacancyParser:
         warnings: list[str] = []
         pub_dt = published_at or utc_now()
 
-        if "<script" in text.lower() and "application/ld+json" in text.lower():
+        if re.search(r"<(?:!doctype\s+html|html\b|script\b[^>]*application/ld\+json)", text, re.IGNORECASE):
             ld = parse_hh_jobposting_html(text, now=pub_dt)
             if not ld["is_open"]:
                 warnings.append(f"VACANCY_CLOSED:{ld['status']}")
@@ -316,6 +353,7 @@ class TelegramVacancyParser:
         m_fx = _SALARY_USD_EUR_RE.search(text)
         m_rng = _SALARY_RANGE_RUB_RE.search(text)
         m_from = _SALARY_FROM_RUB_RE.search(text)
+        m_ceil = _CEILING_ONLY_TEXT_RE.search(text)
         if m_fx:
             cur_raw = (m_fx.group(1) or m_fx.group(6) or "").upper()
             cur = "EUR" if cur_raw in {"€", "EUR"} else "USD"
@@ -341,12 +379,19 @@ class TelegramVacancyParser:
                 currency="RUR",
                 gross=is_gross,
             )
+        elif m_ceil:
+            salary = SalaryRange(
+                from_amount=None,
+                to_amount=self._parse_amount(m_ceil.group(1), m_ceil.group(2)),
+                currency="RUR",
+                gross=is_gross,
+            )
         else:
             warnings.append("SALARY_NOT_FOUND")
 
         # Стек и тест
         skills = tuple(sorted(extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)))
-        has_test = bool(re.search(r"(тестов\w*\s+задан|нужно\s+выполнить\s+тест)", low))
+        has_test = bool(_TEST_TASK.search(low))
 
         # Прямые контакты HR (исключая имя самого канала)
         contacts: list[str] = []

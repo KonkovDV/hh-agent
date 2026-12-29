@@ -250,9 +250,27 @@
   }
 
   // Parse pasted hh.ru page HTML via schema.org JobPosting + validThrough (ignores hidden template archive label)
+  function postingTime(raw, deadline) {
+    if (raw == null || raw === "") return null;
+    if (typeof raw !== "string") return NaN;
+    const s = raw.trim();
+    const match = /^(\d{4}-\d{2}-\d{2})(?:[T ]((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/.exec(s);
+    if (!match || match[1].startsWith("0000")) return NaN;
+    const date = new Date(match[1] + "T00:00:00Z");
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== match[1]) return NaN;
+    if (!match[2]) return date.getTime() + (deadline ? 86399999 : 0);
+    return Date.parse(match[1] + "T" + match[2] + (match[3] || "Z"));
+  }
+
+  function salaryAmount(raw) {
+    if (typeof raw !== "number" && typeof raw !== "string") return null;
+    const amount = Math.trunc(Number(raw));
+    return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+  }
+
   function tryExtractJobPostingHtml(rawInput) {
     const src = String(rawInput || "");
-    if (!/<html|<script[^>]+application\/ld\+json/i.test(src)) return null;
+    if (!/<!doctype\s+html|<html\b|<script[^>]+application\/ld\+json/i.test(src)) return null;
     const rx = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
     let posting = null;
     let m;
@@ -274,10 +292,14 @@
       } catch { /* ignore malformed block */ }
     }
     if (!posting) {
-      return { isOpen: false, status: "CLOSED_NO_JSONLD", text: src.replace(/<[^>]+>/g, " "), salary: null, currency: "RUR" };
+      return { isOpen: false, status: "CLOSED_NO_JSONLD" };
     }
     const validThrough = posting.validThrough ? String(posting.validThrough) : null;
-    const isExpired = validThrough ? (new Date(validThrough).getTime() < Date.now()) : false;
+    const deadline = postingTime(posting.validThrough, true);
+    const posted = postingTime(posting.datePosted, false);
+    const isExpired = deadline !== null && deadline < Date.now();
+    const invalid = Number.isNaN(deadline) || Number.isNaN(posted) ||
+      (!isExpired && deadline !== null && posted !== null && posted > deadline);
     const title = String(posting.title || "").replace(/<[^>]+>/g, " ").trim();
     const desc = String(posting.description || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     let salVal = null;
@@ -287,17 +309,17 @@
     if (posting.baseSalary && typeof posting.baseSalary === "object") {
       currency = String(posting.baseSalary.currency || "RUR").toUpperCase();
       const v = posting.baseSalary.value;
-      if (v && typeof v === "object") {
-        salFrom = v.minValue != null ? Number(v.minValue) : null;
-        salTo = v.maxValue != null ? Number(v.maxValue) : null;
-        salVal = salFrom || salTo || (v.value != null ? Number(v.value) : null);
-      } else if (typeof v === "number") {
-        salVal = v;
+      const fields = v && typeof v === "object" ? v : {value: v};
+      const unit = String(fields.unitText || posting.baseSalary.unitText || "MONTH").trim().toUpperCase();
+      if (unit === "MONTH") {
+        salFrom = salaryAmount(fields.minValue);
+        salTo = salaryAmount(fields.maxValue);
+        if (!salTo || !salFrom || salFrom <= salTo) salVal = salFrom || salTo || salaryAmount(fields.value);
       }
     }
     return {
-      isOpen: !isExpired,
-      status: isExpired ? "CLOSED_EXPIRED" : "OPEN",
+      isOpen: !invalid && !isExpired,
+      status: invalid ? "UNKNOWN_DATES" : isExpired ? "CLOSED_EXPIRED" : "OPEN",
       validThrough,
       text: (title + "\n" + desc).trim(),
       salary: salVal,
@@ -433,8 +455,9 @@
   function analyze() {
     const resumeText = document.getElementById("try-resume").value.trim();
     const vacText = document.getElementById("try-vacancy").value.trim();
-    const salVal = Number(document.getElementById("try-gross").value) || 0;
-    const salMode = document.getElementById("try-salary-mode").value;
+    const salaryInput = document.getElementById("try-gross");
+    let salVal = Number(salaryInput.value) || 0;
+    const salaryMode = document.getElementById("try-salary-mode");
     const letterText = document.getElementById("try-letter").value.trim();
     const out = document.getElementById("try-results");
     out.textContent = "";
@@ -450,9 +473,25 @@
 
     const t0 = performance.now();
     const htmlParsed = tryExtractJobPostingHtml(vacText);
+    if (htmlParsed && !htmlParsed.isOpen) {
+      const warning = el("div", "paper-flat");
+      const reason = htmlParsed.status === "CLOSED_EXPIRED"
+        ? "Истёк срок публикации по validThrough (" + htmlParsed.validThrough + ")."
+        : htmlParsed.status === "UNKNOWN_DATES"
+          ? "Не удалось проверить срок публикации. Проверьте даты в исходном объявлении."
+          : "В HTML не найден блок JobPosting. Статус вакансии неизвестен.";
+      warning.appendChild(el("p", "alert-high", reason));
+      warning.appendChild(el("p", "note", "Сверьте актуальную вакансию на сайте перед подготовкой отклика."));
+      out.appendChild(warning);
+      return;
+    }
     const effectiveVacText = htmlParsed ? htmlParsed.text : vacText;
-    if (htmlParsed && htmlParsed.salary && htmlParsed.currency === "RUR" && !salVal) {
-      document.getElementById("try-gross").value = String(Math.round(htmlParsed.salary));
+    if (!salaryInput.value && htmlParsed && htmlParsed.salary && ["RUR", "RUB"].includes(htmlParsed.currency)) {
+      salVal = htmlParsed.salary;
+      salaryInput.value = String(salVal);
+      salaryInput.dataset.fromPosting = "true";
+      salaryMode.value = /на\s+руки|(?:^|[^\w.])net\b/i.test(effectiveVacText) ? "net" : "gross";
+      updateCountersAndSalary();
     }
     const resSkills = extractSkills(resumeText);
     const vacSkills = extractSkills(effectiveVacText);
@@ -475,7 +514,7 @@
 
     const ratio = vacSkills.length ? (exact.length + 0.75 * implied.length) / vacSkills.length : 0.5;
     const scorePct = Math.round(ratio * 100);
-    const ndfl = computeSalary(salVal, salMode);
+    const ndfl = computeSalary(salVal, salaryMode.value);
 
     const domainsHit = Object.entries(DOMAINS)
       .filter(([, vocab]) => vacSkills.some((s) => vocab.includes(s)))
@@ -483,19 +522,11 @@
     const aiInflated = vacSkills.length >= 15 || (vacSkills.length >= 12 && domainsHit.length >= 4);
 
     const flags = [];
-    if (htmlParsed && !htmlParsed.isOpen) {
-      flags.push({
-        level: "HIGH",
-        msg: htmlParsed.status === "CLOSED_EXPIRED"
-          ? "Вакансия закрыта: истёк срок schema.org validThrough (" + htmlParsed.validThrough + ")."
-          : "В HTML отсутствует блок schema.org JobPosting — вакансия снята с публикации или в архиве."
-      });
-    }
     for (const rule of RED_FLAGS) {
       if (rule.rx.test(effectiveVacText)) flags.push({ level: rule.level, msg: rule.msg });
     }
-    const ceilingTextHit = /(?:^|\s)до\s+\d{2,3}(?:[\s_]\d{3})?\s*(?:к|k)?\s*(?:₽|руб|на\s+руки|gross|net)/i.test(effectiveVacText) &&
-      !/\bот\s+\d{2,3}/i.test(effectiveVacText);
+    const ceilingTextHit = /(?:^|\s)до\s+\d{2,3}(?:[\s_]?\d{3})?\s*(?:к|k)?\s*(?:₽|руб|на\s+руки|gross|net)/i.test(effectiveVacText) &&
+      !/(?:^|\s)от\s+\d{2,3}/i.test(effectiveVacText);
     if ((htmlParsed && htmlParsed.ceilingOnly) || ceilingTextHit) {
       flags.push({
         level: "WARN",
@@ -531,7 +562,7 @@
       folder = "Подходит";
       verdictClass = "verdict-good";
       barClass = "match-bar";
-      explanation = "Отличное попадание в требования — высокий шанс пройти первичный разбор ИИ hh.ru.";
+      explanation = "Большинство распознанных навыков совпадает. Сверьте задачи и уровень ответственности с описанием.";
     } else if (ratio < 0.38) {
       folder = "Не сейчас";
       verdictClass = "verdict-bad";
@@ -710,6 +741,7 @@
     document.getElementById("try-resume").value = p.resume;
     document.getElementById("try-vacancy").value = p.vacancy;
     document.getElementById("try-gross").value = p.salary;
+    document.getElementById("try-gross").dataset.fromPosting = "true";
     document.getElementById("try-salary-mode").value = p.mode;
     document.getElementById("try-letter").value = p.letter;
     updateCountersAndSalary();
@@ -766,6 +798,8 @@
     document.getElementById("try-resume").value = "";
     document.getElementById("try-vacancy").value = "";
     document.getElementById("try-letter").value = "";
+    document.getElementById("try-gross").value = "";
+    document.getElementById("try-salary-mode").value = "gross";
     updateCountersAndSalary();
     const out = document.getElementById("try-results");
     out.textContent = "";
@@ -776,7 +810,12 @@
 
   for (const id of ["try-resume", "try-vacancy", "try-gross", "try-salary-mode"]) {
     const node = document.getElementById(id);
-    if (node) node.addEventListener("input", updateCountersAndSalary);
+    if (node) node.addEventListener("input", () => {
+      const salary = document.getElementById("try-gross");
+      if (id === "try-vacancy" && salary.dataset.fromPosting) salary.value = "";
+      if (id === "try-gross" || id === "try-vacancy") delete salary.dataset.fromPosting;
+      updateCountersAndSalary();
+    });
     if (node) node.addEventListener("change", updateCountersAndSalary);
   }
   updateCountersAndSalary();
