@@ -47,6 +47,18 @@ See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_F
 
 Open `http://127.0.0.1:8787/` (the **«Старт и Автопилот»** tab walks through uploading a `.docx`/`.txt` résumé file, connecting official `hh.ru` OAuth 2.0, controlling the background autopilot cycle, and wiring Antigravity + Codex in one click). If prompted, enter `HH_AGENT_MCP_TOKEN` from the local `.env` file. Stop the server with `Ctrl+C`. The demo keeps its database, review cards and any imported profile under `outputs/demo/`. Run `start.bat` or `./start.sh` without flags to use a separate working database.
 
+### Using Codex
+
+Start the dashboard with MCP enabled. From the repository root on the Codex CLI machine, run the following commands. If the CLI cannot find `hh-agent`, install it with `python -m pip install -e . --no-deps`.
+
+```bash
+hh-agent connect-agents --client codex --dry-run
+hh-agent connect-agents --client codex
+python scripts/check_codex.py
+```
+
+This leaves Antigravity untouched. The check runs the registered bridge from a temporary directory and parses a synthetic vacancy without a model call. Start a new Codex session and ask it to compare a vacancy with your profile, cite evidence and list interview questions. Tool results become visible to the client.
+
 ## Run an offline check from a source archive
 
 Download the ZIP of `main` from **Code** and extract it. From the repository root, run the following with Python 3.12+.

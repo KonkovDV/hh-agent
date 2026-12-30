@@ -1838,6 +1838,7 @@ def _cmd_connect_agents(args: argparse.Namespace) -> int:
         workspace_root=Path.cwd(),
         antigravity_config_path=args.antigravity_config,
         codex_config_path=args.codex_config,
+        client=args.client,
         dry_run=args.dry_run,
         verify_live=not args.no_probe,
     )
@@ -2493,6 +2494,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cvh.set_defaults(func=_cmd_check_vacancy_html)
 
     p_ca = sub.add_parser("connect-agents", help="Автоподключение Antigravity и Codex CLI к живому MCP в 1 шаг")
+    p_ca.add_argument("--client", choices=("all", "codex", "antigravity"), default="all",
+                      help="Настроить только выбранный клиент. По умолчанию проверяются оба.")
     p_ca.add_argument("--url", default=os.environ.get("HH_AGENT_MCP_URL", "http://127.0.0.1:8787/mcp"))
     p_ca.add_argument("--env-file", default=os.environ.get("HH_AGENT_ENV_FILE", ".env"))
     p_ca.add_argument("--antigravity-config")

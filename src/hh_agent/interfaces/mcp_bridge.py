@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import sys
 import urllib.error
@@ -10,7 +9,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any, BinaryIO, Final
 
-from hh_agent import __version__
 from hh_agent.infrastructure.mcp_client import mcp_opener, read_mcp_token, validate_mcp_url
 
 from .mcp_framing import FramingError, read_frame
@@ -66,9 +64,7 @@ class StreamableHTTPBridge:
         self.protocol_version = DEFAULT_PROTOCOL_VERSION
 
     def _reload_token(self) -> None:
-        fresh = read_mcp_token(self.env_file, token_env=self.token_env, prefer_env=self.prefer_env)
-        if fresh:
-            self.token = fresh
+        self.token = read_mcp_token(self.env_file, token_env=self.token_env, prefer_env=self.prefer_env)
 
     def _http_call(
         self,
@@ -98,128 +94,89 @@ class StreamableHTTPBridge:
             err_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
             return exc.code, err_headers, exc.read()
 
-    def _reinitialize(self) -> bool:
-        init_payload = self.saved_init or {
-            "jsonrpc": "2.0",
-            "id": "_bridge_reinit",
-            "method": "initialize",
-            "params": {
-                "protocolVersion": self.protocol_version,
-                "capabilities": {},
-                "clientInfo": {"name": "hh-agent-bridge", "version": __version__},
-            },
-        }
-        try:
-            status, headers, raw = self._http_call("POST", init_payload, include_session=False)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            _log(f"Re-initialize failed: {exc}")
-            return False
-        if status == 401:
+    def _post(self, message: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+        use_session = message.get("method") != "initialize"
+        if not self.token:
             self._reload_token()
-            try:
-                status, headers, raw = self._http_call("POST", init_payload, include_session=False)
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                _log(f"Re-initialize retry failed: {exc}")
-                return False
-        if status != 200:
-            _log(f"Re-initialize HTTP {status}")
-            return False
-        sid = headers.get("mcp-session-id")
-        if not sid:
-            _log("Re-initialize response missing Mcp-Session-Id")
-            return False
-        self.session_id = sid
-        with contextlib.suppress(UnicodeDecodeError, json.JSONDecodeError):
-            parsed = json.loads(raw.decode("utf-8"))
-            pv = parsed.get("result", {}).get("protocolVersion") if isinstance(parsed, dict) else None
-            if isinstance(pv, str) and pv:
-                self.protocol_version = pv
-        with contextlib.suppress(urllib.error.URLError, TimeoutError, OSError):
-            self._http_call(
-                "POST",
-                {"jsonrpc": "2.0", "method": "notifications/initialized"},
-                include_session=True,
-                timeout=5.0,
-            )
-        _log("Session re-initialized")
-        return True
+        response = self._http_call("POST", message, include_session=use_session)
+        if response[0] == 401:
+            previous = self.token
+            self._reload_token()
+            if self.token and self.token != previous:
+                return self._http_call("POST", message, include_session=use_session)
+        return response
+
+    @staticmethod
+    def _http_error(status: int, headers: dict[str, str]) -> dict[str, Any]:
+        data = {"http_status": status}
+        message = f"hh-agent HTTP {status}"
+        if status == 429:
+            delay = headers.get("retry-after", "").strip()
+            if 0 < len(delay) <= 9 and delay.isascii() and delay.isdigit():
+                data["retry_after_seconds"] = int(delay)
+                message += f". Повторите через {int(delay)} с."
+            else:
+                message += ". Достигнут лимит запросов. Повторите позже."
+        elif status == 401:
+            message += ". Проверьте токен MCP на клиенте и сервере."
+        return {"code": -32029 if status == 429 else -32002, "message": message, "data": data}
+
+    def _exchange(self, message: dict[str, Any], *, recover: bool) -> dict[str, Any] | None:
+        is_init = message.get("method") == "initialize"
+        status, headers, raw = self._post(message)
+        if status == 404 and recover and not is_init and self.saved_init:
+            # A restarted server loses the session. Restore it once before replaying a read-only request.
+            self.session_id = None
+            init = self._exchange(self.saved_init, recover=False)
+            if not init or "error" in init:
+                return init
+            ready = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            failure = self._exchange(ready, recover=False)
+            if failure:
+                self.session_id = None
+                return failure
+            if message.get("method") == "notifications/initialized":
+                return None
+            status, headers, raw = self._post(message)
+
+        if not 200 <= status < 300:
+            return {"error": self._http_error(status, headers)}
+        if message.get("id") is None:
+            return None
+        # A proxy may return an empty body or an HTML page. Never send it to the client.
+        try:
+            parsed = json.loads(raw)
+        except (UnicodeError, ValueError, RecursionError):
+            parsed = None
+        if (not isinstance(parsed, dict) or parsed.get("jsonrpc") != "2.0"
+                or parsed.get("id") != message["id"] or ("result" in parsed) == ("error" in parsed)):
+            return {"error": {"code": -32603, "message": f"Invalid MCP response (HTTP {status})"}}
+        if is_init and "result" in parsed:
+            sid = headers.get("mcp-session-id")
+            result = parsed["result"]
+            if not sid or not isinstance(result, dict):
+                return {"error": {"code": -32603, "message": "Missing MCP session or initialize result"}}
+            self.session_id = sid
+            self.saved_init = message
+            version = result.get("protocolVersion")
+            if isinstance(version, str) and version:
+                self.protocol_version = version
+        return {"error": parsed["error"]} if "error" in parsed else {"result": parsed["result"]}
 
     def forward(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        msg_id = message.get("id")
-        has_id = "id" in message and msg_id is not None
-        is_init = message.get("method") == "initialize"
-        if is_init:
-            self.saved_init = message
+        if message.get("method") == "initialize":
+            self.saved_init = None
+            self.session_id = None
             params = message.get("params")
             if isinstance(params, dict) and isinstance(params.get("protocolVersion"), str):
                 self.protocol_version = params["protocolVersion"]
-
-        if not self.token:
-            self._reload_token()
-
-        retried_401 = False
-        retried_404 = False
-        while True:
-            try:
-                status, headers, raw = self._http_call(
-                    "POST",
-                    message,
-                    include_session=not is_init,
-                )
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                _log(f"HTTP error contacting {self.mcp_url}: {exc}")
-                if not has_id:
-                    return None
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "error": {
-                        "code": -32002,
-                        "message": f"hh-agent live endpoint unavailable at {self.mcp_url}: {exc}",
-                    },
-                }
-
-            if status == 401 and not retried_401:
-                retried_401 = True
-                self._reload_token()
-                continue
-
-            if status == 404 and not is_init and not retried_404:
-                retried_404 = True
-                self.session_id = None
-                if self._reinitialize():
-                    continue
-
-            if status == 202 or not raw.strip():
-                return None
-
-            if is_init and status == 200:
-                sid = headers.get("mcp-session-id")
-                if sid:
-                    self.session_id = sid
-
-            try:
-                parsed = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                if not has_id:
-                    return None
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "error": {
-                        "code": -32603,
-                        "message": f"Invalid JSON from hh-agent HTTP {status}: {exc}",
-                    },
-                }
-
-            if is_init and status == 200 and isinstance(parsed, dict):
-                pv = parsed.get("result", {}).get("protocolVersion")
-                if isinstance(pv, str) and pv:
-                    self.protocol_version = pv
-
-            if not has_id and status == 200:
-                return None
-            return parsed if isinstance(parsed, dict) else None
+        try:
+            reply = self._exchange(message, recover=True)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            reply = {"error": {"code": -32002, "message": "hh-agent MCP недоступен. Проверьте /health."}}
+        if message.get("id") is None or reply is None:
+            return None
+        return {"jsonrpc": "2.0", "id": message["id"], **reply}
 
     def close(self) -> None:
         if not self.session_id:

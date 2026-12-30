@@ -1,4 +1,6 @@
 import json
+import runpy
+import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -8,6 +10,7 @@ import pytest
 from hh_agent.infrastructure import agent_connect as agents
 from hh_agent.infrastructure.mcp_client import read_mcp_token
 from hh_agent.interfaces.cli import main
+from hh_agent.interfaces.mcp_bridge import DEFAULT_MCP_URL, StreamableHTTPBridge
 
 
 def test_current_client_locations_and_repeat_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,4 +74,97 @@ def test_probe_requires_unique_read_only_tools() -> None:
 def test_unsafe_url_rejected_before_setup(tmp_path: Path, url: str) -> None:
     with pytest.raises(ValueError):
         agents.connect_all_agents(mcp_url=url, env_file=tmp_path / ".env", verify_live=False)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("client", ["codex", "antigravity"])
+def test_selected_client_ignores_other_invalid_config(tmp_path: Path, client: str, capsys: pytest.CaptureFixture[str]) -> None:
+    env, cx, ag = tmp_path / ".env", tmp_path / "config.toml", tmp_path / "ag.json"
+    selected, unrelated = (cx, ag) if client == "codex" else (ag, cx)
+    unrelated.write_bytes(b"[invalid")
+    args = ["connect-agents", "--client", client, "--env-file", str(env), "--no-probe",
+            "--codex-config", str(cx), "--antigravity-config", str(ag)]
+    assert main([*args, "--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out)[client]["changed"]
+    assert not selected.exists() and not env.exists()
+    assert main(args) == 0
+    output = capsys.readouterr().out
+    assert json.loads(output)[client]["updated"]
+    assert read_mcp_token(env) not in output + selected.read_text(encoding="utf-8")
+    assert unrelated.read_bytes() == b"[invalid"
+    assert main(args) == 0
+    assert not json.loads(capsys.readouterr().out)[client]["changed"]
+
+
+@pytest.mark.parametrize("during_reconnect", [False, True])
+def test_proxy_rate_limit_always_answers_original_request(during_reconnect: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge = StreamableHTTPBridge()
+    bridge.saved_init = {"jsonrpc": "2.0", "method": "initialize", "id": 1}
+    bridge.session_id = "old"
+    calls = []
+
+    def post(message: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+        calls.append(message["method"])
+        if during_reconnect and len(calls) == 1:
+            return 404, {}, b""
+        return 429, {"retry-after": "19"}, b""
+
+    monkeypatch.setattr(bridge, "_post", post)
+    result = bridge.forward({"jsonrpc": "2.0", "id": "request", "method": "tools/list"})
+    assert result and result["id"] == "request"
+    assert result["error"]["data"] == {"http_status": 429, "retry_after_seconds": 19}
+    assert calls == (["tools/list", "initialize"] if during_reconnect else ["tools/list"])
+    assert bridge.forward({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+
+
+@pytest.mark.parametrize(("status", "body"), [
+    (401, b'{"error":"private detail"}'), (403, b""), (502, b"<html>private detail</html>"),
+    (200, b'{"jsonrpc":"2.0","id":3,"result":"private detail"}'), (200, b""), (202, b""),
+])
+def test_bad_gateway_reply_is_bounded_and_redacted(status: int, body: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge = StreamableHTTPBridge()
+    calls = []
+
+    def http(*args: Any, **kwargs: Any) -> tuple[int, dict[str, str], bytes]:
+        calls.append(1)
+        return status, {}, body
+
+    monkeypatch.setattr(bridge, "_http_call", http)
+    answer = bridge.forward({"jsonrpc": "2.0", "id": 0, "method": "ping"})
+    assert answer and answer["id"] == 0 and "error" in answer
+    assert "private detail" not in str(answer)
+    assert len(calls) == 1
+
+
+def test_bridge_retries_once_when_file_token_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = tmp_path / ".env"
+    env.write_text("HH_AGENT_MCP_TOKEN=first", encoding="utf-8")
+    bridge = StreamableHTTPBridge(env_file=env)
+    tokens = []
+
+    def http(*args: Any, **kwargs: Any) -> tuple[int, dict[str, str], bytes]:
+        tokens.append(bridge.token)
+        if len(tokens) == 1:
+            env.write_text("HH_AGENT_MCP_TOKEN=second", encoding="utf-8")
+            return 401, {}, b""
+        return 200, {}, b'{"jsonrpc":"2.0","id":1,"result":{}}'
+
+    monkeypatch.setattr(bridge, "_http_call", http)
+    assert bridge.forward({"jsonrpc": "2.0", "id": 1, "method": "ping"}) == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert tokens == ["first", "second"]
+
+
+def test_codex_diagnostic_rejects_unexpected_commands_and_tool_filters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).resolve().parents[1]
+    checker = runpy.run_path(str(root / "scripts/check_codex.py"))["check"]
+    env = tmp_path / ".env"
+    cmd, args = agents.resolve_bridge_command(mcp_url=DEFAULT_MCP_URL, env_file=env, workspace_root=root)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("Unexpected subprocess"))
+    transport = {"type": "stdio", "command": "unknown", "args": args}
+    config = {"enabled": True, "transport": transport}
+    with pytest.raises(ValueError, match="Команда"):
+        checker(config, DEFAULT_MCP_URL, env)
+    transport["command"] = cmd
+    with pytest.raises(ValueError, match="Фильтр"):
+        checker({**config, "disabled_tools": ["score_vacancy"]}, DEFAULT_MCP_URL, env)
     assert not list(tmp_path.iterdir())
