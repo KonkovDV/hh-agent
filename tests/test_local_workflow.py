@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock
@@ -25,6 +27,20 @@ from hh_agent.interfaces.protocol_2027 import build_a2a_agent_card, build_vc_cla
 from hh_agent.safety.notary import verify_application_package
 
 NOW = datetime.fromisoformat(cli.FIXTURE_TIME)
+
+
+def test_offline_workflow_in_isolated_process(tmp_path: Path) -> None:
+    script = Path(__file__).resolve().parents[1] / "scripts/check_cycle.py"
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-S", str(script)],
+        cwd=tmp_path, stdout=subprocess.PIPE, check=True, timeout=60,
+    )
+    report = json.loads(result.stdout)
+    assert report["synthetic"] and report["external_submissions"] == 0
+    assert report["facts"] == 3 and report["duplicates"] == 1 and report["bundle_files"] == 4
+    assert report["ats_passed"] and report["interview_feedback"] and report["calendar"]
+    assert report["restored_audit_events"] > 0 and report["simulated_outcome"] == "INVITED"
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("suffix", ["toml", "json"])
