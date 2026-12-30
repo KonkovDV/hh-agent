@@ -46,7 +46,12 @@ def check(config: dict[str, Any], url: str, env_file: Path) -> dict[str, Any]:
     allowed = config.get("enabled_tools")
     if (allowed is not None and not names.issubset(allowed)) or names.intersection(config.get("disabled_tools") or []):
         raise ValueError("Фильтр Codex ограничивает каталог hh-agent. Сохраните ограничения, если они заданы намеренно")
+    return {"codex_registered": True, **check_bridge(url, env_file, transport.get("env") or {})}
 
+
+def check_bridge(url: str, env_file: Path, environment: dict[str, str]) -> dict[str, Any]:
+    cmd, args = resolve_bridge_command(mcp_url=url, env_file=env_file, workspace_root=ROOT)
+    names = {tool["name"] for tool in MCPToolRegistry().list_tools()}
     messages = [
         {"id": 1, "method": "initialize", "params": {
             "protocolVersion": DEFAULT_PROTOCOL_VERSION, "capabilities": {},
@@ -66,7 +71,7 @@ def check(config: dict[str, Any], url: str, env_file: Path) -> dict[str, Any]:
     env = {k: v for k, v in os.environ.items() if k in {
         "PATH", "PATHEXT", "SYSTEMROOT", "HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR", "WINDIR", "LOCALAPPDATA",
     }}
-    env.update(transport.get("env") or {})
+    env.update(environment)
     with tempfile.TemporaryDirectory() as work:
         result = subprocess.run([cmd, *args], cwd=work, env=env, input=data.encode(), capture_output=True, timeout=40)
     if result.returncode:
@@ -83,7 +88,7 @@ def check(config: dict[str, Any], url: str, env_file: Path) -> dict[str, Any]:
         raise ValueError("Набор инструментов сервера отличается от локального")
     if call.get("isError") or not call.get("structuredContent", {}).get("vacancy_id"):
         raise ValueError("Тестовый разбор вакансии не выполнен")
-    return {"codex_registered": True, "stdio": True, "read_only_tools": count, "server_version": info["version"],
+    return {"stdio": True, "read_only_tools": count, "server_version": info["version"],
             "source_version": __version__, "versions_match": info["version"] == __version__,
             "resources": len(resources["resources"]), "prompts": len(prompts["prompts"]), "sample_parsed": True}
 
