@@ -1719,6 +1719,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         llm_mode=args.llm_mode,
         open_browser=args.open_browser,
         inbox_dir=args.inbox_dir,
+        daily_backup_dir=args.daily_backup_dir,
     )
     return 0
 
@@ -2466,6 +2467,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("data/private/vacancies") if os.environ.get("HH_AGENT_INBOX_ENABLED", "").lower() in {"true", "1"} else None,
     )
     inbox.add_argument("--no-inbox", dest="inbox_dir", action="store_const", const=None, help="Отключить импорт из папки")
+    p_srv.add_argument("--daily-backup-dir", type=Path, default=os.getenv("HH_AGENT_DAILY_BACKUP_DIR") or None,
+                       help="Отдельная папка для семи ежедневных копий")
     p_srv.set_defaults(func=_cmd_serve)
 
     p_bot = sub.add_parser("bot-telegram", help="Запустить интерактивный Telegram HITL-бот (команды + пересылка постов)")

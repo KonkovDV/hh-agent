@@ -144,7 +144,7 @@ def export_workspace_backup(
     }
 
 
-def _read_payloads(archive: Path) -> tuple[dict[str, bytes], dict[str, Any]]:
+def _read_payloads(archive: Path) -> tuple[dict[str, bytes], dict[str, Any], str]:
     payloads: dict[str, bytes] = {}
     total_size = 0
     try:
@@ -179,7 +179,10 @@ def _read_payloads(archive: Path) -> tuple[dict[str, bytes], dict[str, Any]]:
     integrity = manifest.get("integrity")
     if not isinstance(integrity, dict):
         raise SecurityViolationError("Нет данных о целостности базы в manifest.json")
-    return payloads, integrity
+    created = datetime.fromisoformat(str(manifest.get("created_at", "")))
+    if created.tzinfo is None:
+        raise ValueError("Время создания копии не содержит часового пояса")
+    return payloads, integrity, created.astimezone(UTC).date().isoformat()
 
 
 def _publish_new(files: dict[Path, bytes]) -> None:
@@ -214,7 +217,7 @@ def restore_workspace_backup(
     profile_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Восстанавливает в новые файлы. Никогда не заменяет работающую базу и её WAL."""
-    payloads, expected = _read_payloads(Path(zip_path))
+    payloads, expected, created_day = _read_payloads(Path(zip_path))
     target_db = Path(db_path)
     target_prof = Path(profile_path) if profile_path is not None and "candidate_profile.json" in payloads else None
     sidecars = [Path(f"{target_db}{s}") for s in ("-wal", "-shm", "-journal")]
@@ -243,6 +246,7 @@ def restore_workspace_backup(
     _publish_new(targets)
     return {
         "restored_db": str(target_db.resolve()),
+        "created_day_utc": created_day,
         "restored_profile": str(target_prof.resolve()) if target_prof else None,
         **checked,
     }
@@ -259,4 +263,5 @@ def verify_workspace_backup(zip_path: str | Path) -> dict[str, Any]:
             raise SecurityViolationError("Состояние журнала изменилось при пробном восстановлении")
         if profile.exists():
             load_candidate_profile(profile)
-        return {"restore_verified": True, "profile_included": profile.exists(), "audit_events": checked["audit_events"]}
+        return {"restore_verified": True, "profile_included": profile.exists(),
+                "created_day_utc": result["created_day_utc"], "audit_events": checked["audit_events"]}

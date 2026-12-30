@@ -8,7 +8,7 @@ COPY data/fixtures ./data/fixtures
 RUN pip install --no-cache-dir --no-deps .
 
 RUN useradd -m hhagent \
-    && mkdir -p /home/hhagent/.config/hh-agent /home/hhagent/outputs /home/hhagent/data/private \
+    && mkdir -p /home/hhagent/.config/hh-agent /home/hhagent/outputs /home/hhagent/data/private /home/hhagent/backups \
     && chown -R hhagent:hhagent /home/hhagent
 
 USER hhagent

@@ -94,6 +94,7 @@ from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateM
 from hh_agent.infrastructure.agent_connect import connect_all_agents
 from hh_agent.infrastructure.autopilot import AutopilotController
 from hh_agent.infrastructure.backup import export_workspace_backup
+from hh_agent.infrastructure.daily_backups import DailyBackups
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
 from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
 from hh_agent.infrastructure.interview import saved_interview
@@ -1664,6 +1665,7 @@ class _DashboardRuntime:
                 )[0],
             )
         self.inbox: VacancyInbox | None = None
+        self.backups: DailyBackups | None = None
         self.autopilot = AutopilotController(
             db_path=self.db_path,
             review_dir=self.review_dir,
@@ -1825,6 +1827,20 @@ class _DashboardRuntime:
 
     def _profile_ready(self) -> bool:
         return self.profile_path is not None and self.profile_path.is_file()
+
+    def start_daily_backups(self, directory: Path) -> None:
+        if self.backups is not None:
+            raise ValueError("Ежедневное копирование уже запущено")
+
+        def create(target: Path) -> bool:
+            with self.lock:
+                if not self._profile_ready() or not Path(self.db_path).is_file():
+                    return False
+                result = export_workspace_backup(self.db_path, target, profile_path=self.profile_path)
+                return "candidate_profile.json" in result["files"]
+
+        self.backups = DailyBackups(directory, create)
+        self.backups.start()
 
     def _build_pipeline(self, repo: SQLiteStateRepository, *, demo: bool = False, local_only: bool = False) -> ApplicationPipeline:
         policy = self.policy
@@ -2469,6 +2485,11 @@ def _make_handler(
                     "text/html; charset=utf-8",
                     {"Content-Security-Policy": "default-src 'none'; base-uri 'none'"},
                 )
+                return
+            if path == "/api/backup/status":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(200, runtime.backups.status() if runtime.backups else {"state": "disabled"})
                 return
             if path == "/api/inbox/status":
                 if not self._check_origin() or not self._check_auth():
@@ -3201,6 +3222,7 @@ def serve_web_dashboard(
     llm_mode: str = "auto",
     open_browser: bool = False,
     inbox_dir: Path | None = None,
+    daily_backup_dir: Path | None = None,
 ) -> None:
     server, runtime = create_web_dashboard_server(
         policy=policy,
@@ -3227,12 +3249,16 @@ def serve_web_dashboard(
     try:
         if inbox_dir is not None:
             runtime.start_inbox(inbox_dir)
+        if daily_backup_dir is not None:
+            runtime.start_daily_backups(daily_backup_dir)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         if runtime.inbox is not None:
             runtime.inbox.stop()
+        if runtime.backups is not None:
+            runtime.backups.stop()
         runtime.autopilot.stop()
         server.server_close()
 

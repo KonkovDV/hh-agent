@@ -7,6 +7,7 @@ import http.client
 import json
 import subprocess
 import sys
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,7 @@ def _antigravity(config: Path, url: str, env_file: Path) -> dict[str, Any]:
     return check_codex.check_bridge(url, env_file, expected)
 
 
-def diagnose(port: int, client: str, env_file: Path) -> dict[str, Any]:
+def diagnose(port: int, client: str, env_file: Path, *, require_backup: bool = False) -> dict[str, Any]:
     """Never include raw server responses, exception messages, local paths or environment in the report."""
     result: dict[str, Any] = {"ok": False, "source_version": __version__, "dashboard": "unavailable"}
     try:
@@ -93,7 +94,21 @@ def diagnose(port: int, client: str, env_file: Path) -> dict[str, Any]:
         return result
 
     url = f"http://127.0.0.1:{port}/mcp"
-    result["ok"] = result["manual_submission"]
+    try:
+        backup = _get(port, "/api/backup/status", token)
+        state = backup["state"]
+        if state not in ("starting", "checking", "waiting_for_workspace", "verified", "retrying", "disabled"):
+            raise ValueError("state")
+        day = backup.get("verified_day_utc")
+        if day is not None or state == "verified":
+            day = date.fromisoformat(day).isoformat()
+        result["daily_backup"] = {"state": state, "verified_day_utc": day}
+    except _ERRORS:
+        state = "unavailable"
+        result["daily_backup"] = {"state": state}
+    result["ok"] = result["manual_submission"] and state not in ("retrying", "unavailable")
+    if require_backup and (state != "verified" or day != datetime.now(UTC).date().isoformat()):
+        result["ok"] = False
     for name in (("codex", "antigravity") if client == "all" else (client,)):
         try:
             if name == "codex":
@@ -114,10 +129,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--client", choices=("all", "codex", "antigravity"), default="all")
+    parser.add_argument("--require-backup", action="store_true", help="Require a verified daily backup")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
-    result = diagnose(args.port, args.client, ROOT / ".env")
+    result = diagnose(args.port, args.client, ROOT / ".env", require_backup=args.require_backup)
     print(json.dumps(result, indent=2))
     return 0 if result["ok"] else 1
 
