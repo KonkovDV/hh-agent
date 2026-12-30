@@ -26,7 +26,7 @@ from hh_agent.domain.models import (
     Verdict,
     utc_now,
 )
-from hh_agent.domain.salary_tax import normalize_salary_to_rub
+from hh_agent.domain.salary_tax import whole_net_rub
 from hh_agent.safety.jcs_merkle import canonicalize_jcs
 from hh_agent.safety.mandate_outbox import (
     SUPPORTED_CLOUD_AGENT_PLATFORMS,
@@ -245,6 +245,11 @@ def inquiry_from_dict(raw: Mapping[str, Any]) -> A2AVacancyInquiry:
     skills = tuple(str(s) for s in skills_raw if str(s).strip()) if isinstance(skills_raw, Sequence) and not isinstance(skills_raw, str) else ()
     sal_from = raw.get("salary_from")
     sal_to = raw.get("salary_to")
+    gross = raw.get("gross", True)
+    if type(gross) is not bool:
+        raise ValueError("gross должен быть логическим значением")
+    if any(x is not None and (type(x) is not int or x <= 0) for x in (sal_from, sal_to)):
+        raise ValueError("Границы зарплаты должны быть положительными целыми числами")
     return A2AVacancyInquiry(
         inquiry_id=str(raw.get("inquiry_id") or raw.get("vacancy_id") or ""),
         employer_id=str(raw.get("employer_id") or "emp_a2a_01"),
@@ -255,10 +260,10 @@ def inquiry_from_dict(raw: Mapping[str, Any]) -> A2AVacancyInquiry:
         area=str(raw.get("area") or "Москва"),
         challenge_nonce=str(raw.get("challenge_nonce") or ""),
         key_skills=skills,
-        salary_from=int(sal_from) if sal_from is not None else None,
-        salary_to=int(sal_to) if sal_to is not None else None,
-        currency=str(raw.get("currency") or "RUR"),
-        gross=bool(raw.get("gross", True)),
+        salary_from=sal_from,
+        salary_to=sal_to,
+        currency=str(raw.get("currency", "RUR")),
+        gross=gross,
         has_mandatory_test=bool(raw.get("has_mandatory_test", raw.get("has_test", False))),
         external_form_url=str(raw["external_form_url"]) if raw.get("external_form_url") else None,
         employer_trusted=bool(raw["employer_trusted"]) if raw.get("employer_trusted") is not None else None,
@@ -301,14 +306,21 @@ def evaluate_a2a_inquiry(
 
     # Проверяем мультивалютную/НДФЛ зарплату до раскрытия любых доказательств
     if vacancy.salary is not None and eff_policy.min_salary_rub > 0:
-        sal_norm = normalize_salary_to_rub(
-            vacancy.salary.from_amount,
-            vacancy.salary.to_amount,
-            vacancy.salary.currency,
-            gross=vacancy.salary.gross,
-        )
-        upper_net = sal_norm.get("rub_net_to") or sal_norm.get("rub_net_from")
-        if isinstance(upper_net, int) and upper_net < eff_policy.min_salary_rub:
+        sal = vacancy.salary
+        upper_net = whole_net_rub(sal.to_amount, sal.currency, gross=sal.gross)
+        lower_net = whole_net_rub(sal.from_amount, sal.currency, gross=sal.gross)
+        if (
+            (sal.to_amount is not None and upper_net is None)
+            or (sal.from_amount is not None and lower_net is None)
+            or (sal.from_amount is not None and sal.to_amount is not None and sal.from_amount > sal.to_amount)
+            or (upper_net is None and lower_net is not None and lower_net < eff_policy.min_salary_rub)
+        ):
+            return _finalize_presentation(
+                inquiry=inquiry, agent_urn=agent_urn, decision=A2ADecision.PAUSED_CANDIDATE_ACTION,
+                reason_code="SALARY_NEEDS_REVIEW", slot_role="", score=None, proofs=(),
+                vc_count=0, flag_codes=flag_codes, escalation="Уточните валюту и границы зарплаты.",
+            )
+        if upper_net is not None and upper_net < eff_policy.min_salary_rub:
             return _finalize_presentation(
                 inquiry=inquiry,
                 agent_urn=agent_urn,
@@ -538,14 +550,11 @@ def release_a2a_contacts_with_consent(
     if commitment.intent != "INTERVIEW_INVITE":
         raise MandateError("A2A_INTENT_REQUIRED", "Требуется подтверждённое приглашение INTERVIEW_INVITE")
 
-    sal_norm = normalize_salary_to_rub(
-        commitment.committed_gross_amount,
-        commitment.committed_gross_amount,
-        commitment.currency,
-        gross=commitment.gross,
-    )
-    committed_net = sal_norm.get("rub_net_from")
-    if not isinstance(committed_net, int) or committed_net < policy.min_salary_rub:
+    # An offline exchange-rate estimate is insufficient to release contacts.
+    if not isinstance(commitment.currency, str) or commitment.currency.strip().upper() not in {"RUR", "RUB"}:
+        raise MandateError("A2A_RUB_COMMITMENT_REQUIRED", "Для передачи контактов нужна сумма в рублях")
+    committed_net = whole_net_rub(commitment.committed_gross_amount, commitment.currency, gross=commitment.gross)
+    if committed_net is None or committed_net < policy.min_salary_rub:
         raise MandateError("A2A_COMMITMENT_BELOW_NET_FLOOR", "Предложенная сумма ниже нетто-порога кандидата")
 
     channels = sorted(set(allowed_channels) & _ALLOWED_CONTACT_CHANNELS)
@@ -696,11 +705,7 @@ def build_cloud_agent_profile(
 
 
 class A2ASalaryProbeGuard:
-    """Защита от бинарного зондирования зарплатного дна кандидата ботом работодателя.
-
-    После `max_failed_probes` отказов по бюджету для одного `employer_id` блокирует
-    дальнейшие запросы без раскрытия расстояния до реального минимума `min_salary_rub`.
-    """
+    """Лимит отказов на один employer_id в пределах времени жизни этого экземпляра."""
 
     def __init__(self, *, max_failed_probes: int = 2) -> None:
         if max_failed_probes < 1:
@@ -732,66 +737,51 @@ def evaluate_bilateral_zopa(
     probe_guard: A2ASalaryProbeGuard | None = None,
     employer_id: str = "",
 ) -> dict[str, Any]:
-    """Двусторонний расчёт ZOPA и симметричного решения торга Нэша без утечки зарплатного дна.
-
-    Максимизирует произведение излишков `(S - C_min) * (E_max - S)` на допустимом отрезке
-    `[max(C_min, E_min), E_max]` в чистых рублях после 5-ступенчатого НДФЛ 13–22%.
-    При пустом пересечении возвращает `zopaExists=False` без раскрытия `candidate_min_net_rub`.
-    """
-    if probe_guard is not None and employer_id and probe_guard.is_locked(employer_id):
+    """Локальная оценка в целых рублях. По сумме сделки можно судить о минимуме кандидата."""
+    def no_settlement(status: str, exists: bool | None = None) -> dict[str, Any]:
         return {
-            "status": "A2A_SALARY_ORACLE_LOCKED",
-            "zopaExists": False,
+            "status": status,
+            "zopaExists": exists,
             "settlementNetRub": None,
             "candidateFloorDisclosed": False,
-        }
-
-    if employer_from_amount is None and employer_to_amount is None:
-        return {
-            "status": "EMPLOYER_RANGE_UNSPECIFIED",
-            "zopaExists": None,
-            "settlementNetRub": None,
-            "candidateFloorDisclosed": False,
-        }
-
-    lo_raw = employer_from_amount if employer_from_amount is not None else employer_to_amount
-    hi_raw = employer_to_amount if employer_to_amount is not None else employer_from_amount
-    norm = normalize_salary_to_rub(lo_raw, hi_raw, currency, gross=gross)
-    e_min_net = norm.get("rub_net_from")
-    e_max_net = norm.get("rub_net_to") or e_min_net
-    if not isinstance(e_min_net, int) or not isinstance(e_max_net, int) or e_max_net < e_min_net:
-        return {
-            "status": "UNSUPPORTED_OR_INVALID_RANGE",
-            "zopaExists": False,
-            "settlementNetRub": None,
-            "candidateFloorDisclosed": False,
-        }
-
-    c_min = max(0, int(candidate_min_net_rub))
-    if e_max_net < c_min:
-        locked = probe_guard.record_outcome(employer_id, zopa_exists=False) if probe_guard else False
-        return {
-            "status": "A2A_SALARY_ORACLE_LOCKED" if locked else "NO_ZOPA_BELOW_CANDIDATE_FLOOR",
-            "zopaExists": False,
-            "settlementNetRub": None,
-            "candidateFloorDisclosed": False,
+            "localOnly": True,
         }
 
     if probe_guard is not None:
-        probe_guard.record_outcome(employer_id, zopa_exists=True)
+        if not employer_id.strip():
+            return no_settlement("EMPLOYER_ID_REQUIRED")
+        if probe_guard.is_locked(employer_id):
+            return no_settlement("A2A_SALARY_ORACLE_LOCKED")
 
-    lower_bound = max(c_min, e_min_net)
-    upper_bound = e_max_net
-    unconstrained_nash = (c_min + upper_bound) / 2.0
-    clipped = min(float(upper_bound), max(float(lower_bound), unconstrained_nash))
-    settlement = int(round(clipped / 100.0) * 100)
+    if type(candidate_min_net_rub) is not int or candidate_min_net_rub < 0:
+        return no_settlement("INVALID_CANDIDATE_FLOOR")
+    if employer_from_amount is None and employer_to_amount is None:
+        return no_settlement("EMPLOYER_RANGE_UNSPECIFIED")
+    if employer_from_amount is None or employer_to_amount is None:
+        return no_settlement("EMPLOYER_RANGE_INCOMPLETE")
+
+    low = whole_net_rub(employer_from_amount, currency, gross=gross)
+    high = whole_net_rub(employer_to_amount, currency, gross=gross)
+    if low is None or high is None or low <= 0 or employer_from_amount > employer_to_amount:
+        return no_settlement("UNSUPPORTED_OR_INVALID_RANGE")
+
+    if high < candidate_min_net_rub:
+        if probe_guard and probe_guard.record_outcome(employer_id, zopa_exists=False):
+            return no_settlement("A2A_SALARY_ORACLE_LOCKED")
+        return no_settlement("NO_ZOPA_BELOW_CANDIDATE_FLOOR", False)
+
+    # The product (s - minimum) * (high - s) peaks at the midpoint.
+    # Of two equal integer optima, choose the one favourable to the candidate.
+    midpoint = (candidate_min_net_rub + high + 1) // 2
     return {
         "status": "ZOPA_NASH_SETTLED",
         "zopaExists": True,
-        "settlementNetRub": settlement,
-        "employerBandNetRub": [e_min_net, e_max_net],
-        "candidateProtectedByEmployerFloor": e_min_net > c_min,
+        "settlementNetRub": max(low, midpoint),
+        "employerBandNetRub": [low, high],
+        "candidateProtectedByEmployerFloor": low > midpoint,
         "candidateFloorDisclosed": False,
+        "isFxEstimate": currency.strip().upper() not in {"RUB", "RUR"},
+        "localOnly": True,
     }
 
 

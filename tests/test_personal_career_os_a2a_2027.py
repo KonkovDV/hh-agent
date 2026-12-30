@@ -18,6 +18,7 @@ from hh_agent.application.a2a_protocol import (
     build_cloud_agent_profile,
     evaluate_a2a_inquiry,
     evaluate_bilateral_zopa,
+    inquiry_from_dict,
     release_a2a_contacts_with_consent,
 )
 from hh_agent.application.career_os import (
@@ -25,6 +26,7 @@ from hh_agent.application.career_os import (
     compute_spence_signal_index,
     evaluate_personal_career_os,
 )
+from hh_agent.application.filters import Tier0Filter
 from hh_agent.domain.errors import MandateError
 from hh_agent.domain.models import ApplicationPolicy, VerificationLevel
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_json, vacancy_from_dict
@@ -325,6 +327,8 @@ def test_bilateral_a2a_handshake_zero_pii_and_mutual_consent_contact_escrow() ->
     assert pres.contacts_withheld is True
     assert pres.verified_credentials_used >= 1
     pres_json = json.dumps(pres.to_dict(), ensure_ascii=False)
+    for private_field in ("settlementNetRub", "employerBandNetRub", "min_salary_rub", "candidate_min_net_rub"):
+        assert private_field not in pres_json
     for pii in (profile.full_name, profile.email, profile.phone, profile.telegram):
         assert pii not in pres_json
 
@@ -386,6 +390,20 @@ def test_bilateral_a2a_handshake_zero_pii_and_mutual_consent_contact_escrow() ->
         draft_revision=pres.presentation_digest_sha256,
         now=FIXED_NOW,
     )
+    for amount, gross, currency, reason in (
+        (179_999, False, "RUR", "A2A_COMMITMENT_BELOW_NET_FLOOR"),
+        (207_058, True, "RUB", "A2A_COMMITMENT_BELOW_NET_FLOOR"),
+        (8_000, False, "USD", "A2A_RUB_COMMITMENT_REQUIRED"),
+    ):
+        below = dataclasses.replace(commitment, committed_gross_amount=amount, gross=gross, currency=currency)
+        with pytest.raises(MandateError) as rejected:
+            release_a2a_contacts_with_consent(
+                pres, below, profile, policy=policy, authority=auth, consume_nonce=consume,
+                approval_mandate=explicit_mandate, allowed_channels=("email",), now=FIXED_NOW,
+            )
+        assert rejected.value.code == reason
+        assert not used_nonces
+    commitment = dataclasses.replace(commitment, committed_gross_amount=180_000, gross=False)
     receipt = release_a2a_contacts_with_consent(
         pres,
         commitment,
@@ -489,6 +507,66 @@ def test_personal_career_os_modes_cloud_profiles_morning_brief_and_cli(
     out_a2a = json.loads(capsys.readouterr().out)
     assert out_a2a["inquiry_id"] == "cli_inq_01"
     assert out_a2a["contacts_withheld"] is True
+
+
+def test_salary_decisions_use_whole_rubles_before_display_rounding() -> None:
+    profile = load_candidate_profile("data/fixtures/candidate_profile.example.json")
+    query = A2AVacancyInquiry(
+        inquiry_id="salary", employer_id="lab", employer_name="Lab", role_title="Python Developer",
+        description="Python, PostgreSQL", work_format="remote", area="Москва",
+        challenge_nonce="salary_comparison_nonce", salary_from=160_000, salary_to=207_058, gross=True,
+    )
+    for cap, floor, passed in ((207_058, 180_000, False), (207_059, 180_000, True), (207_061, 180_001, True)):
+        policy = ApplicationPolicy(min_salary_rub=floor)
+        inquiry = dataclasses.replace(query, salary_to=cap)
+        assert Tier0Filter(policy).evaluate(inquiry.to_vacancy(now=FIXED_NOW), profile).passed is passed
+        report = evaluate_a2a_inquiry(inquiry, profile, policy=policy, now=FIXED_NOW)
+        assert (report.reason_code == "NET_SALARY_BELOW_FLOOR") is not passed
+    for lo, hi in ((170_000, None), (300_000, 250_000)):
+        report = evaluate_a2a_inquiry(
+            dataclasses.replace(query, salary_from=lo, salary_to=hi), profile,
+            policy=ApplicationPolicy(min_salary_rub=180_000), now=FIXED_NOW,
+        )
+        assert report.decision is A2ADecision.PAUSED_CANDIDATE_ACTION
+        assert report.contacts_withheld and not report.requirement_proofs
+    for malformed in ({"salary_to": True}, {"gross": "false"}, {"salary_from": 0}, {"salary_to": 150_000.9}):
+        with pytest.raises(ValueError):
+            inquiry_from_dict(malformed)
+
+
+def test_integer_nash_matches_exhaustive_search_on_short_bands() -> None:
+    for floor in range(199_998, 200_024):
+        for lo in range(200_001, 200_009):
+            for hi in (lo, lo + 1, lo + 12, 200_049):
+                result = evaluate_bilateral_zopa(
+                    candidate_min_net_rub=floor, employer_from_amount=lo, employer_to_amount=hi, gross=False,
+                )
+                feasible = range(max(lo, floor), hi + 1)
+                optimum = max(feasible, key=lambda s: ((s - floor) * (hi - s), s), default=None)
+                assert result["settlementNetRub"] == optimum
+                assert result["zopaExists"] is bool(feasible)
+                assert result["localOnly"]
+
+
+def test_incomplete_salary_information_cannot_settle_or_exhaust_probes() -> None:
+    guard = A2ASalaryProbeGuard(max_failed_probes=1)
+    for lo, hi in ((None, None), (None, 90_000), (90_000, None), (90_002, 90_001), (0, 90_000)):
+        result = evaluate_bilateral_zopa(
+            candidate_min_net_rub=180_000, employer_from_amount=lo, employer_to_amount=hi,
+            gross=False, probe_guard=guard, employer_id="lab",
+        )
+        assert result["zopaExists"] is None and result["settlementNetRub"] is None
+    assert not guard.is_locked("lab")
+    anonymous = evaluate_bilateral_zopa(
+        candidate_min_net_rub=180_000, employer_from_amount=200_000, employer_to_amount=300_000,
+        probe_guard=guard, employer_id="  ",
+    )
+    assert anonymous["status"] == "EMPLOYER_ID_REQUIRED"
+    foreign = evaluate_bilateral_zopa(
+        candidate_min_net_rub=180_000, employer_from_amount=1_000_000, employer_to_amount=1_100_000,
+        currency="KZT", gross=False,
+    )
+    assert foreign["isFxEstimate"] and foreign["employerBandNetRub"] == [190_000, 209_000]
 
 
 def test_spence_signal_index_and_bilateral_nash_zopa_anti_probing() -> None:
