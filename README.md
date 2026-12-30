@@ -157,7 +157,10 @@ hh-agent a2a-handshake --morning-brief
 hh-agent cloud-agent-config --platform claude-duet
 hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env
 hh-agent backup --db outputs/demo.db --profile data/fixtures/candidate_profile.example.json --out outputs/demo_backup.zip
+hh-agent verify-backup --file outputs/demo_backup.zip
 ```
+
+При создании копии программа проверяет её временным восстановлением. Для [восстановления из ZIP](docs/operations.md) выберите новые пути к базе и профилю. Архив содержит личные данные, храните его отдельно от публичных файлов.
 
 ## Что можно проверить
 
