@@ -235,7 +235,7 @@ def test_mcp_http_spec_2025_11_25_405_session_404_and_no_batches(tmp_path: Path)
                 body=b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}',
             )
             assert st_init == 200
-            assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.13.0"
+            assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.14.0"
             sid = hdrs_init["mcp-session-id"]
 
             st_missing_after_init, _, body_missing_after_init = _raw_http(

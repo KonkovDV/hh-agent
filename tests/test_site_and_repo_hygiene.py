@@ -165,3 +165,20 @@ def test_release_rejects_missing_duplicate_or_unsafe_entries() -> None:
     for name in ("hh_agent/py.typed", "core.db", ".env", "config.local.toml", "../outside", "C:/outside", "/outside"):
         with pytest.raises(ValueError):
             verifier.check_names([*verifier.REQUIRED, name], "")
+
+
+def test_evidence_tag_sync_and_mcp_bridge_prefer_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hh_agent.infrastructure.mcp_client import read_mcp_token
+
+    lint_claims = _load_script("lint_claims")
+    ev = tmp_path / "evidence-summary.json"
+    ev.write_text(json.dumps({"version": "0.0.1", "source_revision": "0" * 40}), encoding="utf-8")
+    errors = lint_claims.check_evidence_tag_sync(ev, "v1.13.0")
+    assert len(errors) == 2
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("HH_AGENT_MCP_TOKEN=from_file\n", encoding="utf-8")
+    monkeypatch.setenv("HH_AGENT_MCP_TOKEN", "from_env")
+    assert read_mcp_token(env_file, prefer_env=False) == "from_file"
+    assert read_mcp_token(env_file, prefer_env=True) == "from_env"
+

@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
-SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "hh_agent"
+ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = ROOT / "src" / "hh_agent"
 _BANNED_CALLS = frozenset({"eval", "exec"})
+_BANNED_IMPORTS = frozenset(
+    {
+        "subprocess",
+        "playwright",
+        "selenium",
+        "2captcha",
+        "twocaptcha",
+        "cloudscraper",
+        "undetected_chromedriver",
+    }
+)
 
 
 def _imports_in_file(path: Path) -> set[str]:
@@ -32,11 +45,11 @@ def test_no_shell_or_eval_calls_in_source_ast() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    top = alias.name.split(".", 1)[0]
-                    assert top != "subprocess", f"Запрещённый импорт subprocess в {rel}"
+                    top = alias.name.split(".", 1)[0].lower()
+                    assert top not in _BANNED_IMPORTS, f"Запрещённый импорт {top} в {rel}"
             elif isinstance(node, ast.ImportFrom) and node.module:
-                top = node.module.split(".", 1)[0]
-                assert top != "subprocess", f"Запрещённый импорт subprocess в {rel}"
+                top = node.module.split(".", 1)[0].lower()
+                assert top not in _BANNED_IMPORTS, f"Запрещённый импорт {top} в {rel}"
             elif isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Name) and node.func.id in _BANNED_CALLS:
                     raise AssertionError(f"Запрещённый вызов {node.func.id}() в {rel}:{node.lineno}")
@@ -85,3 +98,25 @@ def test_hexagonal_layer_boundaries() -> None:
             assert not mod.startswith("hh_agent.interfaces"), (
                 f"Нарушение границы infrastructure в {path.name}: импорт {mod}"
             )
+
+
+def test_all_fixtures_are_fictitious() -> None:
+    """Проверяет ВСЕ data/fixtures/*.json на отсутствие реальных брендов и организаций."""
+    fixtures = sorted((ROOT / "data" / "fixtures").glob("*.json"))
+    assert len(fixtures) >= 5
+    forbidden = (
+        "фмба",
+        "цсп",
+        "fmba",
+        "emp_csp",
+        "сбер",
+        "яндекс",
+        "ozon",
+        "т-банк",
+        "тинькофф",
+        "авито",
+    )
+    for fx in fixtures:
+        low = json.dumps(json.loads(fx.read_text(encoding="utf-8")), ensure_ascii=False).casefold()
+        for token in forbidden:
+            assert token not in low, f"{fx.name}: найдена запрещённая подстрока {token!r}"

@@ -8,6 +8,15 @@
 		-Server
 	}
 
+	request_body {
+		max_size 16MB
+	}
+
+	# Защита Bearer-токена на /mcp и /api от брутфорса:
+	# стоковый образ caddy:2.9-alpine не включает внешний плагин caddy-ratelimit.
+	# Для продакшен-VPS ограничьте частоту запросов к /mcp и /api на уровне nginx/haproxy
+	# (limit_req zone=api burst=20 nodelay) или пересоберите Caddy с github.com/mholt/caddy-ratelimit.
+
 	reverse_proxy hh-agent-web:8787 {
 		header_up Host {host}
 		header_up X-Forwarded-Proto {scheme}

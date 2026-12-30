@@ -52,19 +52,21 @@ class StreamableHTTPBridge:
         env_file: Path | None = None,
         *,
         token_env: str = "HH_AGENT_MCP_TOKEN",
+        prefer_env: bool = False,
     ) -> None:
         cleaned_url = mcp_url.strip() or DEFAULT_MCP_URL
         self.mcp_url = validate_mcp_url(cleaned_url)
         self._opener = mcp_opener()
         self.env_file = env_file
         self.token_env = token_env
-        self.token = read_mcp_token(env_file, token_env=token_env)
+        self.prefer_env = prefer_env
+        self.token = read_mcp_token(env_file, token_env=token_env, prefer_env=prefer_env)
         self.session_id: str | None = None
         self.saved_init: dict[str, Any] | None = None
         self.protocol_version = DEFAULT_PROTOCOL_VERSION
 
     def _reload_token(self) -> None:
-        fresh = read_mcp_token(self.env_file, token_env=self.token_env)
+        fresh = read_mcp_token(self.env_file, token_env=self.token_env, prefer_env=self.prefer_env)
         if fresh:
             self.token = fresh
 
@@ -235,12 +237,18 @@ def serve_stdio_bridge(
     mcp_url: str = DEFAULT_MCP_URL,
     env_file: Path | None = None,
     token_env: str = "HH_AGENT_MCP_TOKEN",
+    prefer_env: bool = False,
     stdin: BinaryIO | None = None,
     stdout: BinaryIO | None = None,
 ) -> int:
     in_stream = stdin or sys.stdin.buffer
     out_stream = stdout or sys.stdout.buffer
-    bridge = StreamableHTTPBridge(mcp_url=mcp_url, env_file=env_file, token_env=token_env)
+    bridge = StreamableHTTPBridge(
+        mcp_url=mcp_url,
+        env_file=env_file,
+        token_env=token_env,
+        prefer_env=prefer_env,
+    )
     try:
         while True:
             try:

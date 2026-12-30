@@ -26,8 +26,21 @@ def validate_mcp_url(url: str) -> str:
     return cleaned_url
 
 
-def read_mcp_token(env_file: Path | None = None, *, token_env: str = "HH_AGENT_MCP_TOKEN") -> str:
-    """Читает Bearer-токен из указанного `.env` файла (если задан и содержит ключ) или из окружения."""
+def read_mcp_token(
+    env_file: Path | None = None,
+    *,
+    token_env: str = "HH_AGENT_MCP_TOKEN",
+    prefer_env: bool = False,
+) -> str:
+    """Читает Bearer-токен из `.env` или окружения.
+
+    По умолчанию приоритет у файла `.env` (`prefer_env=False`). При ротации токена через
+    окружение процесса передайте `prefer_env=True` (`hh-agent mcp-bridge --prefer-env`).
+    """
+    if prefer_env:
+        from_env = os.environ.get(token_env, "").strip()
+        if from_env:
+            return from_env
     if env_file is not None and env_file.is_file():
         for key, val in parse_dotenv_lines(env_file.read_text(encoding="utf-8-sig", errors="ignore")):
             if key == token_env and val:
