@@ -168,3 +168,56 @@ def test_codex_diagnostic_rejects_unexpected_commands_and_tool_filters(tmp_path:
     with pytest.raises(ValueError, match="Фильтр"):
         checker({**config, "disabled_tools": ["score_vacancy"]}, DEFAULT_MCP_URL, env)
     assert not list(tmp_path.iterdir())
+
+
+def test_runtime_checks_both_clients_and_keeps_local_status_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).resolve().parents[1]
+    diagnose = runpy.run_path(str(root / "scripts/check_runtime.py"))["diagnose"]
+    scope = diagnose.__globals__
+    checker = scope["check_codex"]
+    secret = "sample-sensitive-value"
+    config, env = tmp_path / "agents.json", tmp_path / "settings"
+    agents.configure_antigravity(mcp_url=DEFAULT_MCP_URL, env_file=env, config_path=config, workspace_root=root)
+    original = config.read_bytes()
+    data = {
+        "/health": {"server": "hh-agent-web", "status": "ok", "version": scope["__version__"],
+                    "auth_required": True, "read_only_mcp": True, "mcp_enabled": True},
+        "/api/inbox/status": {"state": "watching", "directory": secret},
+        "/api/autopilot/status": {"running": False, "cycle_active": False, "submit_mode": "hitl_review",
+                                  "last_error": secret},
+        "/api/hh/oauth/status": {"oauth_configured": False, "connected": False, "redirect_uri": secret},
+    }
+    monkeypatch.setitem(scope, "_get", lambda port, path, token="": data[path])
+    monkeypatch.setitem(scope, "read_mcp_token", lambda p: secret)
+    monkeypatch.setitem(scope, "default_antigravity_config_path", lambda: config)
+    probe = {"versions_match": True, "sample_parsed": True, "read_only_tools": 24, "resources": 6, "prompts": 4}
+    monkeypatch.setattr(checker, "registration", lambda: {})
+    monkeypatch.setattr(checker, "check", lambda *a: probe)
+    monkeypatch.setattr(checker, "check_bridge", lambda *a: probe)
+    report = diagnose(8787, "all", env)
+    assert report["ok"] and report["codex"]["ok"] and report["antigravity"]["ok"]
+    assert report["inbox_watching"] and not report["hh_token_present"]
+    assert secret not in json.dumps(report) and config.read_bytes() == original
+    config.write_text(json.dumps({"mcpServers": {"hh-agent": {"command": secret}}}), encoding="utf-8")
+    monkeypatch.setattr(checker, "check_bridge", lambda *a: pytest.fail("Unexpected client command"))
+    report = diagnose(8787, "all", env)
+    assert not report["ok"] and not report["antigravity"]["ok"] and report["codex"]["ok"]
+    assert secret not in json.dumps(report)
+    data["/api/autopilot/status"]["submit_mode"] = "unexpected"
+    assert not diagnose(8787, "codex", env)["ok"]
+
+
+def test_runtime_rejects_wrong_server_before_token_and_redacts_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).resolve().parents[1]
+    diagnose = runpy.run_path(str(root / "scripts/check_runtime.py"))["diagnose"]
+    scope = diagnose.__globals__
+    monkeypatch.setitem(scope, "read_mcp_token", lambda p: pytest.fail("Unexpected token read"))
+    monkeypatch.setitem(scope, "_get", lambda *a: {"server": "unrelated", "status": "ok"})
+    assert diagnose(8787, "all", tmp_path)["dashboard"] == "unexpected_server"
+
+    def denied(*args):
+        raise PermissionError("private-text")
+
+    monkeypatch.setitem(scope, "_get", denied)
+    result = diagnose(8787, "all", tmp_path)
+    assert result["dashboard"] == "access_denied" and not result["ok"] and "private-text" not in json.dumps(result)
