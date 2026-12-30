@@ -126,6 +126,7 @@ from hh_agent.safety import (
 from .attestation_export import render_sarif_json
 from .interview_ui import PREP_CSS, PREP_HTML, PREP_JS
 from .mcp_http import (
+    AgentHTTPHandler,
     handle_mcp_http_delete,
     handle_mcp_http_post,
     is_host_allowed,
@@ -2113,10 +2114,7 @@ def _make_handler(
     allowed_hosts: tuple[str, ...],
     mcp_sessions: set[str],
 ) -> type[BaseHTTPRequestHandler]:
-    class _WebHandler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-        timeout = 15.0
-
+    class _WebHandler(AgentHTTPHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             sys.stderr.write(f"[hh-agent-web] {self.address_string()} {format % args}\n")
 

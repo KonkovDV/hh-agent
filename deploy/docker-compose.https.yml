@@ -43,7 +43,9 @@ services:
     restart: unless-stopped
 
   caddy:
-    image: caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0
+    build:
+      context: .
+      dockerfile: Caddy.Dockerfile
     ports:
       - "80:80"
       - "443:443"
@@ -56,6 +58,12 @@ services:
     depends_on:
       hh-agent-web:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     restart: unless-stopped
 
 volumes:

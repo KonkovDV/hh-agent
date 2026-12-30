@@ -31,7 +31,7 @@
 
 1. **За 5 секунд прямо в браузере (без установки и сервера):** откройте `https://konkovdv.github.io/hh-agent/try.html` — политика браузера `connect-src 'none'` запрещает сетевые запросы; локально в вкладке считаются совпадение навыков, прогноз 3 папок ИИ hh.ru, НДФЛ 13–22%, риски и Anti-Slop.
 2. **За 20 секунд на вашем ПК (полная версия: DOCX, SQLite, Автопилот, Antigravity + Codex MCP):** выполните команду из корня репозитория. Для знакомства не нужны аккаунт hh.ru, ключи или языковая модель.
-3. **За 2 минуты свой 24/7 HTTPS-сайт на VPS (Docker + Caddy Auto-TLS):** запустите `bash deploy/deploy-vps.sh your-domain.example` ([инструкция](docs/operations.md#личный-247-https-сервер-vps--caddy)).
+3. **Личный HTTPS-сервер на VPS.** Настройте DNS и запустите `bash deploy/deploy-vps.sh your-domain.example`. При первой сборке Docker компилирует Caddy с ограничением частоты запросов. [Требования и проверка](docs/operations.md#личный-247-https-сервер-vps--caddy).
 
 ```powershell
 # Windows (рабочий режим «из коробки» + автоподключение Antigravity и Codex)

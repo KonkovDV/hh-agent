@@ -27,7 +27,7 @@ See the [7-perspective SOTA 2026–2028 analysis and roadmap (RU)](docs/20_AGI_F
 
 1. **5 seconds in your browser (zero install, zero backend):** open `https://konkovdv.github.io/hh-agent/try.html` — browser CSP `connect-src 'none'` enforces strict local execution inside the tab (skills graph, hh.ru 3-folder prediction, progressive 13–22% tax, red flags, and Anti-Slop).
 2. **20 seconds locally (full Career OS: DOCX, SQLite, Autopilot, Antigravity & Codex MCP):** run one command from the repository root (no account, API access, or LLM key needed for demo).
-3. **2 minutes personal 24/7 HTTPS server (Docker + Caddy Auto-TLS):** run `bash deploy/deploy-vps.sh your-domain.example` ([deployment guide](docs/operations.md)).
+3. **Personal HTTPS server on a VPS.** Set up DNS and run `bash deploy/deploy-vps.sh your-domain.example`. The first Docker build compiles Caddy with rate limiting. [Deployment guide](docs/operations.md#личный-247-https-сервер-vps--caddy).
 
 ```powershell
 # Windows (out-of-the-box workspace + 1-click Antigravity & Codex MCP setup)
