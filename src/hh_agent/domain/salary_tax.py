@@ -2,12 +2,13 @@
 
 Перенесено из `KonkovDV/fsp-talent` (`backend/app/services/salary_net.py`):
 13% до 2.4 млн, 15% до 5 млн, 18% до 20 млн, 20% до 50 млн, 22% свыше 50 млн руб./год.
-Округление ежемесячной суммы на руки — до 100 рублей.
+Для показа округляем до 100 рублей. Для сравнения с порогом берём полные рубли.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import Any
 
 DEFAULT_FX_TO_RUB: dict[str, float] = {
@@ -45,11 +46,28 @@ def annual_tax(income: int) -> int:
     return tax
 
 
+def _annual_net(gross_monthly: int) -> int:
+    annual = gross_monthly * 12
+    return annual - annual_tax(annual)
+
+
+def whole_net_rub(amount: int | None, currency: str, *, gross: bool) -> int | None:
+    """Полные рубли за месяц по модели проекта. Для валюты это оценка по фиксированному курсу."""
+    if type(amount) is not int or amount <= 0 or type(gross) is not bool or not isinstance(currency, str):
+        return None
+    code = currency.strip().upper()
+    if code not in {"RUB", "RUR"}:
+        rate = DEFAULT_FX_TO_RUB.get(code)
+        if rate is None:
+            return None
+        amount = int(amount * Fraction(str(rate)))
+    return _annual_net(amount) // 12 if gross else amount
+
+
 def net_monthly(gross_monthly: int) -> int:
     if gross_monthly <= 0:
         return 0
-    annual = gross_monthly * 12
-    monthly = (annual - annual_tax(annual)) / 12
+    monthly = _annual_net(gross_monthly) / 12
     return int(round(monthly / 100) * 100)
 
 

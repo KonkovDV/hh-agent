@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from hh_agent.domain.models import ApplicationPolicy, ApplicationState, CandidateProfile, Vacancy
+from hh_agent.domain.salary_tax import whole_net_rub
 from hh_agent.safety.prompt_guard import validate_safe_regex
 
 
@@ -61,9 +62,11 @@ class Tier0Filter:
 
         # Проверка зарплатной вилки (конвертация gross -> net для RUR/RUB)
         if self.policy.min_salary_rub > 0 and vacancy.salary is not None:
-            currency = vacancy.salary.currency.upper()
+            currency = vacancy.salary.currency.strip().upper()
             if currency in {"RUR", "RUB"}:
-                net_to = vacancy.salary.net_to()
+                net_to = whole_net_rub(vacancy.salary.to_amount, currency, gross=vacancy.salary.gross)
+                if vacancy.salary.to_amount is not None and net_to is None:
+                    return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "SALARY_NEEDS_REVIEW")
                 if net_to is not None and net_to < self.policy.min_salary_rub:
                     return Tier0Decision(
                         False,
