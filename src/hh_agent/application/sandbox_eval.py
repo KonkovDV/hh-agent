@@ -56,6 +56,20 @@ class SandboxConfig:
 
 
 @dataclass(frozen=True)
+class _Candidate:
+    item: SandboxItem
+    tier1: float
+    judge: float | None
+    criteria: int
+
+    def score(self, config: SandboxConfig, threshold: int) -> float:
+        if self.judge is None or not config.reorder_by_requirements or self.criteria < threshold:
+            return self.tier1
+        w = config.tier1_blend_weight
+        return round(w * self.tier1 + (1.0 - w) * self.judge, 6) if w else self.judge
+
+
+@dataclass(frozen=True)
 class SandboxMetrics:
     config_name: str
     k: int
@@ -70,6 +84,13 @@ class SandboxMetrics:
     per_item_gains: tuple[float, ...] = ()
     tie_averaged_ndcg: float = 0.0
     ranked_count: int = 0
+
+
+@dataclass(frozen=True)
+class ThresholdMeasurement:
+    min_criteria: int
+    eligible: int
+    metrics: SandboxMetrics
 
 
 @dataclass(frozen=True)
@@ -153,6 +174,32 @@ class SandboxEvaluator:
         k: int = 5,
         now: datetime | None = None,
     ) -> SandboxMetrics:
+        candidates, calls = self._prepare(config, items, profile, k, now)
+        return self._rank(config, items, candidates, calls, k, config.min_criteria_for_reorder)
+
+    def sweep_criteria(
+        self, config: SandboxConfig, items: list[SandboxItem], profile: CandidateProfile,
+        k: int = 5, now: datetime | None = None,
+    ) -> tuple[ThresholdMeasurement, ...]:
+        """Replay every distinct threshold on one frozen set of assessments, without tuning the policy."""
+        if not config.use_mirror_judge or not config.reorder_by_requirements:
+            raise ValueError("A threshold sweep requires requirement-based reordering")
+        candidates, calls = self._prepare(config, items, profile, k, now)
+        # For a row with c criteria the ordering rule switches only at c + 1.
+        thresholds = {0, 3, 5, 7, config.min_criteria_for_reorder}
+        thresholds.update(c.criteria + 1 for c in candidates)
+        return tuple(
+            ThresholdMeasurement(
+                threshold, sum(c.criteria >= threshold for c in candidates),
+                self._rank(config, items, candidates, calls, k, threshold),
+            )
+            for threshold in sorted(thresholds)
+        )
+
+    def _prepare(
+        self, config: SandboxConfig, items: list[SandboxItem], profile: CandidateProfile,
+        k: int, now: datetime | None,
+    ) -> tuple[list[_Candidate], int]:
         if k <= 0:
             raise ValueError("k must be positive")
         if len({item.vacancy.vacancy_id for item in items}) != len(items):
@@ -166,8 +213,7 @@ class SandboxEvaluator:
         judge = MirrorHHJudge(self.llm_factory(), config.policy)
 
         llm_calls = 0
-        scored_items: list[tuple[float, SandboxItem]] = []
-        pred_map: dict[str, float] = {}
+        candidates: list[_Candidate] = []
 
         for item in items:
             t0 = tier0.evaluate(item.vacancy, profile, now=ref_now)
@@ -184,21 +230,18 @@ class SandboxEvaluator:
                 report = judge.evaluate(item.vacancy, slot, profile)
                 if report.deterministic_score is None or report.cutoff_failed or (config.apply_queue_threshold and report.bucket == FitBucket.SKIP):
                     continue
-                if config.reorder_by_requirements and len(report.evaluations) >= config.min_criteria_for_reorder:
-                    w = config.tier1_blend_weight
-                    pred_score = (
-                        round(w * t1.score + (1.0 - w) * report.deterministic_score, 6)
-                        if w > 0.0
-                        else report.deterministic_score
-                    )
-                else:
-                    pred_score = t1.score
+                candidates.append(_Candidate(item, t1.score, report.deterministic_score, len(report.evaluations)))
             else:
-                pred_score = t1.score
+                candidates.append(_Candidate(item, t1.score, None, 0))
+        return candidates, llm_calls
 
-            scored_items.append((pred_score, item))
-            pred_map[item.vacancy.vacancy_id] = pred_score
-
+    @staticmethod
+    def _rank(
+        config: SandboxConfig, items: list[SandboxItem], candidates: list[_Candidate],
+        llm_calls: int, k: int, threshold: int,
+    ) -> SandboxMetrics:
+        scored_items = [(c.score(config, threshold), c.item) for c in candidates]
+        pred_map = {item.vacancy.vacancy_id: score for score, item in scored_items}
         scored_items.sort(key=lambda pair: pair[0], reverse=True)
         top_k = scored_items[:k]
 

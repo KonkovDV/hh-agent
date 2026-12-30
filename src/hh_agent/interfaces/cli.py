@@ -430,6 +430,23 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
     )
 
     evaluator = SandboxEvaluator(llm_factory=LocalHeuristicLLMProvider)
+    if args.sweep_criteria:
+        # The final row keeps all filters and ranks solely by Tier 1.
+        reference_time = ref_now or utc_now()
+        baseline = evaluator.evaluate_config(baseline_cfg, items, profile, k=args.k, now=reference_time)
+        rows = evaluator.sweep_criteria(tuned_cfg, items, profile, k=args.k, now=reference_time)
+
+        def metrics(m: SandboxMetrics) -> dict[str, float]:
+            return {"ranked": m.ranked_count, "ndcg": m.ndcg_at_k, "tie_averaged_ndcg": m.tie_averaged_ndcg,
+                    "precision": m.precision_at_k, "recall": m.recall_at_k}
+
+        print(json.dumps({
+            "k": args.k, "items": len(items), "as_of": reference_time.isoformat(),
+            "baseline": metrics(baseline), "filtered_tier1": metrics(rows[-1].metrics),
+            "assessments": rows[0].metrics.llm_calls,
+            "thresholds": [{"min_criteria": r.min_criteria, "eligible": r.eligible, **metrics(r.metrics)} for r in rows],
+        }, ensure_ascii=False, indent=2))
+        return 0
     cmp = evaluator.compare(baseline_cfg, tuned_cfg, items, profile, k=args.k, now=ref_now)
 
     print(f"=== Оффлайн-песочница hh-agent (K={args.k}, вакансий={len(items)}) ===")
@@ -2093,7 +2110,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_eval.add_argument("--k", type=int, default=5)
     p_eval.add_argument("--min-criteria-for-reorder", type=int, default=0)
-    p_eval.add_argument("--explain", action="store_true", help="Сравнить этапы отбора и влияние равных баллов")
+    output_mode = p_eval.add_mutually_exclusive_group()
+    output_mode.add_argument("--explain", action="store_true", help="Сравнить этапы отбора и влияние равных баллов")
+    output_mode.add_argument("--sweep-criteria", action="store_true",
+                             help="JSON с результатами для всех точек смены порога на одних и тех же оценках")
     p_eval.add_argument("--now", default=FIXTURE_TIME)
     p_eval.set_defaults(func=_cmd_eval_sandbox)
 
