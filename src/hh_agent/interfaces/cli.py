@@ -92,7 +92,7 @@ from hh_agent.domain.models import (
 )
 from hh_agent.infrastructure.agent_connect import connect_all_agents
 from hh_agent.infrastructure.autopilot import AutopilotController
-from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup
+from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup, verify_workspace_backup
 from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource, OfficialHHApiClient
 from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
@@ -1268,8 +1268,15 @@ def _cmd_rollback_profile(args: argparse.Namespace) -> int:
 
 
 def _cmd_backup(args: argparse.Namespace) -> int:
-    result = export_workspace_backup(args.db, args.out, profile_path=args.profile)
+    if args.profile is not None and not Path(args.profile).is_file():
+        raise FileNotFoundError("Указанный профиль для резервной копии не найден")
+    result = export_workspace_backup(args.db, args.out, profile_path=args.profile or LOCAL_PROFILE_PATH)
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_verify_backup(args: argparse.Namespace) -> int:
+    print(json.dumps(verify_workspace_backup(args.file), indent=2))
     return 0
 
 
@@ -2354,11 +2361,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bk = sub.add_parser("backup", help="Создать проверенный WAL-safe ZIP бэкап базы SQLite и профиля")
     p_bk.add_argument("--db", default=DEFAULT_DB_PATH)
-    p_bk.add_argument("--profile", default=LOCAL_PROFILE_PATH)
+    p_bk.add_argument("--profile", help="Профиль JSON, по умолчанию локальный при наличии")
     p_bk.add_argument("--out", default="outputs/hh_agent_backup.zip")
     p_bk.set_defaults(func=_cmd_backup)
 
-    p_rs = sub.add_parser("restore", help="Проверить SHA-256/Merkle и атомарно восстановить базу и профиль из ZIP")
+    p_verify_backup = sub.add_parser("verify-backup", help="Проверить ZIP пробным восстановлением во временную папку")
+    p_verify_backup.add_argument("--file", required=True)
+    p_verify_backup.set_defaults(func=_cmd_verify_backup)
+
+    p_rs = sub.add_parser("restore", help="Проверить ZIP и восстановить базу и профиль в новые файлы")
     p_rs.add_argument("--file", required=True)
     p_rs.add_argument("--db", default=DEFAULT_DB_PATH)
     p_rs.add_argument("--profile", default=LOCAL_PROFILE_PATH)

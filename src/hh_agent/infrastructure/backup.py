@@ -9,6 +9,7 @@ import os
 import sqlite3
 import tempfile
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,6 @@ from hh_agent import __version__
 from hh_agent.domain.errors import SecurityViolationError
 
 from .loaders import load_candidate_profile
-from .runtime_config import save_profile_snapshot
 from .storage_sqlite import SQLiteStateRepository
 
 _ALLOWED_ARCHIVE_FILES: frozenset[str] = frozenset(
@@ -34,10 +34,33 @@ def _hot_copy_sqlite(src_db: Path, dst_db: Path) -> None:
     """WAL-безопасное онлайн-копирование SQLite через встроенный Backup API."""
     dst_db.parent.mkdir(parents=True, exist_ok=True)
     with (
-        contextlib.closing(sqlite3.connect(str(src_db))) as src_conn,
+        contextlib.closing(sqlite3.connect(src_db.resolve().as_uri() + "?mode=ro", uri=True)) as src_conn,
         contextlib.closing(sqlite3.connect(str(dst_db))) as dst_conn,
     ):
         src_conn.backup(dst_conn)
+
+
+def _check_database(db: Path) -> dict[str, Any]:
+    # Inspect the snapshot before opening the repository, which can initialise an empty database.
+    try:
+        with contextlib.closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"vacancies", "applications", "state_events"} <= tables:
+                raise ValueError("В копии отсутствуют обязательные таблицы hh-agent")
+            if conn.execute("PRAGMA quick_check").fetchone() != ("ok",) or conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise ValueError("Не пройдена проверка целостности SQLite")
+        with SQLiteStateRepository(db) as repo:
+            chain_ok, count, _ = repo.verify_audit_chain()
+            consistent, mismatches = repo.verify_state_event_consistency()
+            root, size = repo.get_audit_merkle_root()
+    except sqlite3.Error as exc:
+        raise ValueError("Не удалось прочитать базу резервной копии") from exc
+    if not chain_ok or not consistent:
+        raise ValueError("Состояния откликов и журнал не согласованы")
+    return {
+        "audit_chain_ok": chain_ok, "audit_events": count, "state_event_consistency_ok": consistent,
+        "mismatches": mismatches, "merkle_root_sha256": root, "merkle_tree_size": size,
+    }
 
 
 def export_workspace_backup(
@@ -52,22 +75,21 @@ def export_workspace_backup(
         raise FileNotFoundError(f"База данных не найдена: {src_db}")
 
     out_zip = Path(out_zip_path)
+    reserved = [src_db, *(Path(f"{src_db}{suffix}") for suffix in ("-wal", "-shm", "-journal"))]
+    if profile_path is not None:
+        reserved.append(Path(profile_path))
+    if any(out_zip.resolve() == path.resolve() for path in reserved):
+        raise ValueError("Путь архива совпадает с файлом рабочего пространства")
     out_zip.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="hh-backup-") as tmp:
         tmp_dir = Path(tmp)
         staged_db = tmp_dir / "hh_agent.db"
         _hot_copy_sqlite(src_db, staged_db)
+        if staged_db.stat().st_size > _MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("База превышает допустимый размер копии 64 МиБ")
+        integrity = _check_database(staged_db)
         db_bytes = staged_db.read_bytes()
-
-        with SQLiteStateRepository(staged_db) as repo:
-            chain_ok, chain_cnt, _ = repo.verify_audit_chain()
-            cons_ok, mismatches = repo.verify_state_event_consistency()
-            merkle_hex, tree_size = repo.get_audit_merkle_root()
-        if not chain_ok or not cons_ok:
-            raise ValueError(
-                f"Отказ бэкапа: нарушена целостность БД (audit_chain_ok={chain_ok}, consistency_ok={cons_ok})"
-            )
 
         entries: list[tuple[str, bytes]] = [("hh_agent.db", db_bytes)]
         files_meta: dict[str, dict[str, Any]] = {
@@ -76,8 +98,8 @@ def export_workspace_backup(
 
         if profile_path is not None and Path(profile_path).is_file():
             prof_p = Path(profile_path)
-            # Проверяем валидность профиля перед включением в архив.
-            load_candidate_profile(prof_p)
+            if prof_p.stat().st_size + len(db_bytes) > _MAX_UNCOMPRESSED_BYTES:
+                raise ValueError("Профиль и база превышают допустимый размер копии 64 МиБ")
             prof_bytes = prof_p.read_bytes()
             entries.append(("candidate_profile.json", prof_bytes))
             files_meta["candidate_profile.json"] = {
@@ -90,14 +112,7 @@ def export_workspace_backup(
             "version": __version__,
             "created_at": datetime.now(UTC).isoformat(),
             "files": files_meta,
-            "integrity": {
-                "audit_chain_ok": chain_ok,
-                "audit_events": chain_cnt,
-                "state_event_consistency_ok": cons_ok,
-                "mismatches": mismatches,
-                "merkle_root_sha256": merkle_hex,
-                "merkle_tree_size": tree_size,
-            },
+            "integrity": integrity,
         }
         manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
@@ -114,6 +129,7 @@ def export_workspace_backup(
                         zf.writestr(info, data)
                 stream.flush()
                 os.fsync(stream.fileno())
+            verify_workspace_backup(temporary)
             os.replace(temporary, out_zip)
         except Exception:
             if temporary is not None:
@@ -123,8 +139,72 @@ def export_workspace_backup(
     return {
         "out_zip": str(out_zip.resolve()),
         "files": sorted(files_meta.keys()),
-        "integrity": manifest["integrity"],
+        "integrity": integrity,
+        "restore_verified": True,
     }
+
+
+def _read_payloads(archive: Path) -> tuple[dict[str, bytes], dict[str, Any]]:
+    payloads: dict[str, bytes] = {}
+    total_size = 0
+    try:
+        with zipfile.ZipFile(archive, "r") as zf:
+            for info in zf.infolist():
+                name = info.filename
+                if name not in _ALLOWED_ARCHIVE_FILES or name in payloads or info.orig_filename != name:
+                    raise SecurityViolationError("Недопустимая запись в архиве бэкапа или повтор имени")
+                if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise ValueError("Неподдерживаемый тип записи ZIP")
+                total_size += info.file_size
+                if total_size > _MAX_UNCOMPRESSED_BYTES:
+                    raise SecurityViolationError("Архив бэкапа превышает допустимый размер 64 МиБ")
+                payloads[name] = zf.read(info)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise ValueError("Повреждённый архив резервной копии") from exc
+    if "manifest.json" not in payloads or "hh_agent.db" not in payloads:
+        raise ValueError("В архиве бэкапа отсутствуют обязательные manifest.json или hh_agent.db")
+
+    manifest = json.loads(payloads.pop("manifest.json").decode("utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("format") != "hh-agent-workspace-backup-v1":
+        raise ValueError("Неподдерживаемый формат резервной копии")
+    declared = manifest.get("files")
+    if not isinstance(declared, dict) or set(declared) != payloads.keys():
+        raise SecurityViolationError("Список файлов в manifest.json не совпадает с архивом")
+    for name, data in payloads.items():
+        meta = declared[name]
+        if not isinstance(meta, dict) or _sha256_bytes(data) != meta.get("sha256"):
+            raise SecurityViolationError(f"Контрольная сумма файла {name} не совпадает с manifest.json")
+        if type(meta.get("bytes")) is not int or len(data) != meta["bytes"]:
+            raise SecurityViolationError(f"Размер файла {name} не совпадает с manifest.json")
+    integrity = manifest.get("integrity")
+    if not isinstance(integrity, dict):
+        raise SecurityViolationError("Нет данных о целостности базы в manifest.json")
+    return payloads, integrity
+
+
+def _publish_new(files: dict[Path, bytes]) -> None:
+    """Prepare both writes first. Exclusive links cannot overwrite a concurrently created target."""
+    with contextlib.ExitStack() as cleanup:
+        staged: dict[Path, Path] = {}
+        for target, data in files.items():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(prefix=".restore-", dir=target.parent, delete=False) as stream:
+                temp = Path(stream.name)
+                cleanup.callback(temp.unlink, missing_ok=True)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            staged[target] = temp
+        published: list[Path] = []
+        try:
+            for target, temp in staged.items():
+                os.link(temp, target)
+                published.append(target)
+        except OSError:
+            for target in published:
+                if target.exists() and target.samefile(staged[target]):
+                    target.unlink()
+            raise
 
 
 def restore_workspace_backup(
@@ -133,114 +213,50 @@ def restore_workspace_backup(
     *,
     profile_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Верифицирует SHA-256 и целостность архива, затем атомарно восстанавливает БД и профиль."""
-    archive_path = Path(zip_path)
-    if not archive_path.is_file():
-        raise FileNotFoundError(f"Архив резервной копии не найден: {archive_path}")
+    """Восстанавливает в новые файлы. Никогда не заменяет работающую базу и её WAL."""
+    payloads, expected = _read_payloads(Path(zip_path))
+    target_db = Path(db_path)
+    target_prof = Path(profile_path) if profile_path is not None and "candidate_profile.json" in payloads else None
+    sidecars = [Path(f"{target_db}{s}") for s in ("-wal", "-shm", "-journal")]
+    if target_prof and target_prof.resolve() in {path.resolve() for path in [target_db, *sidecars]}:
+        raise ValueError("Нужны разные пути для базы и профиля")
+    if target_db.exists() or any(p.exists() for p in sidecars) or (target_prof and target_prof.exists()):
+        raise FileExistsError("Для восстановления укажите новые пути к базе и профилю в пустом каталоге")
 
-    with zipfile.ZipFile(archive_path, "r") as zf:
-        infos = zf.infolist()
-        if not infos:
-            raise ValueError("Пустой архив резервной копии")
-        total_size = 0
-        payloads: dict[str, bytes] = {}
-        for info in infos:
-            name = info.filename
-            if name not in _ALLOWED_ARCHIVE_FILES or info.is_dir() or ".." in name or "/" in name or "\\" in name:
-                raise SecurityViolationError(f"Недопустимая запись в архиве бэкапа: {name!r}")
-            total_size += info.file_size
-            if total_size > _MAX_UNCOMPRESSED_BYTES:
-                raise SecurityViolationError("Архив бэкапа превышает допустимый размер 64 МиБ")
-            payloads[name] = zf.read(info)
-
-    if "manifest.json" not in payloads or "hh_agent.db" not in payloads:
-        raise ValueError("В архиве бэкапа отсутствуют обязательные manifest.json или hh_agent.db")
-
-    manifest = json.loads(payloads["manifest.json"].decode("utf-8"))
-    if manifest.get("format") != "hh-agent-workspace-backup-v1":
-        raise ValueError("Неподдерживаемый формат резервной копии")
-
-    declared_files = manifest.get("files")
-    if not isinstance(declared_files, dict) or "hh_agent.db" not in declared_files:
-        raise ValueError("Некорректный список файлов в manifest.json")
-
-    for fname, meta in declared_files.items():
-        if fname not in payloads:
-            raise ValueError(f"В архиве отсутствует заявленный файл: {fname}")
-        actual_hash = _sha256_bytes(payloads[fname])
-        if actual_hash != meta.get("sha256"):
-            raise SecurityViolationError(f"Контрольная сумма файла {fname} не совпадает с manifest.json")
-
-    # Проверяем восстановленную БД и профиль во временной директории до записи.
     with tempfile.TemporaryDirectory(prefix="hh-restore-") as tmp:
-        tmp_dir = Path(tmp)
-        staged_db = tmp_dir / "hh_agent.db"
-        staged_db.write_bytes(payloads["hh_agent.db"])
-        with SQLiteStateRepository(staged_db) as repo:
-            chain_ok, chain_cnt, _ = repo.verify_audit_chain()
-            cons_ok, mismatches = repo.verify_state_event_consistency()
-            merkle_hex, tree_size = repo.get_audit_merkle_root()
-        if not chain_ok or not cons_ok:
-            raise ValueError(
-                f"Отказ восстановления: архивная БД повреждена (audit_chain_ok={chain_ok}, consistency_ok={cons_ok})"
-            )
-
-        expected_merkle = (manifest.get("integrity") or {}).get("merkle_root_sha256")
-        if expected_merkle and merkle_hex != expected_merkle:
-            raise SecurityViolationError("Корень Меркла восстановленной БД не совпадает с manifest.json")
-
-        restored_profile = False
-        if profile_path is not None and "candidate_profile.json" in payloads:
-            staged_prof = tmp_dir / "candidate_profile.json"
-            staged_prof.write_bytes(payloads["candidate_profile.json"])
-            load_candidate_profile(staged_prof)
-            restored_profile = True
-
-        # Атомарная запись БД (и очистка устаревших WAL/SHM sidecar-файлов)
-        target_db = Path(db_path)
-        target_db.parent.mkdir(parents=True, exist_ok=True)
-        tmp_db_target: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb", prefix=".restore-db-", dir=target_db.parent, delete=False,
-            ) as stream:
-                tmp_db_target = Path(stream.name)
-                stream.write(payloads["hh_agent.db"])
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(tmp_db_target, target_db)
-            for suffix in ("-wal", "-shm"):
-                Path(f"{target_db}{suffix}").unlink(missing_ok=True)
-        except Exception:
-            if tmp_db_target is not None:
-                tmp_db_target.unlink(missing_ok=True)
-            raise
-
-        if restored_profile and profile_path is not None:
-            target_prof = Path(profile_path)
-            target_prof.parent.mkdir(parents=True, exist_ok=True)
-            if target_prof.is_file():
-                save_profile_snapshot(target_prof)
-            tmp_prof_target: Path | None = None
+        db = Path(tmp) / "hh_agent.db"
+        db.write_bytes(payloads["hh_agent.db"])
+        checked = _check_database(db)
+        if any(type(expected.get(k)) is not type(v) or expected[k] != v for k, v in checked.items()):
+            raise SecurityViolationError("Состояние журнала или корень Меркла не совпадает с manifest.json")
+        if "candidate_profile.json" in payloads:
+            profile = Path(tmp) / "candidate_profile.json"
+            profile.write_bytes(payloads["candidate_profile.json"])
             try:
-                with tempfile.NamedTemporaryFile(
-                    mode="wb", prefix=".restore-prof-", dir=target_prof.parent, delete=False,
-                ) as stream:
-                    tmp_prof_target = Path(stream.name)
-                    stream.write(payloads["candidate_profile.json"])
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(tmp_prof_target, target_prof)
-            except Exception:
-                if tmp_prof_target is not None:
-                    tmp_prof_target.unlink(missing_ok=True)
-                raise
+                load_candidate_profile(profile)
+            except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                raise ValueError("Профиль в архиве не прошёл проверку") from exc
 
+    targets = {target_db: payloads["hh_agent.db"]}
+    if target_prof:
+        targets[target_prof] = payloads["candidate_profile.json"]
+    _publish_new(targets)
     return {
-        "restored_db": str(Path(db_path).resolve()),
-        "restored_profile": str(Path(profile_path).resolve()) if (restored_profile and profile_path) else None,
-        "audit_events": chain_cnt,
-        "merkle_root_sha256": merkle_hex,
-        "merkle_tree_size": tree_size,
-        "mismatches": mismatches,
+        "restored_db": str(target_db.resolve()),
+        "restored_profile": str(target_prof.resolve()) if target_prof else None,
+        **checked,
     }
+
+
+def verify_workspace_backup(zip_path: str | Path) -> dict[str, Any]:
+    """Пробное восстановление без обращения к рабочим файлам и без вывода данных профиля."""
+    with tempfile.TemporaryDirectory(prefix="hh-verify-") as tmp:
+        db = Path(tmp) / "recovered.db"
+        profile = Path(tmp) / "recovered.json"
+        result = restore_workspace_backup(zip_path, db, profile_path=profile)
+        checked = _check_database(db)
+        if any(result[key] != value for key, value in checked.items()):
+            raise SecurityViolationError("Состояние журнала изменилось при пробном восстановлении")
+        if profile.exists():
+            load_candidate_profile(profile)
+        return {"restore_verified": True, "profile_included": profile.exists(), "audit_events": checked["audit_events"]}

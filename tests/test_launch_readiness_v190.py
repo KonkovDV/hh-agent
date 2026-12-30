@@ -21,7 +21,8 @@ from hh_agent.application.ats_templates import build_application_submission_bund
 from hh_agent.application.resume_adapter import compute_keyword_gap_diff
 from hh_agent.domain.errors import DraftChangedError, SecurityViolationError
 from hh_agent.domain.models import ApplicationPolicy, ExecutionMode, Vacancy
-from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup
+from hh_agent.infrastructure import backup
+from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup, verify_workspace_backup
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_vacancies
 from hh_agent.infrastructure.runtime_config import extract_docx_text, save_profile_json
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
@@ -50,6 +51,11 @@ def test_workspace_backup_and_restore_verifies_sha256_merkle_and_blocks_zip_slip
     assert backup_zip.is_file()
     assert bk_meta["integrity"]["audit_chain_ok"] is True
     assert bk_meta["integrity"]["state_event_consistency_ok"] is True
+    assert bk_meta["restore_verified"] is True
+    assert cli_main(["verify-backup", "--file", str(backup_zip)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "restore_verified": True, "profile_included": True, "audit_events": bk_meta["integrity"]["audit_events"],
+    }
 
     # Восстановление в новое место и сверка корня Меркла
     db_dst = tmp_path / "restored" / "hh_agent.db"
@@ -58,6 +64,8 @@ def test_workspace_backup_and_restore_verifies_sha256_merkle_and_blocks_zip_slip
     rs_meta = json.loads(capsys.readouterr().out)
     assert rs_meta["merkle_root_sha256"] == bk_meta["integrity"]["merkle_root_sha256"]
     assert load_candidate_profile(prof_dst).candidate_id == prof.candidate_id
+    with pytest.raises(FileExistsError):
+        restore_workspace_backup(backup_zip, db_dst, profile_path=prof_dst)
 
     # Подмена байта внутри архива -> SecurityViolationError (SHA-256 mismatch)
     tampered_zip = tmp_path / "tampered.zip"
@@ -276,3 +284,80 @@ def test_cli_readiness_go_no_go_and_web_launch_ui_buttons(
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@pytest.fixture
+def workspace_copy(tmp_path: Path) -> Path:
+    source = tmp_path / "source.db"
+    with SQLiteStateRepository(source):
+        pass
+    archive = tmp_path / "source.zip"
+    export_workspace_backup(source, archive, profile_path=ROOT / "data/fixtures/candidate_profile.example.json")
+    return archive
+
+
+@pytest.mark.parametrize("case", ["duplicate", "undeclared", "wrong_size", "no_root", "count", "empty_db"])
+def test_rehearsal_validates_the_complete_manifest(workspace_copy: Path, tmp_path: Path, case: str) -> None:
+    with zipfile.ZipFile(workspace_copy) as src:
+        entries = {name: src.read(name) for name in src.namelist()}
+    manifest = json.loads(entries.pop("manifest.json"))
+    if case == "undeclared":
+        del manifest["files"]["candidate_profile.json"]
+    elif case == "wrong_size":
+        manifest["files"]["hh_agent.db"]["bytes"] += 1
+    elif case == "no_root":
+        del manifest["integrity"]["merkle_root_sha256"]
+    elif case == "count":
+        manifest["integrity"]["audit_events"] += 1
+    elif case == "empty_db":
+        entries["hh_agent.db"] = b""
+        manifest["files"]["hh_agent.db"] = {"sha256": hashlib.sha256(b"").hexdigest(), "bytes": 0}
+    changed = tmp_path / "changed.zip"
+    with zipfile.ZipFile(changed, "w") as dst:
+        dst.writestr("manifest.json", json.dumps(manifest))
+        for name, data in entries.items():
+            dst.writestr(name, data)
+        if case == "duplicate":
+            with pytest.warns(UserWarning, match="Duplicate"):
+                dst.writestr("hh_agent.db", entries["hh_agent.db"])
+    with pytest.raises((SecurityViolationError, ValueError)):
+        verify_workspace_backup(changed)
+
+
+def test_failed_export_keeps_last_verified_copy(workspace_copy: Path, tmp_path: Path, monkeypatch) -> None:
+    original = workspace_copy.read_bytes()
+    source = tmp_path / "source.db"
+    with pytest.raises(ValueError):
+        export_workspace_backup(source, source)
+    assert cli_main(["backup", "--db", str(source), "--profile", str(tmp_path / "missing.json"),
+                     "--out", str(workspace_copy)]) == 1
+    monkeypatch.setattr(backup, "_MAX_UNCOMPRESSED_BYTES", source.stat().st_size + 1)
+    with pytest.raises(SecurityViolationError):
+        export_workspace_backup(source, workspace_copy)
+    assert workspace_copy.read_bytes() == original
+    assert not list(tmp_path.glob(".backup-*"))
+
+
+def test_restore_never_replaces_live_files_or_publishes_a_partial_pair(workspace_copy: Path, tmp_path: Path, monkeypatch) -> None:
+    db, profile = tmp_path / "target.db", tmp_path / "profile.json"
+    wal = tmp_path / "target.db-wal"
+    wal.write_bytes(b"live")
+    with pytest.raises(FileExistsError):
+        restore_workspace_backup(workspace_copy, db, profile_path=profile)
+    assert wal.read_bytes() == b"live" and not db.exists() and not profile.exists()
+    wal.unlink()
+    with pytest.raises(ValueError):
+        restore_workspace_backup(workspace_copy, db, profile_path=db)
+
+    link = backup.os.link
+
+    def raced_link(source, destination):
+        if destination == profile:
+            profile.write_bytes(b"written by another process")
+        link(source, destination)
+
+    monkeypatch.setattr(backup.os, "link", raced_link)
+    with pytest.raises(FileExistsError):
+        restore_workspace_backup(workspace_copy, db, profile_path=profile)
+    assert profile.read_bytes() == b"written by another process"
+    assert not db.exists() and not list(tmp_path.glob(".restore-*"))

@@ -211,10 +211,17 @@ hh-agent express --vacancy-file job.txt --profile data/private/candidate_profile
 hh-agent readiness --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
 hh-agent export-bundle --vacancy-id VACANCY_ID --db outputs/hh_agent.db --profile data/private/candidate_profile.json --contact-scope email --out outputs/bundle.zip
 hh-agent backup --db outputs/hh_agent.db --profile data/private/candidate_profile.json --out outputs/hh_agent_backup.zip
-hh-agent restore --file outputs/hh_agent_backup.zip --db outputs/hh_agent.db --profile data/private/candidate_profile.json
+hh-agent verify-backup --file outputs/hh_agent_backup.zip
+hh-agent restore --file outputs/hh_agent_backup.zip --db outputs/recovered/hh_agent.db --profile outputs/recovered/profile.json
 ```
 
-Кнопка **Скачать бэкап (.zip)** вызывает `GET /api/workspace/backup`. При восстановлении проверяются пути, контрольные суммы файлов и корень дерева Меркла.
+Кнопка **Скачать бэкап (.zip)** получает копию именно запущенной панели через `GET /api/workspace/backup`. Для Docker это важно, поскольку файлы в томе могут отличаться от файлов на компьютере.
+
+При создании ZIP программа пробует восстановить его во временной папке. Только после этого она заменяет прошлый архив. Команда `verify-backup` повторяет проверку и выводит `restore_verified`, `profile_included` и число событий. Если профиль не включён, архив сохраняет только базу. Восстановление проверяет список и размеры файлов, SHA-256, таблицы SQLite, связи записей и журнал. Ограничение в 64 МиБ относится к сумме распакованных файлов с манифестом.
+
+Для `restore` укажите **новые имена файлов** на диске с поддержкой жёстких ссылок. При наличии базы, профиля или служебных файлов SQLite программа откажется писать в это место. Сначала проверьте восстановленную копию. Остановите сервис перед переключением на неё. Не удаляйте вручную файлы WAL. При аварийном отключении питания между записями двух файлов используйте новую пустую папку и повторите восстановление.
+
+В ZIP могут быть личные данные. Архив не зашифрован и не подписан. Проверки выявляют повреждения, но сами по себе не подтверждают источник. Используйте только собственные копии и храните отдельный экземпляр на защищённом носителе.
 
 ### Экспресс-разбор без сохранения
 
