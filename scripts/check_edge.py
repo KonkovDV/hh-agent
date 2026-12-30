@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-DOMAIN = "edge.internal"
+DOMAIN = "edge.local"
 
 
 def launcher_test(launcher: str) -> str:
@@ -27,21 +27,21 @@ cat >deploy/deploy-vps.sh <<'END_LAUNCHER'
 """ + launcher + r"""
 END_LAUNCHER
 docker() {
-    [[ "$DOMAIN" == "edge.internal" && "$*" == "compose "*" --wait "* ]]
+    [[ "$DOMAIN" == "edge.local" && "$*" == "compose "*" --wait "* ]]
     touch started
 }
 export -f docker
 unset DOMAIN HH_AGENT_MCP_TOKEN
-if bash deploy/deploy-vps.sh https://edge.internal 2>/dev/null; then exit 1; fi
-if DOMAIN=other.internal bash deploy/deploy-vps.sh edge.internal 2>/dev/null; then exit 1; fi
+if bash deploy/deploy-vps.sh https://edge.local 2>/dev/null; then exit 1; fi
+if DOMAIN=other.local bash deploy/deploy-vps.sh edge.local 2>/dev/null; then exit 1; fi
 [[ ! -e .env && ! -e started ]]
 printf 'HH_AGENT_MCP_TOKEN=\n' >.env.example
-first=$(bash deploy/deploy-vps.sh edge.internal)
+first=$(bash deploy/deploy-vps.sh edge.local)
 [[ -f started && "$(stat -c %a .env)" == 600 ]]
 token=$(sed -n 's/^HH_AGENT_MCP_TOKEN=//p' .env)
 [[ ${#token} -ge 32 && "$first" != *"$token"* ]]
 cp .env before
-second=$(DOMAIN=edge.internal bash deploy/deploy-vps.sh)
+second=$(DOMAIN=edge.local bash deploy/deploy-vps.sh)
 [[ "$second" != *"$token"* ]]
 cmp -s before .env
 echo "Launcher: domain validation, file permissions and token reuse OK"
@@ -82,6 +82,21 @@ def probe(second_client: bool) -> None:
         for _ in range(59):
             expect("/mcp", 401, auth=False)
         expect("/mcp", 429)
+        # Exercise the same stdio transport as Codex against a real proxy rejection.
+        with tempfile.NamedTemporaryFile() as cert:
+            cert.write(os.environ["EDGE_TEST_CA"].encode("ascii"))
+            cert.flush()
+            bridge = subprocess.run(
+                ["hh-agent", "mcp-bridge", "--url", f"https://{DOMAIN}/mcp"],
+                env={**os.environ, "SSL_CERT_FILE": cert.name},
+                input=initialize + "\n", capture_output=True, text=True, timeout=10, check=True,
+            )
+        reply = json.loads(bridge.stdout)
+        if reply.get("id") != 1 or reply["error"]["data"]["http_status"] != 429:
+            raise RuntimeError("The stdio bridge did not report the MCP limit")
+        if not 1 <= reply["error"]["data"]["retry_after_seconds"] <= 60:
+            raise RuntimeError("The stdio bridge lost Retry-After")
+        print("Codex stdio: JSON-RPC request ID and Retry-After preserved")
         expect("/api/inbox/status", 401, auth=False)
         for _ in range(119):
             expect("/api/inbox/status", 200)

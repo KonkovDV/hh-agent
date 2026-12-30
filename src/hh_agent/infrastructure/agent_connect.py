@@ -351,8 +351,11 @@ def connect_all_agents(
     codex_config_path: str | Path | None = None,
     dry_run: bool = False,
     verify_live: bool = True,
+    client: str = "all",
 ) -> dict[str, Any]:
-    """Настраивает Antigravity и OpenAI Codex CLI в 1 шаг и проверяет живое MCP-соединение."""
+    """Проверяет MCP и настраивает выбранные клиенты, сохраняя общий режим по умолчанию."""
+    if client not in {"all", "codex", "antigravity"}:
+        raise ValueError("Неизвестный клиент MCP")
     mcp_url = validate_mcp_url(mcp_url)
     env_p = Path(env_file).resolve()
     ag_path = Path(antigravity_config_path).expanduser().resolve() if antigravity_config_path else default_antigravity_config_path()
@@ -360,29 +363,30 @@ def connect_all_agents(
     if len({env_p, ag_path.resolve(), cx_path.resolve()}) != 3:
         raise ValueError("Нужны разные файлы окружения, Antigravity и Codex")
 
-    def configure(preview: bool) -> tuple[dict[str, Any], dict[str, Any]]:
-        ag = configure_antigravity(
-            mcp_url=mcp_url, env_file=env_p, config_path=ag_path,
-            workspace_root=workspace_root, dry_run=preview,
-        )
-        cx = configure_codex(
-            mcp_url=mcp_url, env_file=env_p, config_path=cx_path,
-            workspace_root=workspace_root, dry_run=preview,
-        )
-        return ag, cx
+    def configure(preview: bool) -> dict[str, Any]:
+        results = {}
+        if client in {"all", "antigravity"}:
+            results["antigravity"] = configure_antigravity(
+                mcp_url=mcp_url, env_file=env_p, config_path=ag_path,
+                workspace_root=workspace_root, dry_run=preview,
+            )
+        if client in {"all", "codex"}:
+            results["codex"] = configure_codex(
+                mcp_url=mcp_url, env_file=env_p, config_path=cx_path,
+                workspace_root=workspace_root, dry_run=preview,
+            )
+        return results
 
-    # Проверяем оба формата и сервер до первой записи настроек клиентов.
-    ag, cx = configure(True)
+    clients = configure(True)
     token_generated = False
     live = probe_live_mcp(mcp_url=mcp_url, env_file=env_p) if verify_live else None
     if not dry_run and (live is None or live["reachable"]):
         token_generated, env_p = ensure_env_mcp_token(env_p)
-        ag, cx = configure(False)
+        clients = configure(False)
     return {
         "mcp_url": mcp_url,
         "env_file": str(env_p),
         "token_generated": token_generated,
-        "antigravity": ag,
-        "codex": cx,
+        **clients,
         "live_probe": live,
     }
