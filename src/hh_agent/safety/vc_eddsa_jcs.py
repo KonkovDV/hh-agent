@@ -4,11 +4,17 @@
 и не требует сторонних библиотек (`dependencies = []`).
 Проверяет криптографическую подпись внешних аттестаций навыков, срок действия, статус отзыва
 и принадлежность эмитента к белому списку `TrustedIssuerRegistry` (fail-closed против самоподписи).
+
+ГРАНИЦЫ КРИПТОГРАФИИ:
+- Подпись локальная, НЕ constant-time (атаки по побочным каналам / side-channel вне модели угроз проекта).
+- Проверка `ed25519_verify` — cofactorless по RFC 8032 §5.1.7 (`[s]B == R + [k]A`), с явным отклонением
+  публичных ключей малого порядка (`8 * A == O`) и проверкой каноничности скаляра `0 <= S < L`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import secrets
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -125,6 +131,11 @@ def _clamp_seed(seed_32: bytes) -> tuple[int, bytes]:
     return int.from_bytes(clamped, "little"), digest[32:64]
 
 
+def generate_ed25519_seed() -> bytes:
+    """Генерирует криптостойкий 32-байтовый seed Ed25519 через `secrets.token_bytes(32)`."""
+    return secrets.token_bytes(32)
+
+
 def ed25519_public_key_from_seed(seed_32: bytes) -> bytes:
     """Вычисляет 32-байтовый публичный ключ Ed25519 из 32-байтового seed по RFC 8032."""
     secret_scalar, _ = _clamp_seed(seed_32)
@@ -143,7 +154,7 @@ def ed25519_sign(seed_32: bytes, message: bytes) -> bytes:
 
 
 def ed25519_verify(public_key_32: bytes, message: bytes, signature_64: bytes) -> bool:
-    """Проверяет 64-байтовую подпись Ed25519 со строгим контролем каноничности и малого порядка."""
+    """Проверяет 64-байтовую подпись Ed25519 (cofactorless RFC 8032 §5.1.7, `0 <= S < L`, без `8 * A == O`)."""
     if len(public_key_32) != 32 or len(signature_64) != 64:
         return False
     r_bytes = signature_64[:32]

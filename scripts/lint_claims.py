@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -144,6 +146,7 @@ def check_mcp_tool_count_sync() -> list[str]:
     for rel in (
         "README.md",
         "README.en.md",
+        "CITATION.cff",
         "docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md",
         "docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md",
         "src/hh_agent/interfaces/mcp_server.py",
@@ -158,10 +161,71 @@ def check_mcp_tool_count_sync() -> list[str]:
     return hits
 
 
+def check_evidence_tag_sync(evidence_path: Path, tag: str | None = None) -> list[str]:
+    """Проверяет совпадение `evidence-summary.json` (`version`, `source_revision`) с git-тегом."""
+    if not evidence_path.is_file():
+        return [f"Файл evidence-summary.json не найден: {evidence_path}"]
+    data = json.loads(evidence_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return [f"Некорректный формат evidence-summary.json: {evidence_path}"]
+    resolved_tag = (tag or "").strip()
+    if not resolved_tag:
+        proc = subprocess.run(
+            ["git", "tag", "--sort=-v:refname"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return ["Не удалось определить последний git-тег для сверки evidence-summary.json"]
+        resolved_tag = proc.stdout.splitlines()[0].strip()
+    expected_version = resolved_tag.removeprefix("v")
+    rev_proc = subprocess.run(
+        ["git", "rev-parse", f"{resolved_tag}^{{commit}}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if rev_proc.returncode != 0:
+        return [f"Не удалось получить SHA коммита для тега {resolved_tag}"]
+    expected_sha = rev_proc.stdout.strip()
+    errors: list[str] = []
+    if data.get("version") != expected_version:
+        errors.append(
+            f"evidence-summary.json: рассинхрон version ({data.get('version')!r}) и тега {resolved_tag!r}"
+        )
+    if data.get("source_revision") != expected_sha:
+        errors.append(
+            f"evidence-summary.json: рассинхрон source_revision ({data.get('source_revision')!r}) и SHA тега {resolved_tag} ({expected_sha})"
+        )
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:] if argv is None else argv
+    if "--evidence" in args:
+        idx = args.index("--evidence")
+        if idx + 1 >= len(args):
+            sys.stderr.write("Ошибки lint_claims: не указан путь после --evidence\n")
+            return 1
+        ev_path = Path(args[idx + 1])
+        tag_val: str | None = None
+        if "--tag" in args:
+            tidx = args.index("--tag")
+            if tidx + 1 >= len(args):
+                sys.stderr.write("Ошибки lint_claims: не указан тег после --tag\n")
+                return 1
+            tag_val = args[tidx + 1]
+        ev_errors = check_evidence_tag_sync(ev_path, tag_val)
+        if ev_errors:
+            sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in ev_errors) + "\n")
+            return 1
+        print(f"LINT_CLAIMS OK (evidence={ev_path.name}, tag={tag_val or 'latest'})")
+        return 0
     if args:
         n_phrases, claim_hits = check_banned_claims([Path(a) for a in args])
         if claim_hits:

@@ -119,7 +119,7 @@ An approved draft can be returned to review with **Отозвать одобре
 
 ## Scope and privacy
 
-Profile labels describe where claims came from. The software cannot establish whether an employer attested to them. The ranking model is a simulation, and its scores do not measure hiring outcomes. See the [evaluation](docs/evaluation.md) and [verification registry](CLAIMS_REGISTRY.md).
+Profile labels describe where claims came from. The software cannot establish whether an employer attested to them. The ranking model is a simulation, and its scores do not measure hiring outcomes. The judge is calibrated for IT: on the primary synthetic dataset `nDCG@5` improves from `0.845` to `1.000`, whereas on the multidomain dataset (`n=30`, 6 domains) the tuned cascade trails baseline `Tier1` (`0.584` vs `0.861`, `promotion_approved=False`); passing `--min-criteria-for-reorder 5` recovers to `0.792` (`opt-in`, `default=0`; value `2` stays `0.584`). See the [evaluation](docs/evaluation.md) and [verification registry](CLAIMS_REGISTRY.md).
 
 The dashboard hosts 24 read-only MCP tools at `/mcp`. Only connect trusted clients. External language models and Telegram can transmit data outside your computer. Review the [configuration](config/config.example.toml) and [environment variables](.env.example) first.
 

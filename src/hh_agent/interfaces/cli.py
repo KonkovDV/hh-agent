@@ -790,6 +790,7 @@ def _cmd_mcp_bridge(args: argparse.Namespace) -> int:
         mcp_url=args.url,
         env_file=env_path,
         token_env=args.auth_token_env,
+        prefer_env=bool(getattr(args, "prefer_env", False)),
     )
 
 
@@ -2203,6 +2204,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mb.add_argument("--url", default=os.environ.get("HH_AGENT_MCP_URL", "http://127.0.0.1:8787/mcp"))
     p_mb.add_argument("--env-file", default=os.environ.get("HH_AGENT_ENV_FILE", ".env"))
     p_mb.add_argument("--auth-token-env", default="HH_AGENT_MCP_TOKEN")
+    p_mb.add_argument("--prefer-env", action="store_true", help="Приоритет переменной окружения над .env для ротации токена")
     p_mb.set_defaults(func=_cmd_mcp_bridge)
 
     p_osint = sub.add_parser("osint", help="OSINT-досье работодателя по соседним вакансиям и ИНН ФНС")
