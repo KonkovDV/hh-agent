@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -135,3 +136,44 @@ def test_explain_compares_stages_on_the_same_multidomain_dataset(capsys):
     before, scored, queue = rows[-3:]
     assert int(before[1]) == int(scored[1]) > int(queue[1])
     assert float(before[3]) > float(scored[3]) > float(scored[2])
+
+
+@pytest.mark.parametrize("dataset", ["sandbox_dataset", "sandbox_multidomain"])
+def test_threshold_replay_matches_independent_runs_with_one_assessment_per_vacancy(dataset):
+    items = [SandboxItem(vacancy_from_dict(row["vacancy"]), row["ground_truth_outcome"])
+             for row in load_json(f"data/fixtures/{dataset}.json")]
+    profile = load_candidate_profile("data/fixtures/candidate_profile.example.json")
+    config = SandboxConfig("tuned", ApplicationPolicy(min_salary_rub=160000, min_tier1_score=0.35))
+    now = datetime(2026, 12, 26, 15, 0, tzinfo=UTC)
+    seen = []
+
+    class CountingProvider(LocalHeuristicLLMProvider):
+        def extract_requirements(self, vacancy):
+            seen.append(vacancy.vacancy_id)
+            return super().extract_requirements(vacancy)
+
+    rows = SandboxEvaluator(CountingProvider).sweep_criteria(config, items, profile, now=now)
+    assert len(seen) == len(set(seen)) == rows[0].metrics.llm_calls > 0
+    assert rows[-1].eligible == 0
+    assert {0, 3, 5, 7} <= {r.min_criteria for r in rows}
+    independent = SandboxEvaluator(LocalHeuristicLLMProvider)
+    for n in range(rows[-1].min_criteria + 2):
+        replay = [r for r in rows if r.min_criteria <= n][-1]
+        assert replay.metrics == independent.evaluate_config(
+            replace(config, min_criteria_for_reorder=n), items, profile, now=now,
+        )
+    assert rows[-1].metrics == independent.evaluate_config(
+        replace(config, reorder_by_requirements=False), items, profile, now=now,
+    )
+
+
+def test_threshold_sweep_reports_negative_result_without_selecting_a_policy(capsys):
+    from hh_agent.interfaces.cli import main
+
+    assert main(["eval-sandbox", "--dataset", "data/fixtures/sandbox_multidomain.json", "--sweep-criteria"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["items"] == 30 and result["assessments"] == 20
+    rows = {r["min_criteria"]: r for r in result["thresholds"]}
+    assert [rows[n]["ndcg"] for n in (0, 3, 5, 7)] == [0.5839, 0.5839, 0.792, 0.8016]
+    assert max(r["ndcg"] for r in rows.values()) == result["baseline"]["ndcg"] == result["filtered_tier1"]["ndcg"]
+    assert all(r["ranked"] == 20 for r in rows.values())
