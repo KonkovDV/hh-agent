@@ -33,6 +33,18 @@ from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = MAX_MESSAGE_BYTES
 
+
+class AgentHTTPHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 15.0
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        super().send_response(code, message)
+        # A rejected POST may still have an unread body. Never reuse that connection (RFC 9112 §9.3).
+        if self.command == "POST" and code >= 400:
+            self.send_header("Connection", "close")
+
+
 def handle_mcp_http_delete(
     session_id: str | None,
     sessions: set[str],
@@ -165,10 +177,7 @@ def _make_handler(
     allowed_hosts: tuple[str, ...],
     sessions: set[str],
 ) -> type[BaseHTTPRequestHandler]:
-    class _MCPHTTPHandler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-        timeout = 15.0
-
+    class _MCPHTTPHandler(AgentHTTPHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             sys.stderr.write(f"[hh-agent-mcp] {self.address_string()} {format % args}\n")
 

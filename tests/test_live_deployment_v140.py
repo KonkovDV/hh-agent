@@ -171,6 +171,39 @@ def test_cover_letter_uses_placeholder_signature_for_zero_pii_profiles() -> None
             assert " Кандидат." not in text
 
 
+@pytest.mark.parametrize(("dashboard", "path"), [(True, "/api/express"), (True, "/mcp"), (False, "/mcp")])
+def test_rejected_post_does_not_break_next_request(tmp_path: Path, dashboard: bool, path: str) -> None:
+    profile = load_candidate_profile(ROOT / "data" / "fixtures" / "candidate_profile.example.json")
+    policy = ApplicationPolicy()
+    if dashboard:
+        server, _ = create_web_dashboard_server(
+            policy=policy, profile=profile, db_path=tmp_path / "web.db", review_dir=tmp_path / "review",
+            host="127.0.0.1", port=0, enable_mcp=True, auth_token="test",
+        )
+    else:
+        server = create_mcp_http_server(
+            MCPToolRegistry(policy=policy, profile=profile), host="127.0.0.1", port=0, auth_token="test",
+        )
+    thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+    thread.start()
+    client = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    try:
+        client.request("POST", path, body=b"{}")
+        response = client.getresponse()
+        response.read()
+        assert response.status == 401
+        client.request("GET", "/health")
+        health = client.getresponse()
+        health.read()
+        assert health.status == 200
+        assert response.will_close and not health.will_close
+    finally:
+        client.close()
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def test_mcp_bridge_reads_env_and_recovers_session_on_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HH_AGENT_MCP_TOKEN", raising=False)
     env_file = tmp_path / ".env"

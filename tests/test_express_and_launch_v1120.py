@@ -110,10 +110,25 @@ def test_sqlite_performance_pragmas_and_https_vps_deploy_assets(tmp_path: Path) 
     # Проверяем наличие и ключевые директивы 24/7 HTTPS-деплоя
     compose_https = (ROOT / "deploy" / "docker-compose.https.yml").read_text(encoding="utf-8")
     caddyfile = (ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+    caddy_dockerfile = (ROOT / "deploy" / "Caddy.Dockerfile").read_text(encoding="utf-8")
     deploy_sh = (ROOT / "deploy" / "deploy-vps.sh").read_text(encoding="utf-8")
-    assert "caddy:" in compose_https and "--allowed-host" in compose_https and "--with-mcp" in compose_https
+    assert "caddy:" in compose_https and "Caddy.Dockerfile" in compose_https
+    assert "--allowed-host" in compose_https and "--with-mcp" in compose_https
+    images = re.findall(r"^FROM caddy:(\d+\.\d+\.\d+)(-builder)?-alpine@sha256:[0-9a-f]{64}\b", caddy_dockerfile, re.M)
+    assert len(images) == 2
+    version = images[0][0]
+    assert images == [(version, "-builder"), (version, "")]
+    assert f"xcaddy build v{version} " in caddy_dockerfile
+    assert re.search(r"--with github\.com/mholt/caddy-ratelimit@[0-9a-f]{40}\b", caddy_dockerfile)
+    assert "caddy validate" in caddy_dockerfile
+    assert "8787:8787" not in compose_https
+    for route, limit in (("mcp", 60), ("api", 120)):
+        zone = caddyfile.split(f"zone {route}_limit {{", 1)[1].split("zone ", 1)[0]
+        assert f"path /{route} /{route}/*" in zone
+        assert "key {remote_host}" in zone and f"events {limit}" in zone and "window 1m" in zone
     assert "Strict-Transport-Security" in caddyfile and "reverse_proxy hh-agent-web:8787" in caddyfile
-    assert "docker-compose.https.yml" in deploy_sh and "HH_AGENT_MCP_TOKEN" in deploy_sh
+    assert "docker-compose.https.yml" in deploy_sh and "ensure_env_mcp_token" in deploy_sh
+    assert "--wait " in deploy_sh and "chmod 600 .env" in deploy_sh
 
 
 def test_github_pages_browser_try_app_csp_and_no_innerhtml() -> None:
