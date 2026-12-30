@@ -365,9 +365,12 @@ def test_bridge_does_not_follow_redirects(monkeypatch):
 
     class Endpoint(BaseHTTPRequestHandler):
         def do_POST(self):
+            # Drain the POST before closing, otherwise Windows can reset the connection before the 302 arrives.
+            self.rfile.read(int(self.headers["Content-Length"]))
             paths.append(self.path)
             self.send_response(302)
             self.send_header("Location", "/other")
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def do_GET(self):
