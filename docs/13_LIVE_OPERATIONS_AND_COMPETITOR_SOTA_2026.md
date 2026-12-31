@@ -93,7 +93,7 @@ hh-agent import-resume --file path/to/my_resume.json --out data/private/candidat
 #    и проверить конфигурацию и живые контуры
 hh-agent doctor --live --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
 
-# 4. Выполнить разовую синхронизацию с публичным api.hh.ru
+# 4. (Устаревает с 2027-02-08) Разовая синхронизация с api.hh.ru (альтернативы без API: VacancyInbox, import-career-feed)
 hh-agent sync-live --query "Python FastAPI" --area 1 --per-page 20 --hydrate 8 --policy config/config.local.toml --profile data/private/candidate_profile.json --db outputs/hh_agent.db
 
 # 5. Запустить Web Control Center + совмещённый MCP на одном SQLite WAL состоянии

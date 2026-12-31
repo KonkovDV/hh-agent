@@ -118,6 +118,10 @@ hh-agent merge-resumes --files backend.docx lead.md --include-current --preview
 hh-agent merge-resumes --files backend.docx lead.md --include-current --confirm REVISION
 hh-agent coach-facts --profile data/private/candidate_profile.json --vacancy-id osint_fintech_fresh
 hh-agent verify-ats --vacancy-id osint_fintech_fresh --profile data/private/candidate_profile.json --contact-scope email
+hh-agent import-credentials --input credentials.json --profile data/private/candidate_profile.json --preview
+hh-agent import-credentials --input credentials.json --profile data/private/candidate_profile.json --confirm REVISION
+hh-agent career-gap --profile data/private/candidate_profile.json --demand-weights
+python scripts/check_api_pivot.py
 ```
 
 В веб-панели для тех же проверок доступны `POST /api/profile/merge-preview`, `POST /api/profile/merge` (с `revision`), `POST /api/profile/coach-facts` и `GET /api/ats-verify/{id}?channels=email`.

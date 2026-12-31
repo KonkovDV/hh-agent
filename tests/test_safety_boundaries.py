@@ -24,7 +24,9 @@ from hh_agent.domain.models import (
 )
 from hh_agent.domain.salary_tax import MROT_2026_GROSS_RUB, MROT_2027_GROSS_RUB, mrot_for_date, whole_net_rub
 from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup
+from hh_agent.infrastructure.credentials_import import resolve_credential_level
 from hh_agent.infrastructure.daily_backups import DailyBackups
+from hh_agent.infrastructure.hh_api_adapter import HH_API_VACANCY_POLICY_DATE, hh_api_access_advisory
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.interfaces import mcp_framing
 from hh_agent.safety.jcs_merkle import JcsError, canonicalize_jcs
@@ -187,3 +189,13 @@ def test_holdout_sha256_pin_fails_closed():
 def test_mrot_2027_effective_date_boundary_is_inclusive():
     assert mrot_for_date(date(2026, 12, 31)) == MROT_2026_GROSS_RUB
     assert mrot_for_date(date(2027, 1, 1)) == MROT_2027_GROSS_RUB
+
+
+def test_credentials_import_rejects_self_declared():
+    with pytest.raises(ValueError, match="CREDENTIAL_SOURCE_SELF_DECLARED_FORBIDDEN"):
+        resolve_credential_level("self_declared")
+
+
+def test_api_pivot_cutoff_date_is_inclusive():
+    assert hh_api_access_advisory(as_of=date(2027, 2, 7))["after_cutoff"] is False
+    assert hh_api_access_advisory(as_of=HH_API_VACANCY_POLICY_DATE)["after_cutoff"] is True

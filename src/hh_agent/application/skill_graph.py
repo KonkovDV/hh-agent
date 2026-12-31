@@ -55,6 +55,12 @@ SKILL_IMPLIES: Final[dict[str, dict[str, float]]] = {
     "pytorch": {"python": 0.55, "ml": 0.80},
     "airflow": {"python": 0.50},
     "spark": {"sql": 0.55},
+    # Агентная таксономия 2026–2027 (направленное покрытие без изменения SHA-256 снимка ESCO-RU)
+    "mcp": {"llm-agents": 0.70},
+    "a2a": {"llm-agents": 0.70},
+    "orchestration": {"llm-agents": 0.75},
+    "rag": {"llm": 0.65},
+    "llm-agents": {"llm": 0.70},
 }
 
 SKILL_RELATED: Final[tuple[frozenset[str], ...]] = (
@@ -67,14 +73,58 @@ SKILL_RELATED: Final[tuple[frozenset[str], ...]] = (
     frozenset({"go", "rust", "cpp"}),
     frozenset({"pytorch", "tensorflow", "ml"}),
     frozenset({"airflow", "spark"}),
+    frozenset({"mcp", "a2a", "rag", "llm-agents", "orchestration"}),
 )
 
 
+_AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = {
+    "mcp": "mcp",
+    "model context protocol": "mcp",
+    "a2a": "a2a",
+    "agent-to-agent": "a2a",
+    "agent2agent": "a2a",
+    "rag": "rag",
+    "retrieval-augmented generation": "rag",
+    "retrieval augmented generation": "rag",
+    "llm-agents": "llm-agents",
+    "llm agents": "llm-agents",
+    "ai agents": "llm-agents",
+    "ai-agents": "llm-agents",
+    "ии-агенты": "llm-agents",
+    "агентские системы": "llm-agents",
+    "orchestration": "orchestration",
+    "agent orchestration": "orchestration",
+    "оркестрация агентов": "orchestration",
+    "langgraph": "orchestration",
+    "crewai": "orchestration",
+    "autogen": "orchestration",
+}
+
+# Эвристические веса агентских навыков (opt-in в career-gap --demand-weights; НЕ статистика живого рынка).
+AGENTIC_SKILL_DEMAND_WEIGHTS: Final[dict[str, float]] = {
+    "mcp": 1.35,
+    "llm-agents": 1.30,
+    "a2a": 1.25,
+    "orchestration": 1.25,
+    "rag": 1.20,
+}
+
+
+def _skill_tokens(raw_skill: str) -> set[str]:
+    low = " ".join(raw_skill.strip().casefold().split())
+    if low in _AGENTIC_SKILL_ALIASES:
+        return {_AGENTIC_SKILL_ALIASES[low]}
+    return canonicalize_skill_phrase(raw_skill)
+
+
 def _canon(skill: str) -> str:
+    low = " ".join(skill.strip().casefold().split())
+    if low in _AGENTIC_SKILL_ALIASES:
+        return _AGENTIC_SKILL_ALIASES[low]
     tokens = canonicalize_skill_phrase(skill)
     if tokens:
         return next(iter(sorted(tokens)))
-    return skill.strip().casefold()
+    return low
 
 
 def _best_trust(current: str | None, candidate: str) -> str:
@@ -88,16 +138,20 @@ def build_candidate_skill_trust(profile: CandidateProfile) -> dict[str, str]:
     trust: dict[str, str] = {}
     for slot in profile.resume_slots:
         for sk in slot.key_skills:
-            for tok in canonicalize_skill_phrase(sk):
+            for tok in _skill_tokens(sk):
                 trust[tok] = _best_trust(trust.get(tok), "self_declared")
     for fact in profile.evidence_facts:
         for sk in fact.skills:
-            for tok in canonicalize_skill_phrase(sk):
+            for tok in _skill_tokens(sk):
                 trust[tok] = _best_trust(trust.get(tok), "fact_quoted")
+        claim_low = fact.exact_claim.casefold()
+        for alias, canon in _AGENTIC_SKILL_ALIASES.items():
+            if len(alias) >= 4 and alias in claim_low:
+                trust[canon] = _best_trust(trust.get(canon), "fact_quoted")
         for tok in tokenize_tech(fact.exact_claim):
             trust[tok] = _best_trust(trust.get(tok), "fact_quoted")
     for vs in profile.verified_skills:
-        for tok in canonicalize_skill_phrase(vs.skill):
+        for tok in _skill_tokens(vs.skill):
             trust[tok] = _best_trust(trust.get(tok), "verified_badge")
     return trust
 
@@ -195,6 +249,8 @@ class CareerGapItem:
     single_gap_unlocks: int
     total_mentions: int
     vacancy_ids_unlocked: tuple[str, ...]
+    demand_weight: float = 1.0
+    weighted_priority: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -203,15 +259,23 @@ class CareerGapReport:
     top_unlock_skill: str | None
     top_unlock_count: int
     ranked_gaps: list[CareerGapItem]
+    demand_weights_applied: bool = False
+    demand_weights_note: str = ""
 
 
 def analyze_career_gap(
     profile: CandidateProfile,
     vacancies: Sequence[Vacancy],
+    *,
+    use_demand_weights: bool = False,
+    demand_weights: Mapping[str, float] | None = None,
 ) -> CareerGapReport:
     """Находит единственный недостающий навык, закрывающий максимум вакансий (`career_gap`)."""
     trust = build_candidate_skill_trust(profile)
     covered = _expand_implied_set(set(trust.keys()))
+    weights_map: Mapping[str, float] = (
+        demand_weights if demand_weights is not None else AGENTIC_SKILL_DEMAND_WEIGHTS
+    )
 
     single_unlocks: dict[str, list[str]] = {}
     mentions: dict[str, int] = {}
@@ -229,9 +293,20 @@ def analyze_career_gap(
             sole = next(iter(missing))
             single_unlocks.setdefault(sole, []).append(vac.vacancy_id)
 
+    def _weight(skill_name: str) -> float:
+        if not use_demand_weights:
+            return 1.0
+        raw_w = float(weights_map.get(skill_name, 1.0))
+        return raw_w if raw_w > 0.0 else 1.0
+
+    def _priority(skill_name: str) -> float:
+        return round(len(single_unlocks.get(skill_name, ())) * _weight(skill_name), 4)
+
     all_missing = sorted(
         mentions.keys(),
-        key=lambda s: (-len(single_unlocks.get(s, ())), -mentions[s], s),
+        key=lambda s: (-_priority(s), -len(single_unlocks.get(s, ())), -mentions[s], s)
+        if use_demand_weights
+        else (-len(single_unlocks.get(s, ())), -mentions[s], s),
     )
     ranked = [
         CareerGapItem(
@@ -239,6 +314,8 @@ def analyze_career_gap(
             single_gap_unlocks=len(single_unlocks.get(sk, ())),
             total_mentions=mentions[sk],
             vacancy_ids_unlocked=tuple(sorted(single_unlocks.get(sk, ()))),
+            demand_weight=_weight(sk),
+            weighted_priority=_priority(sk),
         )
         for sk in all_missing
     ]
@@ -248,6 +325,12 @@ def analyze_career_gap(
         top_unlock_skill=top.skill if top else None,
         top_unlock_count=top.single_gap_unlocks if top else 0,
         ranked_gaps=ranked[:20],
+        demand_weights_applied=use_demand_weights,
+        demand_weights_note=(
+            "Применены эвристические веса агентского спроса (не являются статистикой живого рынка)."
+            if use_demand_weights
+            else ""
+        ),
     )
 
 
