@@ -273,7 +273,7 @@ def test_pages_build_includes_2027_readiness_and_oversight_demos(tmp_path: Path)
     site_out = tmp_path / "_site"
     summary = build_site.build_site(site_out)
     assert verify_site.verify_site(site_out) == []
-    assert summary["mutations_count"] == 23
+    assert summary["mutations_count"] == 25
     assert summary["readiness_2027"]["mrot_2027_gross_rub"] == 28_935
     assert summary["readiness_2027"]["api_pivot_date"] == "2027-02-08"
 

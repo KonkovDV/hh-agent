@@ -51,6 +51,14 @@ _SALARY_USD_EUR_RE = re.compile(
     re.IGNORECASE,
 )
 
+_SALARY_SINGLE_RUB_RE = re.compile(
+    r"(?<!\d)(?:(\d[ \t_\u00a0\u202f]?\d{3}[ \t_\u00a0\u202f]?\d{3}|\d{2,3}[ \t_\u00a0\u202f]?\d{3})|"
+    r"(\d{2,3})[ \t\u00a0\u202f]{0,2}([кk])(?![a-zа-яё0-9_]))"
+    r"[ \t\u00a0\u202f]{0,3}(?:₽|руб(?:\.|л[а-яё]*)?(?![a-zа-яё0-9_])|р\.(?![a-zа-яё0-9_])|"
+    r"(?:rub|rur|net|gross)(?![a-zа-яё0-9_])|на[ \t]{1,3}руки|до[ \t]{1,3}вычета)",
+    re.IGNORECASE,
+)
+
 _CITIES: tuple[str, ...] = ("Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Иннополис", "Нижний Новгород")
 _LD_JSON_SCRIPT_RE = re.compile(
     r"<script\b[^>]*type\s*=\s*[\"']application/ld\+json[\"'][^>]*>(.*?)</script>",
@@ -354,6 +362,7 @@ class TelegramVacancyParser:
         m_fx = _SALARY_USD_EUR_RE.search(text)
         m_rng = _SALARY_RANGE_RUB_RE.search(text)
         m_from = _SALARY_FROM_RUB_RE.search(text)
+        m_single = _SALARY_SINGLE_RUB_RE.search(text)
         m_ceil = _CEILING_ONLY_TEXT_RE.search(text)
         if m_fx:
             cur_raw = (m_fx.group(1) or m_fx.group(6) or "").upper()
@@ -384,6 +393,15 @@ class TelegramVacancyParser:
             salary = SalaryRange(
                 from_amount=None,
                 to_amount=self._parse_amount(m_ceil.group(1), m_ceil.group(2)),
+                currency="RUR",
+                gross=is_gross,
+            )
+        elif m_single:
+            num_raw = m_single.group(1) or m_single.group(2) or "0"
+            val = self._parse_amount(num_raw, m_single.group(3))
+            salary = SalaryRange(
+                from_amount=val,
+                to_amount=val,
                 currency="RUR",
                 gross=is_gross,
             )

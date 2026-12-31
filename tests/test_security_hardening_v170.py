@@ -15,6 +15,7 @@ import pytest
 from hh_agent.application.radar_tools import (
     _SALARY_FROM_RUB_RE,
     _SALARY_RANGE_RUB_RE,
+    _SALARY_SINGLE_RUB_RE,
     _SALARY_USD_EUR_RE,
     TelegramVacancyParser,
 )
@@ -31,6 +32,9 @@ def test_telegram_salary_regex_avoids_polynomial_backtracking() -> None:
         ("Senior Python Developer\nот 200 до 300к net\nУдалённо", 200_000, 300_000),
         ("Backend Engineer\n250 000 — 350 000 ₽ gross\nМосква", 250_000, 350_000),
         ("ML Engineer\nот 280к руб\nУдалёнка", 280_000, None),
+        ("Senior Python\n300 000 руб. на руки\nУдалённо", 300_000, 300_000),
+        ("Lead Backend\n250к net\nУдалённо", 250_000, 250_000),
+        ("Principal Architect\n1 200 000 ₽ gross\nМосква", 1_200_000, 1_200_000),
     )
     for post, exp_lo, exp_hi in cases:
         parsed = parser.parse_raw_post(post)
@@ -43,6 +47,7 @@ def test_telegram_salary_regex_avoids_polynomial_backtracking() -> None:
     started = time.perf_counter()
     assert _SALARY_RANGE_RUB_RE.search(adversarial_rx) is None
     assert _SALARY_FROM_RUB_RE.search(adversarial_rx) is None
+    assert _SALARY_SINGLE_RUB_RE.search(adversarial_rx) is None
     assert _SALARY_USD_EUR_RE.search(adversarial_rx) is None
     elapsed = time.perf_counter() - started
     assert elapsed < 0.5, f"Regex backtracking took too long: {elapsed:.3f}s"

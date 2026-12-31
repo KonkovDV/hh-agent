@@ -944,8 +944,8 @@
     "en": "SHA-256-pinned ESCO-RU snapshot (101/101 tokens, LCA), agentic taxonomy (mcp/a2a/rag), Merkle-logged FSRS-6 scheduling, and 5 After Apply modules."
   },
   "r27_c3_tag": {
-    "ru": "W3C VC · 23/23 мутаций",
-    "en": "W3C VC · 23/23 mutations"
+    "ru": "мутаций",
+    "en": "mutations"
   },
   "r27_c3_title": {
     "ru": "Подтверждения, арбитраж и аттестация релизов",
