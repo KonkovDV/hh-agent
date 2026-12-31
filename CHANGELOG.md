@@ -2,6 +2,8 @@
 
 ## До следующего релиза
 
+- Добавлен модуль [blind_eval.py](src/hh_agent/application/blind_eval.py) и команда `hh-agent blind-eval export|reconcile|evaluate` (`C-182`–`C-183`): валидация слепых наборов пар без двойного учёта версий профиля, экспорт обезличенных анкет без баллов программы, сверка двух независимых рецензентов с unweighted/quadratic-weighted Cohen's κ и арбитражем, однопроходная оценка стратегий с `tie_averaged_ndcg` (`null` при нулевом знаменателе) и строгое правило выбора порядка по профессиям (`C4`) с `reveal_receipt`.
+
 ## [1.15.0] — 2026-12-31
 
 - Локальный Docker Compose хранит до семи проверенных копий профиля и базы в отдельном томе. `python scripts/check_runtime.py --require-backup` проверяет доступ к панели, мосты Codex и Antigravity и статус копии за текущие сутки UTC.

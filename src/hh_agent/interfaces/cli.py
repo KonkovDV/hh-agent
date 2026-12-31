@@ -29,6 +29,19 @@ from hh_agent.application.ats_templates import (
     verify_ats_roundtrip,
 )
 from hh_agent.application.bandit import DEFAULT_LETTER_STYLES, ThompsonSamplingRouter
+from hh_agent.application.blind_eval import (
+    BlindBundle,
+    BlindEvalPair,
+    ReviewerLabel,
+    agreement_report_to_dict,
+    blind_eval_report_to_dict,
+    evaluate_blind_bundle,
+    export_blind_packet,
+    reconcile_reviewer_sheets,
+    reconciled_labels_from_dict,
+    reconciled_labels_to_dict,
+    reviewer_sheet_from_dict,
+)
 from hh_agent.application.career_os import (
     CareerLifecycleMode,
     evaluate_personal_career_os,
@@ -84,6 +97,7 @@ from hh_agent.domain.models import (
     ApplicationPolicy,
     ApplicationState,
     BanditArmStats,
+    CandidateProfile,
     ChatQuestion,
     ExecutionMode,
     SearchQuerySpec,
@@ -97,6 +111,7 @@ from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource, Officia
 from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import (
+    candidate_profile_from_dict,
     load_candidate_profile,
     load_json,
     load_policy,
@@ -112,6 +127,7 @@ from hh_agent.infrastructure.runtime_config import (
     bootstrap_workspace,
     build_llm_provider,
     file_revision,
+    import_resume_text_to_profile,
     import_resume_to_profile,
     list_profile_snapshots,
     load_dotenv_file,
@@ -2049,6 +2065,129 @@ def _cmd_career_os(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_blind_bundle(path: str | Path) -> BlindBundle:
+    raw = load_json(path)
+    if not isinstance(raw, dict):
+        raise ValueError("INVALID_BLIND_BUNDLE")
+    profiles_raw = raw.get("profiles")
+    pairs_raw = raw.get("pairs")
+    if not isinstance(profiles_raw, dict) or not isinstance(pairs_raw, list):
+        raise ValueError("INVALID_BLIND_BUNDLE")
+    profiles: dict[str, CandidateProfile] = {}
+    for pid, entry in profiles_raw.items():
+        if isinstance(entry, str):
+            profiles[str(pid)] = import_resume_text_to_profile(entry)
+        elif isinstance(entry, dict):
+            profiles[str(pid)] = candidate_profile_from_dict(entry)
+        else:
+            raise ValueError(f"INVALID_PROFILE_ENTRY:{pid}")
+    pairs: list[BlindEvalPair] = []
+    for row in pairs_raw:
+        if not isinstance(row, dict):
+            raise ValueError("INVALID_BLIND_PAIR")
+        pid = str(row["profile_id"])
+        if pid not in profiles:
+            raise ValueError(f"UNKNOWN_PROFILE_ID:{pid}")
+        pairs.append(
+            BlindEvalPair(
+                pair_id=str(row["pair_id"]),
+                profession=str(row["profession"]),
+                profile_id=pid,
+                profile=profiles[pid],
+                vacancy=vacancy_from_dict(row["vacancy"]),
+                canonical_profile_id=str(row.get("canonical_profile_id", "")),
+                group_id=str(row.get("group_id", "")),
+            )
+        )
+    return BlindBundle(
+        bundle_id=str(raw.get("bundle_id", "")),
+        data_origin=str(raw.get("data_origin", "")),
+        pairs=tuple(pairs),
+    )
+
+
+def _write_json_out(path: str | Path, payload: dict[str, object]) -> None:
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _cmd_blind_eval_export(args: argparse.Namespace) -> int:
+    bundle = _load_blind_bundle(args.bundle)
+    packet = export_blind_packet(bundle, reviewer_id=args.reviewer, seed=args.seed)
+    _write_json_out(args.out, packet)
+    print(
+        json.dumps(
+            {
+                "bundle_id": packet["bundle_id"],
+                "dataset_sha256": packet["dataset_sha256"],
+                "reviewer_id": packet["reviewer_id"],
+                "pairs": len(packet["labels"]),
+                "out": str(args.out),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_blind_eval_reconcile(args: argparse.Namespace) -> int:
+    bundle = _load_blind_bundle(args.bundle)
+    sheet_a = reviewer_sheet_from_dict(load_json(args.sheet_a))
+    sheet_b = reviewer_sheet_from_dict(load_json(args.sheet_b))
+    adjudications: dict[str, ReviewerLabel] | None = None
+    if args.adjudications:
+        adj_raw = load_json(args.adjudications)
+        if not isinstance(adj_raw, dict):
+            raise ValueError("INVALID_ADJUDICATIONS_FILE")
+        adjudications = {
+            str(pid): ReviewerLabel(
+                pair_id=str(row.get("pair_id", pid)),
+                relevance=row["relevance"],
+                mandatory_violation=row["mandatory_violation"],
+                has_unknown_gap=row["has_unknown_gap"],
+                note=str(row.get("note", "")),
+            )
+            for pid, row in adj_raw.items()
+        }
+    agreement, reconciled = reconcile_reviewer_sheets(bundle, sheet_a, sheet_b, adjudications=adjudications)
+    payload: dict[str, object] = {
+        "bundle_id": bundle.bundle_id,
+        "dataset_sha256": sheet_a.dataset_sha256,
+        "agreement": agreement_report_to_dict(agreement),
+        "reconciled": reconciled_labels_to_dict(reconciled),
+    }
+    _write_json_out(args.out, payload)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_blind_eval_evaluate(args: argparse.Namespace) -> int:
+    bundle = _load_blind_bundle(args.bundle)
+    labels_raw = load_json(args.labels)
+    if not isinstance(labels_raw, dict):
+        raise ValueError("INVALID_LABELS_FILE")
+    reconciled = reconciled_labels_from_dict(labels_raw)
+    policy = load_policy(args.policy) if args.policy and Path(args.policy).exists() else ApplicationPolicy()
+    ref_now = parse_iso_dt(args.now) if args.now else utc_now()
+    report = evaluate_blind_bundle(
+        bundle=bundle,
+        reconciled=reconciled,
+        llm_factory=LocalHeuristicLLMProvider,
+        policy=policy,
+        k=args.k,
+        now=ref_now,
+        min_profiles_per_profession=args.min_profiles,
+        app_version=__version__,
+    )
+    payload = blind_eval_report_to_dict(report)
+    if args.out:
+        _write_json_out(args.out, payload)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hh-agent", description="Подбор вакансий, подготовка резюме и учёт откликов")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -2627,6 +2766,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_cos.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_cos.add_argument("--now", default=FIXTURE_TIME)
     p_cos.set_defaults(func=_cmd_career_os)
+
+    p_be = sub.add_parser(
+        "blind-eval",
+        help="Слепая разметка двумя рецензентами, согласование kappa и выбор порядка по профессиям (C1/C2/C4)",
+    )
+    be_sub = p_be.add_subparsers(dest="blind_eval_command", required=True)
+
+    p_be_exp = be_sub.add_parser("export", help="Экспортировать обезличенную анкету без баллов программы")
+    p_be_exp.add_argument("--bundle", required=True)
+    p_be_exp.add_argument("--reviewer", required=True)
+    p_be_exp.add_argument("--out", required=True)
+    p_be_exp.add_argument("--seed", type=int, default=2026)
+    p_be_exp.set_defaults(func=_cmd_blind_eval_export)
+
+    p_be_rec = be_sub.add_parser("reconcile", help="Сверить листы двух рецензентов и применить арбитраж")
+    p_be_rec.add_argument("--bundle", required=True)
+    p_be_rec.add_argument("--sheet-a", required=True)
+    p_be_rec.add_argument("--sheet-b", required=True)
+    p_be_rec.add_argument("--adjudications")
+    p_be_rec.add_argument("--out", required=True)
+    p_be_rec.set_defaults(func=_cmd_blind_eval_reconcile)
+
+    p_be_eval = be_sub.add_parser("evaluate", help="Оценить стратегии после согласования разметки (правило C4)")
+    p_be_eval.add_argument("--bundle", required=True)
+    p_be_eval.add_argument("--labels", required=True)
+    p_be_eval.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_be_eval.add_argument("--k", type=int, default=5)
+    p_be_eval.add_argument("--min-profiles", type=int, default=2)
+    p_be_eval.add_argument("--now", default=FIXTURE_TIME)
+    p_be_eval.add_argument("--out")
+    p_be_eval.set_defaults(func=_cmd_blind_eval_evaluate)
 
     return parser
 

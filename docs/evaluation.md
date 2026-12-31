@@ -55,6 +55,23 @@ hh-agent eval-sandbox --sweep-criteria --dataset data/fixtures/sandbox_multidoma
 
 [План пилота](market.md) описывает отдельную проверку на реальных откликах с согласия участников.
 
+## Слепая разметка и выбор порядка по профессиям (C1/C2/C4)
+
+Для независимого сравнения стратегий после общих фильтров добавлена локальная команда `hh-agent blind-eval` (реализация в [blind_eval.py](../src/hh_agent/application/blind_eval.py)). Набор пар валидируется на уникальность `pair_id`, отсутствие двойного учёта версий одного профиля (`canonical_profile_id`, `vacancy_id`) и принадлежность каждой группы `group_id` одной профессии.
+
+```bash
+hh-agent blind-eval export --bundle bundle.json --reviewer rev_a --out sheet_a.json
+hh-agent blind-eval export --bundle bundle.json --reviewer rev_b --out sheet_b.json
+hh-agent blind-eval reconcile --bundle bundle.json --sheet-a sheet_a.json --sheet-b sheet_b.json --adjudications adj.json --out reconciled.json
+hh-agent blind-eval evaluate --bundle bundle.json --labels reconciled.json --k 5 --min-profiles 2 --out report.json
+```
+
+1. `export` формирует обезличенную анкету (без ФИО, email, телефона, Telegram и без баллов, ведерок и вердиктов программы) с отдельным детерминированным порядком для каждого рецензента и каноническим JCS SHA-256 `dataset_sha256`.
+2. `reconcile` требует двух разных рецензентов, проверяет совпадение `dataset_sha256` и полного множества `pair_id`, считает долю точного совпадения по `(relevance, mandatory_violation, has_unknown_gap)`, согласие по обязательным нарушениям, а также unweighted и quadratic-weighted Cohen's κ (возвращает `null` при вырожденном знаменателе). Неразрешённые разногласия блокируют запуск `evaluate` (`UNRESOLVED_DISAGREEMENTS`).
+3. `evaluate` прогоняет `filtered_tier1` и сравниваемые стратегии на одном разборе каждой пары, считает `tie_averaged_ndcg` (McSherry и Najork, 2008), `false_exclusion_rate`, `manual_review_rate` и `missed_mandatory_violations` (`null` при нулевом знаменателе) и сохраняет `reveal_receipt` с хэшами набора, меток и протокола. По правилу `C4` профессия переходит с `filtered_tier1` на кандидата только при `>= min_profiles` оцениваемых профилях, строгом росте среднего `tie_averaged_ndcg`, отсутствии регрессии на отдельных профилях, отсутствии новых ложных исключений, роста ручного просмотра и пропущенных нарушений обязательных требований.
+
+Живая разметка двумя независимыми рецензентами (`C1`) и однократное раскрытие контрольной выборки остаются ручным этапом — команда не создаёт синтетических меток и не меняет рабочую политику автоматически.
+
 ## Поиск по названию и расширение по навыкам
 
 ```bash
