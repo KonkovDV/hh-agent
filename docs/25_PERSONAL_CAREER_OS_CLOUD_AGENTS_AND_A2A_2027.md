@@ -2,7 +2,7 @@
 title: "25. Personal Career OS, облачные агенты (Claude Duet, Dots, Muse, Grok Bot) и протокол A2A (2027–2028)"
 doc_id: "25"
 status: active
-version: "1.17.0"
+version: "1.18.0"
 last_updated: "2026-12-31"
 ---
 
