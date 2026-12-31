@@ -96,6 +96,29 @@ jobs:
         working-directory: dist
         run: sha256sum --strict --check SHA256SUMS.txt
 
+      - name: Verify tag signature when enabled by owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_SIGNED_TAGS: ${{ vars.REQUIRE_SIGNED_TAGS }}
+        run: |
+          if [ "${REQUIRE_SIGNED_TAGS:-false}" != "true" ]; then
+            echo "Owner tag signature enforcement not enabled (vars.REQUIRE_SIGNED_TAGS != true)."
+            exit 0
+          fi
+          REF_JSON="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          OBJ_TYPE="$(echo "$REF_JSON" | jq -r '.object.type')"
+          OBJ_SHA="$(echo "$REF_JSON" | jq -r '.object.sha')"
+          if [ "$OBJ_TYPE" != "tag" ]; then
+            echo "Expected signed annotated tag object, got: $OBJ_TYPE" >&2
+            exit 1
+          fi
+          VERIFIED="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$OBJ_SHA" --jq '.verification.verified')"
+          if [ "$VERIFIED" != "true" ]; then
+            echo "Tag $GITHUB_REF_NAME signature is not verified by GitHub (verified=$VERIFIED)." >&2
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME cryptographic signature verified."
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,7 +1,7 @@
 ---
 title: "05. Аудит, Триаж, Red Team и Murder Board (6 ролей)"
 doc_id: "05"
-status: active
+status: historical
 version: "1.0.0"
 last_updated: "2026-12-26"
 ---
@@ -9,6 +9,8 @@ last_updated: "2026-12-26"
 [← Карта документов](README.md) · [README](../README.md) · [← 04](04_MVP_ROADMAP_2027_2028.md) · [06 →](06_OSINT_SOTA_2027_MASTERPLAN.md)
 
 # 05. Аудит, Триаж, Red Team и Murder Board (6 ролей) — `hh-agent v0.3.0`
+
+> **Исторический снимок (`v0.3.0`, 2026-12-26).** Актуальные инварианты на `v1.16.0`, property-тест изоляции нотариуса `OFF == ON` (`tests/test_security_audit_hardening_v130.py`, `tests/test_architecture_boundaries.py`) и `9/9` граничных мутаций поддерживаются в [`CLAIMS_REGISTRY.md`](../CLAIMS_REGISTRY.md) (`C-01`–`C-188`) и [`docs/release.md`](release.md).
 
 > Проведено по результатам аудита архитектуры `hh-agent`, а также лучших практик открытых репозиториев (`KonkovDV/fsp-talent`, `KonkovDV/Provero`, `KonkovDV/Mandat`, `KonkovDV/RailBreak`, `KonkovDV/SynAPS`) и открытых ATS/job-search решений (`diktator06-fsp-scout`, `Digital-platform-aggregator-of-IT-vacancies-FSP-`, `hh-but-it-works`, `andercat2-fsp-career`, `invite-match`).
 

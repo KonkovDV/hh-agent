@@ -20,14 +20,30 @@ CASES = (
     ("safety/url_guard.py", "100.100.100.200", "100.100.100.202", "test_metadata_exception_is_narrow"),
     ("interfaces/mcp_framing.py", "int(digits) > MAX_MESSAGE_BYTES", "int(digits) > MAX_MESSAGE_BYTES + 1",
      "test_frame_limit_is_inclusive"),
+    ("infrastructure/daily_backups.py", "result = verify_workspace_backup(target)",
+     'result = {"profile_included": True, "created_day_utc": day.isoformat()}',
+     "test_daily_backup_verifies_existing_slot_on_restart"),
+    ("infrastructure/backup.py", "any(p.exists() for p in sidecars)", "False",
+     "test_restore_refuses_live_wal_sidecar"),
+    ("domain/salary_tax.py", "return _annual_net(amount) // 12 if gross else amount",
+     "return net_monthly(amount) if gross else amount",
+     "test_whole_net_rub_does_not_round_before_comparison"),
+    ("application/a2a_protocol.py", "return self._failed_by_employer.get(key, 0) >= self.max_failed_probes",
+     "return False",
+     "test_probe_guard_locks_after_max_failed_probes"),
 )
 
 
 def check(directory: Path, expected_failure: str | None) -> None:
     report = directory / "results.xml"
     report.unlink(missing_ok=True)
+    basetemp = directory / ".pytest_tmp"
+    shutil.rmtree(basetemp, ignore_errors=True)
     result = subprocess.run(
-        [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml", str(report), TEST],
+        [
+            sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+            "--basetemp", str(basetemp), "--junitxml", str(report), TEST,
+        ],
         cwd=directory, capture_output=True, text=True, timeout=60,
         env={**os.environ, "PYTHONPATH": str(directory), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": ""},
     )
