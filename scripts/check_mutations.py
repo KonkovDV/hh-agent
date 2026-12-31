@@ -96,6 +96,10 @@ CASES = (
      "if newlines >= 2:",
      "if newlines >= 3:",
      "test_contract_splitter_splits_paragraphs_and_sentences_linearly"),
+    ("infrastructure/vacancy_inbox.py",
+     "_MAX_FEED_VACANCIES = 64",
+     "_MAX_FEED_VACANCIES = 0",
+     "test_vacancy_inbox_ingests_json_csv_feed_and_skips_closed_rows"),
 )
 
 

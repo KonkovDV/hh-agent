@@ -109,7 +109,8 @@ def diagnose(port: int, client: str, env_file: Path, *, require_backup: bool = F
     result["ok"] = result["manual_submission"] and state not in ("retrying", "unavailable")
     if require_backup and (state != "verified" or day != datetime.now(UTC).date().isoformat()):
         result["ok"] = False
-    for name in (("codex", "antigravity") if client == "all" else (client,)):
+    clients = () if client == "none" else (("codex", "antigravity") if client == "all" else (client,))
+    for name in clients:
         try:
             if name == "codex":
                 report = check_codex.check(check_codex.registration(), url, env_file)
@@ -128,7 +129,7 @@ def diagnose(port: int, client: str, env_file: Path, *, require_backup: bool = F
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--client", choices=("all", "codex", "antigravity"), default="all")
+    parser.add_argument("--client", choices=("all", "codex", "antigravity", "none"), default="all")
     parser.add_argument("--require-backup", action="store_true", help="Require a verified daily backup")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
