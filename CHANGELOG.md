@@ -1,6 +1,6 @@
 # История изменений
 
-## До следующего релиза
+## [1.16.0] — 2026-12-31
 
 - Закрыты аудит-находки целостности и регуляторные P0 (`C-210`–`C-212`): закреплён канонический LF SHA-256 (`059a4eae…e412`) и JCS SHA-256 (`b52eef44…b429`) holdout-набора в `.gitattributes`, `sandbox_eval.py::verify_holdout_bytes()`, CLI `eval-sandbox --holdout` и `scripts/lint_claims.py::check_holdout_sha_sync()`; добавлено календарное переключение МРОТ (`mrot_for_date`: `27 093 ₽` в 2026 / `28 935 ₽` с `2027-01-01`) во всех детекторах, квартилях, A2A, `calm_pace` и `site/try.js`; реализован API-пивот `hh.ru` `2027-02-08` (`hh_api_access_advisory()` в `doctor` и deprecation `sync-live`); устранены швы CSV `is_open=false`, `APPROVED → WITHDRAWN`, санитизации `.md`/URL в `career_page_import.py`, проброса intent-осей в `_load_blind_bundle()` и отрисовки `funnel_stage` в Web UI; расширен `scripts/check_mutations.py` до **`19/19`**, а на GitHub Pages добавлен вычисляемый артефакт `demo/holdout-eval.json` и счётчик мутаций.
 
