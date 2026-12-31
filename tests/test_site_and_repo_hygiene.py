@@ -78,7 +78,7 @@ def test_build_and_verify_github_pages_site(tmp_path: Path) -> None:
     assert verify_site.verify_site(site_out) == []
     assert lint_claims.main([str(site_out)]) == 0
     assert summary["test_count_unit"] == "test_functions_before_parametrization"
-    assert summary["mutations_count"] == 19
+    assert summary["mutations_count"] == 21
     assert summary["holdout"]["sha256_pinned_verified"] is True
     assert summary["holdout"]["n"] == 48
     holdout_demo = json.loads((site_out / "demo/holdout-eval.json").read_text(encoding="utf-8"))

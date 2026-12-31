@@ -60,6 +60,14 @@ CASES = (
      "if ref >= eff_date:",
      "if ref > eff_date:",
      "test_mrot_2027_effective_date_boundary_is_inclusive"),
+    ("infrastructure/credentials_import.py",
+     'raise ValueError("CREDENTIAL_SOURCE_SELF_DECLARED_FORBIDDEN")',
+     "return VerificationLevel.SELF_DECLARED",
+     "test_credentials_import_rejects_self_declared"),
+    ("infrastructure/hh_api_adapter.py",
+     "after_cutoff = ref_date >= HH_API_VACANCY_POLICY_DATE",
+     "after_cutoff = ref_date > HH_API_VACANCY_POLICY_DATE",
+     "test_api_pivot_cutoff_date_is_inclusive"),
 )
 
 

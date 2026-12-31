@@ -1,5 +1,9 @@
 # История изменений
 
+## До следующего релиза
+
+- Реализован пакет 2027-готовности (`C-213`–`C-216`): локальный импортёр подтверждений навыков (`src/hh_agent/infrastructure/credentials_import.py`, CLI `hh-agent import-credentials --preview/--confirm`) с нормализацией псевдонимов (`gosuslugi_etk`, `hh_certified`, `gosuslugi_skill`, `github`) на канонический `VerificationLevel` без дублей enum, криптографической проверкой W3C VC 2.0 `eddsa-jcs-2022` и fail-closed отказом на `self_declared`; оффлайн/opt-in `--live` скрипт диагностики пивота API `hh.ru` `2027-02-08` ([`scripts/check_api_pivot.py`](scripts/check_api_pivot.py)) и lint-правило `check_api_pivot_claims()` в `scripts/lint_claims.py`; агентная таксономия (`mcp`, `a2a`, `rag`, `llm-agents`, `orchestration`) с opt-in эвристическими весами `hh-agent career-gap --demand-weights` без изменения SHA-256 снимка ESCO-RU (`101/101`); расширение `scripts/check_mutations.py` до **`21/21`** граничных мутаций.
+
 ## [1.16.0] — 2026-12-31
 
 - Закрыты аудит-находки целостности и регуляторные P0 (`C-210`–`C-212`): закреплён канонический LF SHA-256 (`059a4eae…e412`) и JCS SHA-256 (`b52eef44…b429`) holdout-набора в `.gitattributes`, `sandbox_eval.py::verify_holdout_bytes()`, CLI `eval-sandbox --holdout` и `scripts/lint_claims.py::check_holdout_sha_sync()`; добавлено календарное переключение МРОТ (`mrot_for_date`: `27 093 ₽` в 2026 / `28 935 ₽` с `2027-01-01`) во всех детекторах, квартилях, A2A, `calm_pace` и `site/try.js`; реализован API-пивот `hh.ru` `2027-02-08` (`hh_api_access_advisory()` в `doctor` и deprecation `sync-live`); устранены швы CSV `is_open=false`, `APPROVED → WITHDRAWN`, санитизации `.md`/URL в `career_page_import.py`, проброса intent-осей в `_load_blind_bundle()` и отрисовки `funnel_stage` в Web UI; расширен `scripts/check_mutations.py` до **`19/19`**, а на GitHub Pages добавлен вычисляемый артефакт `demo/holdout-eval.json` и счётчик мутаций.

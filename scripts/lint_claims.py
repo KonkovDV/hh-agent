@@ -198,6 +198,36 @@ def check_holdout_sha_sync() -> list[str]:
     return errors
 
 
+def check_api_pivot_claims() -> list[str]:
+    """Запрещает в активной документации обещания «публичного поиска api.hh.ru без токена» (пивот 2027-02-08)."""
+    hits: list[str] = []
+    stale_api_rx = re.compile(
+        r"(?:публичн\w+\s+(?:поиск|доступ\s+к\s+вакансиям|api\.hh\.ru)|"
+        r"поиск\s+вакансий\s+через\s+api\.hh\.ru\s+без\s+токена|"
+        r"public\s+(?:vacancy\s+search\s+without\s+token|api\.hh\.ru))",
+        re.IGNORECASE,
+    )
+    for rel in (
+        "README.md",
+        "README.en.md",
+        "LIMITS.md",
+        "docs/operations.md",
+        "docs/12_MCP_AGENT_INTEGRATION.md",
+        "docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md",
+        "docs/roadmap.md",
+        "site/copy.json",
+        "site/index.html",
+        "site/try.html",
+    ):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if stale_api_rx.search(line):
+                hits.append(f"{rel}:{line_no}: устаревшее обещание публичного доступа к api.hh.ru (пивот 2027-02-08)")
+    return hits
+
+
 def check_evidence_tag_sync(evidence_path: Path, tag: str | None = None) -> list[str]:
     """Проверяет совпадение `evidence-summary.json` (`version`, `source_revision`) с git-тегом."""
     if not evidence_path.is_file():
@@ -277,7 +307,8 @@ def main(argv: list[str] | None = None) -> int:
     range_hits = check_claims_registry_range()
     mcp_hits = check_mcp_tool_count_sync()
     holdout_hits = check_holdout_sha_sync()
-    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits, *mcp_hits, *holdout_hits]
+    api_pivot_hits = check_api_pivot_claims()
+    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits, *mcp_hits, *holdout_hits, *api_pivot_hits]
     if errors:
         sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in errors) + "\n")
         return 1

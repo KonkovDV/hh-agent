@@ -127,6 +127,7 @@ from hh_agent.infrastructure.agent_connect import connect_all_agents
 from hh_agent.infrastructure.autopilot import AutopilotController
 from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup, verify_workspace_backup
 from hh_agent.infrastructure.career_page_import import import_career_feed
+from hh_agent.infrastructure.credentials_import import import_credentials_to_profile
 from hh_agent.infrastructure.hh_api_adapter import (
     FixtureVacancySource,
     OfficialHHApiClient,
@@ -1939,7 +1940,7 @@ def _cmd_career_gap(args: argparse.Namespace) -> int:
             vacancies = repo.list_vacancies(limit=100)
     else:
         vacancies = FixtureVacancySource(args.vacancies).fetch_vacancies()
-    report = analyze_career_gap(profile, vacancies)
+    report = analyze_career_gap(profile, vacancies, use_demand_weights=bool(getattr(args, "demand_weights", False)))
     print(json.dumps(dataclasses.asdict(report), ensure_ascii=False, indent=2))
     return 0
 
@@ -2949,6 +2950,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_gap.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_gap.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_gap.add_argument("--db")
+    p_gap.add_argument(
+        "--demand-weights",
+        action="store_true",
+        help="Применить эвристические веса агентского спроса (mcp, a2a, rag, llm-agents, orchestration)",
+    )
     p_gap.set_defaults(func=_cmd_career_gap)
 
     p_mp = sub.add_parser("market-pulse", help="Рыночные квартили ЗП (net RUB, МРОТ 2026, fork_span) и пульс воронки")
@@ -3191,6 +3197,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_sg.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
     p_sg.set_defaults(func=_cmd_screening_gaps)
 
+    p_cred = sub.add_parser(
+        "import-credentials",
+        help="Локальный импорт подтверждений навыков (ЭТК/Госуслуги/hh.ru/W3C VC) в профиль без сети",
+    )
+    p_cred.add_argument("--input", required=True, help="Путь к локальному .json или .csv файлу подтверждений")
+    p_cred.add_argument("--profile", default=LOCAL_PROFILE_PATH, help="Путь к профилю кандидата")
+    p_cred.add_argument("--upgrade-matching-facts", action="store_true", help="Повысить verification_status совпадающих фактов")
+    p_cred.add_argument("--now")
+    cred_mode = p_cred.add_mutually_exclusive_group()
+    cred_mode.add_argument("--preview", action="store_true", help="Предпросмотр без записи профиля (возвращает revision)")
+    cred_mode.add_argument("--confirm", metavar="REVISION", help="Подтвердить запись профиля по полученной revision")
+    p_cred.set_defaults(func=_cmd_import_credentials)
+
     return parser
 
 
@@ -3230,6 +3249,51 @@ def _cmd_screening_gaps(args: argparse.Namespace) -> int:
         raise ConfigValidationError("Укажите --vacancy-file или существующий --vacancy-id в --db")
     report = build_screening_gap_report(vacancy, profile)
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_import_credentials(args: argparse.Namespace) -> int:
+    source = Path(args.input)
+    target = Path(args.profile)
+    before = file_revision(target)
+    if before is None:
+        raise ConfigValidationError(f"Профиль не найден: {target}")
+    src_rev = file_revision(source)
+    if src_rev is None:
+        raise ConfigValidationError(f"Файл сертификатов не найден: {source}")
+    profile = load_candidate_profile(target)
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    updated, report = import_credentials_to_profile(
+        profile,
+        source,
+        upgrade_matching_facts=bool(args.upgrade_matching_facts),
+        now=ref_now,
+    )
+    if file_revision(source) != src_rev or file_revision(target) != before:
+        raise ValueError("Профиль или файл сертификатов изменился во время чтения. Повторите --preview.")
+    revision = hashlib.sha256(
+        json.dumps(
+            {
+                "before": before,
+                "source": src_rev,
+                "upgrade_matching_facts": bool(args.upgrade_matching_facts),
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    payload: dict[str, object] = {
+        "preview": bool(args.preview),
+        "revision": revision,
+        "report": report.to_dict(),
+    }
+    if args.preview:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    if args.confirm != revision:
+        raise ValueError("Для сохранения подтверждений в профиль выполните --preview, затем укажите --confirm REVISION.")
+    save_profile_json(updated, target, expected_revision=before)
+    payload["saved"] = True
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
 
