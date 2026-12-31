@@ -7,7 +7,7 @@ import math
 import random
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from itertools import groupby
 from typing import Any
@@ -24,6 +24,7 @@ from hh_agent.safety.jcs_merkle import canonicalize_jcs
 
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
+from .pii import redact_public_fields
 from .scoring import ResumeSlotSelector, Tier1HybridScorer
 
 BASELINE_STRATEGY_NAME = "filtered_tier1"
@@ -105,6 +106,21 @@ class ReconciledLabel:
     def __post_init__(self) -> None:
         if self.status not in _VALID_RECONCILED_STATUSES:
             raise ValueError("INVALID_RECONCILED_STATUS")
+        a = ReviewerLabel(self.pair_id, self.reviewer_a_relevance, self.reviewer_a_mandatory_violation,
+                          self.reviewer_a_has_unknown_gap)
+        b = ReviewerLabel(self.pair_id, self.reviewer_b_relevance, self.reviewer_b_mandatory_violation,
+                          self.reviewer_b_has_unknown_gap)
+        if (a == b) != (self.status == "unanimous"):
+            raise ValueError("INCONSISTENT_REVIEWERS")
+        if self.status == "unresolved":
+            if (self.relevance, self.mandatory_violation, self.has_unknown_gap) != (None, None, None):
+                raise ValueError("UNRESOLVED_WITH_DECISION")
+        else:
+            if self.relevance is None or self.mandatory_violation is None or self.has_unknown_gap is None:
+                raise ValueError("INCOMPLETE_DECISION")
+            final = ReviewerLabel(self.pair_id, self.relevance, self.mandatory_violation, self.has_unknown_gap)
+            if self.status == "unanimous" and final != a:
+                raise ValueError("INCONSISTENT_UNANIMOUS_LABEL")
 
 
 @dataclass(frozen=True)
@@ -277,7 +293,26 @@ def _vacancy_public_dict(vacancy: Vacancy) -> dict[str, Any]:
         "salary": salary,
         "key_skills": list(vacancy.key_skills),
         "description": vacancy.description,
+        "archived": vacancy.archived,
+        "has_test": vacancy.has_test,
+        "external_form": bool(vacancy.response_url),
+        "reviewed_requirement": vacancy.reviewed_requirement,
     }
+
+
+def _review_context(pair: BlindEvalPair) -> dict[str, Any]:
+    return redact_public_fields({
+        "profession": pair.profession,
+        "profile": _zero_pii_profile(pair.profile),
+        "vacancy": _vacancy_public_dict(pair.vacancy),
+    }, pair.profile)
+
+
+def _check_codes(profile: CandidateProfile, *codes: str) -> None:
+    # Replacing identifiers would break joins and could collapse two different pairs.
+    raw = {"codes": list(codes)}
+    if redact_public_fields(raw, profile) != raw:
+        raise ValueError("USE_PSEUDONYMOUS_CODES")
 
 
 def validate_blind_bundle(bundle: BlindBundle) -> None:
@@ -291,9 +326,13 @@ def validate_blind_bundle(bundle: BlindBundle) -> None:
 
     seen_pair_ids: set[str] = set()
     seen_canonical_pairs: set[tuple[str, str]] = set()
+    canonical_by_profile: dict[str, str] = {}
     group_professions: dict[str, str] = {}
 
     for pair in bundle.pairs:
+        _check_codes(pair.profile, bundle.bundle_id, bundle.data_origin, pair.pair_id, pair.profile_id,
+                     pair.profession, pair.canonical_profile_id, pair.group_id, pair.relocation_mode,
+                     pair.salary_floor_mode, pair.work_format_slice)
         if not pair.pair_id.strip():
             raise ValueError("EMPTY_PAIR_ID")
         if not pair.profession.strip():
@@ -308,6 +347,8 @@ def validate_blind_bundle(bundle: BlindBundle) -> None:
         if canon_key in seen_canonical_pairs:
             raise ValueError("DUPLICATE_CANONICAL_PROFILE_VACANCY")
         seen_canonical_pairs.add(canon_key)
+        if canonical_by_profile.setdefault(pair.profile_id, pair.canonical_profile_id) != pair.canonical_profile_id:
+            raise ValueError("INCONSISTENT_CANONICAL_PROFILE")
 
         prev_prof = group_professions.get(pair.group_id)
         if prev_prof is not None and prev_prof != pair.profession:
@@ -315,34 +356,42 @@ def validate_blind_bundle(bundle: BlindBundle) -> None:
         group_professions[pair.group_id] = pair.profession
 
 
+def _ranking_inputs(pair: BlindEvalPair) -> dict[str, Any]:
+    """Internal fingerprint material only. Never export the full profile or the external URL."""
+    profile = asdict(pair.profile)
+    for field in ("candidate_id", "full_name", "email", "phone", "telegram"):
+        del profile[field]
+    for slot in profile["resume_slots"]:
+        slot["updated_at"] = slot["updated_at"].isoformat()
+    vacancy = asdict(pair.vacancy)
+    vacancy["published_at"] = pair.vacancy.published_at.isoformat()
+    vacancy["response_url"] = bool(pair.vacancy.response_url)
+    return {
+        "pair_id": pair.pair_id, "profession": pair.profession, "profile_id": pair.profile_id,
+        "canonical_profile_id": pair.canonical_profile_id, "group_id": pair.group_id,
+        "intents": _resolve_pair_intents(pair), "profile": profile, "vacancy": vacancy,
+    }
+
+
 def compute_bundle_sha256(bundle: BlindBundle) -> str:
-    """Канонический SHA-256 (RFC 8785 JCS) обезличенного набора пар."""
+    """Bind annotations to ranking inputs, including eligibility rules and intent slices."""
     validate_blind_bundle(bundle)
-    canonical_pairs = [
-        {
-            "pair_id": p.pair_id,
-            "profession": p.profession,
-            "profile_id": p.profile_id,
-            "canonical_profile_id": p.canonical_profile_id,
-            "group_id": p.group_id,
-            "profile": _zero_pii_profile(p.profile),
-            "vacancy": _vacancy_public_dict(p.vacancy),
-        }
-        for p in sorted(bundle.pairs, key=lambda item: item.pair_id)
-    ]
     payload = {
+        "schema": "blind-eval-v2",
         "bundle_id": bundle.bundle_id,
         "data_origin": bundle.data_origin,
-        "pairs": canonical_pairs,
+        "pairs": [_ranking_inputs(p) for p in sorted(bundle.pairs, key=lambda p: p.pair_id)],
     }
     return hashlib.sha256(canonicalize_jcs(payload).encode("utf-8")).hexdigest()
 
 
 def export_blind_packet(bundle: BlindBundle, reviewer_id: str, seed: int = 2026) -> dict[str, Any]:
-    """Экспортирует слепую анкету Zero-PII без баллов и вердиктов программы."""
+    """Экспортирует анкету с маскированием контактов, без баллов и вердиктов программы."""
     if not reviewer_id.strip():
         raise ValueError("EMPTY_REVIEWER_ID")
     dataset_sha = compute_bundle_sha256(bundle)
+    for pair in bundle.pairs:
+        _check_codes(pair.profile, reviewer_id)
     rng_seed = int(hashlib.sha256(f"{dataset_sha}:{reviewer_id}:{seed}".encode()).hexdigest()[:16], 16)
     rng = random.Random(rng_seed)
     ordered = sorted(bundle.pairs, key=lambda p: p.pair_id)
@@ -363,9 +412,7 @@ def export_blind_packet(bundle: BlindBundle, reviewer_id: str, seed: int = 2026)
         "labels": [
             {
                 "pair_id": p.pair_id,
-                "profession": p.profession,
-                "profile": _zero_pii_profile(p.profile),
-                "vacancy": _vacancy_public_dict(p.vacancy),
+                **_review_context(p),
                 "relevance": None,
                 "mandatory_violation": None,
                 "has_unknown_gap": None,
@@ -652,7 +699,9 @@ def evaluate_blind_bundle(
     expected_ids = {p.pair_id for p in bundle.pairs}
     if set(reconciled) != expected_ids:
         raise ValueError("LABEL_SET_MISMATCH")
-    for lbl in reconciled.values():
+    for pid, lbl in reconciled.items():
+        if pid != lbl.pair_id:
+            raise ValueError("LABEL_PAIR_ID_MISMATCH")
         if (
             lbl.status == "unresolved"
             or lbl.relevance is None
@@ -707,7 +756,7 @@ def evaluate_blind_bundle(
 
     grouped_profiles: dict[tuple[str, str], list[_AssessedPair]] = defaultdict(list)
     for item in assessed:
-        grouped_profiles[(item.pair.profession, item.pair.profile_id)].append(item)
+        grouped_profiles[(item.pair.profession, item.pair.canonical_profile_id)].append(item)
 
     profile_metrics: list[ProfileStrategyMetrics] = []
     metrics_by_prof_strat: dict[tuple[str, str], list[ProfileStrategyMetrics]] = defaultdict(list)
@@ -880,6 +929,7 @@ def evaluate_blind_bundle(
 
     labels_sha = _compute_labels_sha256(reconciled)
     protocol_payload = {
+        "evaluated_at": ref_now.isoformat(),
         "k": k,
         "min_profiles_per_profession": min_profiles_per_profession,
         "strategies": [
@@ -896,6 +946,14 @@ def evaluate_blind_bundle(
             "min_salary_rub": policy.min_salary_rub,
             "min_tier1_score": policy.min_tier1_score,
             "dilution_penalty_weight": policy.dilution_penalty_weight,
+            "strong_fit_threshold": policy.strong_fit_threshold,
+            "consider_threshold": policy.consider_threshold,
+            "blacklisted_employers": sorted(policy.blacklisted_employers),
+            "exclude_regexes": list(policy.exclude_regexes),
+            "include_regexes": list(policy.include_regexes),
+            "allowed_work_formats": sorted(policy.allowed_work_formats),
+            "require_city_match_for_onsite": policy.require_city_match_for_onsite,
+            "ghost_job_max_age_days": policy.ghost_job_max_age_days,
         },
     }
     protocol_sha = hashlib.sha256(canonicalize_jcs(protocol_payload).encode("utf-8")).hexdigest()
@@ -903,6 +961,7 @@ def evaluate_blind_bundle(
         "dataset_sha256": dataset_sha,
         "labels_sha256": labels_sha,
         "protocol_sha256": protocol_sha,
+        "evaluated_at": ref_now.isoformat(),
         "app_version": app_version,
         "single_reveal_warning": "Контрольную разметку раскрывают один раз. Для повторной настройки нужен новый набор.",
     }
@@ -948,11 +1007,22 @@ def evaluate_blind_bundle(
     )
 
 
-def reviewer_sheet_from_dict(data: dict[str, Any]) -> ReviewerSheet:
+def reviewer_sheet_from_dict(data: dict[str, Any], *, bundle: BlindBundle | None = None) -> ReviewerSheet:
     """Читает заполненный лист рецензента из JSON."""
+    if not isinstance(data, dict) or not isinstance(data.get("reviewer_id"), str):
+        raise ValueError("INVALID_REVIEWER_SHEET")
     labels_raw = data.get("labels")
     if not isinstance(labels_raw, list):
         raise ValueError("INVALID_LABELS_LIST")
+    pairs = {p.pair_id: p for p in bundle.pairs} if bundle is not None else {}
+    for row in labels_raw:
+        if (not isinstance(row, dict) or not isinstance(row.get("pair_id"), str)
+                or not {"relevance", "mandatory_violation", "has_unknown_gap"} <= row.keys()):
+            raise ValueError("INVALID_REVIEWER_ROW")
+        if bundle is not None:
+            pair = pairs.get(row["pair_id"])
+            if pair is None or any(row.get(k) != v for k, v in _review_context(pair).items()):
+                raise ValueError("REVIEW_CONTEXT_MISMATCH")
     labels = tuple(
         ReviewerLabel(
             pair_id=str(row["pair_id"]),
@@ -1006,20 +1076,23 @@ def reconciled_labels_from_dict(data: dict[str, Any]) -> dict[str, ReconciledLab
     raw_map = data["reconciled"] if "reconciled" in data and isinstance(data["reconciled"], dict) else data
     result: dict[str, ReconciledLabel] = {}
     for pid, row in raw_map.items():
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not isinstance(pid, str) or row.get("pair_id") != pid:
             raise ValueError("INVALID_RECONCILED_ENTRY")
+        if not {"status", "reviewer_a_relevance", "reviewer_b_relevance", "reviewer_a_mandatory_violation",
+                "reviewer_b_mandatory_violation", "reviewer_a_has_unknown_gap", "reviewer_b_has_unknown_gap"} <= row.keys():
+            raise ValueError("INCOMPLETE_RECONCILED_ENTRY")
         result[str(pid)] = ReconciledLabel(
             pair_id=str(row["pair_id"]),
             relevance=row.get("relevance"),
             mandatory_violation=row.get("mandatory_violation"),
             has_unknown_gap=row.get("has_unknown_gap"),
             status=str(row["status"]),
-            reviewer_a_relevance=int(row["reviewer_a_relevance"]),
-            reviewer_b_relevance=int(row["reviewer_b_relevance"]),
-            reviewer_a_mandatory_violation=bool(row["reviewer_a_mandatory_violation"]),
-            reviewer_b_mandatory_violation=bool(row["reviewer_b_mandatory_violation"]),
-            reviewer_a_has_unknown_gap=bool(row["reviewer_a_has_unknown_gap"]),
-            reviewer_b_has_unknown_gap=bool(row["reviewer_b_has_unknown_gap"]),
+            reviewer_a_relevance=row["reviewer_a_relevance"],
+            reviewer_b_relevance=row["reviewer_b_relevance"],
+            reviewer_a_mandatory_violation=row["reviewer_a_mandatory_violation"],
+            reviewer_b_mandatory_violation=row["reviewer_b_mandatory_violation"],
+            reviewer_a_has_unknown_gap=row["reviewer_a_has_unknown_gap"],
+            reviewer_b_has_unknown_gap=row["reviewer_b_has_unknown_gap"],
             adjudication_note=str(row.get("adjudication_note", "")),
         )
     return result

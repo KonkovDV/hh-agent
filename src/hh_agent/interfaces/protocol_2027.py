@@ -10,6 +10,7 @@ from typing import Any
 
 from hh_agent.application.a2a_protocol import A2A_HANDSHAKE_PROTOCOL
 from hh_agent.application.pii import PIIRedactor
+from hh_agent.application.pii import redact_public_fields as redact_public_fields
 from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, VerificationLevel, utc_now
 from hh_agent.safety.mandate_outbox import SUPPORTED_CLOUD_AGENT_PLATFORMS
 from hh_agent.safety.vc_eddsa_jcs import (
@@ -32,26 +33,6 @@ VERIFIABLE_LEVELS = frozenset(
 
 def _canonical_json(obj: Any) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
-
-def redact_public_fields(data: dict[str, Any], profile: CandidateProfile | None) -> dict[str, Any]:
-    """Маскирует контакты и имя, в том числе в заголовках и названиях навыков."""
-    redactor = PIIRedactor(extra_names=[profile.full_name] if profile else [])
-    contacts = (profile.email, profile.phone, profile.telegram) if profile else ()
-
-    def clean(value: Any) -> Any:
-        if isinstance(value, str):
-            for contact in contacts:
-                if contact.strip():
-                    value = value.replace(contact.strip(), "[contact]")
-            return redactor.redact(value).text
-        if isinstance(value, list):
-            return [clean(item) for item in value]
-        if isinstance(value, dict):
-            return {k: clean(v) for k, v in value.items()}
-        return value
-
-    return {key: clean(value) for key, value in data.items()}
 
 
 def build_public_claim_summary(profile: CandidateProfile) -> dict[str, Any]:

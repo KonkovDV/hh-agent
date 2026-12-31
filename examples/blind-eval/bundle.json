@@ -1,0 +1,41 @@
+{
+  "bundle_id": "practice_01",
+  "data_origin": "synthetic_fixture",
+  "profiles": {
+    "dev_a": "Python-разработчик\nОпыт работы 4 года\n- Разрабатывал API на Python и FastAPI для учебной платформы.\n- Оптимизировал запросы к PostgreSQL и писал тесты на pytest."
+  },
+  "pairs": [
+    {
+      "pair_id": "api",
+      "profession": "backend",
+      "profile_id": "dev_a",
+      "canonical_profile_id": "person_a",
+      "vacancy": {
+        "vacancy_id": "job_01",
+        "employer_id": "lab_a",
+        "employer_name": "Учебная лаборатория А",
+        "title": "Разработчик API",
+        "work_format": "remote",
+        "published_at": "2026-12-25T10:00:00+03:00",
+        "description": "Для разработки API требуются Python, FastAPI и PostgreSQL.",
+        "key_skills": ["Python", "FastAPI", "PostgreSQL"]
+      }
+    },
+    {
+      "pair_id": "queue",
+      "profession": "backend",
+      "profile_id": "dev_a",
+      "canonical_profile_id": "person_a",
+      "vacancy": {
+        "vacancy_id": "job_02",
+        "employer_id": "lab_b",
+        "employer_name": "Учебная лаборатория Б",
+        "title": "Разработчик сервиса уведомлений",
+        "work_format": "remote",
+        "published_at": "2026-12-25T11:00:00+03:00",
+        "description": "Обязателен опыт эксплуатации Kafka. Сервисы на Python, данные в PostgreSQL.",
+        "key_skills": ["Python", "Kafka", "PostgreSQL"]
+      }
+    }
+  ]
+}

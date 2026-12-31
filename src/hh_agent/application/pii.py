@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
+
+from hh_agent.domain.models import CandidateProfile
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _ID_CHAR = r"A-Za-zА-Яа-яЁё0-9_"
@@ -86,3 +89,23 @@ class PIIRedactor:
         for token, original in mapping.items():
             restored = restored.replace(token, original)
         return restored
+
+
+def redact_public_fields(data: dict[str, Any], profile: CandidateProfile | None) -> dict[str, Any]:
+    """Маскирует контакты и имя, в том числе в заголовках и названиях навыков."""
+    redactor = PIIRedactor(extra_names=[profile.full_name] if profile else [])
+    contacts = (profile.email, profile.phone, profile.telegram) if profile else ()
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            for contact in contacts:
+                if contact.strip():
+                    value = value.replace(contact.strip(), "[contact]")
+            return redactor.redact(value).text
+        if isinstance(value, (list, tuple)):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        return value
+
+    return {key: clean(value) for key, value in data.items()}

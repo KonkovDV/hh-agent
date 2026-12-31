@@ -86,16 +86,38 @@ hh-agent eval-sandbox --holdout --k 5
 
 ## Слепая разметка и выбор порядка по профессиям (C1/C2/C4)
 
-Для независимого сравнения стратегий после общих фильтров добавлена локальная команда `hh-agent blind-eval` (реализация в [blind_eval.py](../src/hh_agent/application/blind_eval.py)). Набор пар валидируется на уникальность `pair_id`, отсутствие двойного учёта версий одного профиля (`canonical_profile_id`, `vacancy_id`) и принадлежность каждой группы `group_id` одной профессии.
+Для тренировки возьмите [пример набора](../examples/blind-eval/bundle.json). В нём один учебный профиль и две вакансии. Этого достаточно, чтобы проверить обмен файлами между двумя рецензентами. Для сравнения стратегий по профессии нужны независимые участники. Порог `--min-profiles` задаёт минимальное число профилей, достаточность выборки для исследования оценивают отдельно.
+
+**1. Подготовка.** Дайте каждому человеку устойчивый псевдоним `canonical_profile_id` и сохраните его во всех версиях резюме. Одна пара из такого псевдонима и `vacancy_id` разрешена только один раз. Версии одного человека объединяются при подсчёте профилей внутри профессии. Без явного псевдонима используется `profile_id`. Для реальных данных укажите даты публикации и обновления резюме. При пропуске дат CLI берёт фиксированное время учебного примера, 26 декабря 2026 года в 18:00 по Москве.
 
 ```bash
-hh-agent blind-eval export --bundle bundle.json --reviewer rev_a --out sheet_a.json
-hh-agent blind-eval export --bundle bundle.json --reviewer rev_b --out sheet_b.json
-hh-agent blind-eval reconcile --bundle bundle.json --sheet-a sheet_a.json --sheet-b sheet_b.json --adjudications adj.json --out reconciled.json
-hh-agent blind-eval evaluate --bundle bundle.json --labels reconciled.json --k 5 --min-profiles 2 --out report.json
+hh-agent blind-eval export --bundle examples/blind-eval/bundle.json --reviewer rev_a --out outputs/sheet_a.json
+hh-agent blind-eval export --bundle examples/blind-eval/bundle.json --reviewer rev_b --out outputs/sheet_b.json
 ```
 
-1. `export` формирует обезличенную анкету (без ФИО, email, телефона, Telegram и без баллов, ведерок и вердиктов программы) с отдельным детерминированным порядком для каждого рецензента и каноническим JCS SHA-256 `dataset_sha256`.
+**2. Независимая оценка.** Передавайте каждому рецензенту только его анкету. Проверьте текст вручную перед передачей. Маскирование знакомых имён и контактов снижает риск раскрытия данных, но по редкому проекту или работодателю человека всё ещё можно узнать. В названиях и идентификаторах используйте условные коды. Рецензенты изменяют только следующие поля внутри каждого элемента `labels`.
+
+| Поле | Значение |
+|---|---|
+| `relevance` | 0 — пропустить, 1 — пограничный случай, 2 — подходит |
+| `mandatory_violation` | `true`, если есть доказанное нарушение обязательного условия |
+| `has_unknown_gap` | `true`, если для решения не хватает сведений |
+| `note` | Необязательный комментарий без имён и контактов |
+
+Логические значения записываются без кавычек. Строка `"false"` вызовет ошибку. Отсутствие сведений о навыке само по себе не доказывает его отсутствия.
+
+**3. Сверка и расчёт.**
+
+```bash
+hh-agent blind-eval reconcile --bundle examples/blind-eval/bundle.json --sheet-a outputs/sheet_a.json --sheet-b outputs/sheet_b.json --out outputs/reconciled.json
+hh-agent blind-eval evaluate --bundle examples/blind-eval/bundle.json --labels outputs/reconciled.json --k 5 --min-profiles 2 --now 2026-12-26T18:00:00+03:00 --out outputs/report.json
+```
+
+При расхождениях откройте `agreement.disagreement_pair_ids`. Арбитр создаёт отдельный JSON, где ключом служит спорный `pair_id`, а значением — объект с тремя оценками и пояснением. Повторите `reconcile`, добавив `--adjudications outputs/adj.json`. Затем выполните `evaluate`.
+
+**Совместимость.** Для формата `blind-eval-v2` экспортируйте анкеты заново. Старые файлы сохраните отдельно. Повторное использование меток после изменения условий вакансии может исказить выводы. При `DATASET_SHA256_MISMATCH` проверьте версию программы и исходные данные. При `REVIEW_CONTEXT_MISMATCH` проверьте, что рецензент не менял тексты в анкете. Контрольные суммы позволяют выявлять расхождения между файлами. Они не удостоверяют личность рецензента.
+
+1. `export` выдаёт анкеты без оценок программы. Порядок детерминирован для заданного рецензента, набора и зерна перемешивания. На коротких списках порядок у двух рецензентов может совпасть.
 2. `reconcile` требует двух разных рецензентов, проверяет совпадение `dataset_sha256` и полного множества `pair_id`, считает долю точного совпадения по `(relevance, mandatory_violation, has_unknown_gap)`, согласие по обязательным нарушениям, а также unweighted и quadratic-weighted Cohen's κ (возвращает `null` при вырожденном знаменателе). Неразрешённые разногласия блокируют запуск `evaluate` (`UNRESOLVED_DISAGREEMENTS`).
 3. `evaluate` прогоняет `filtered_tier1` и сравниваемые стратегии на одном разборе каждой пары, считает `tie_averaged_ndcg` (McSherry и Najork, 2008), `false_exclusion_rate`, `manual_review_rate` и `missed_mandatory_violations` (`null` при нулевом знаменателе) и сохраняет `reveal_receipt` с хэшами набора, меток и протокола. По правилу `C4` профессия переходит с `filtered_tier1` на кандидата только при `>= min_profiles` оцениваемых профилях, строгом росте среднего `tie_averaged_ndcg`, отсутствии регрессии на отдельных профилях, отсутствии новых ложных исключений, роста ручного просмотра и пропущенных нарушений обязательных требований.
 

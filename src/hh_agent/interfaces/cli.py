@@ -35,6 +35,7 @@ from hh_agent.application.blind_eval import (
     ReviewerLabel,
     agreement_report_to_dict,
     blind_eval_report_to_dict,
+    compute_bundle_sha256,
     evaluate_blind_bundle,
     export_blind_packet,
     reconcile_reviewer_sheets,
@@ -2238,11 +2239,18 @@ def _load_blind_bundle(path: str | Path) -> BlindBundle:
     if not isinstance(profiles_raw, dict) or not isinstance(pairs_raw, list):
         raise ValueError("INVALID_BLIND_BUNDLE")
     profiles: dict[str, CandidateProfile] = {}
+    # Missing timestamps must not depend on when a reviewer runs the CLI.
+    fallback_time = parse_iso_dt(FIXTURE_TIME)
+    assert fallback_time is not None
     for pid, entry in profiles_raw.items():
         if isinstance(entry, str):
-            profiles[str(pid)] = import_resume_text_to_profile(entry)
+            imported = import_resume_text_to_profile(entry)
+            profiles[str(pid)] = dataclasses.replace(
+                imported, resume_slots=tuple(dataclasses.replace(s, updated_at=fallback_time) for s in imported.resume_slots),
+            )
         elif isinstance(entry, dict):
-            profiles[str(pid)] = candidate_profile_from_dict(entry)
+            slots = [{**s, "updated_at": s.get("updated_at") or FIXTURE_TIME} for s in entry.get("resume_slots", [])]
+            profiles[str(pid)] = candidate_profile_from_dict({**entry, "resume_slots": slots})
         else:
             raise ValueError(f"INVALID_PROFILE_ENTRY:{pid}")
     pairs: list[BlindEvalPair] = []
@@ -2252,13 +2260,23 @@ def _load_blind_bundle(path: str | Path) -> BlindBundle:
         pid = str(row["profile_id"])
         if pid not in profiles:
             raise ValueError(f"UNKNOWN_PROFILE_ID:{pid}")
+        job = row.get("vacancy")
+        if not isinstance(job, dict):
+            raise ValueError("INVALID_BLIND_VACANCY")
+        for flag in ("archived", "has_test", "response_letter_required", "employer_trusted", "employer_accredited_it"):
+            if job.get(flag) is not None and type(job[flag]) is not bool:
+                raise ValueError("INVALID_BLIND_VACANCY_FLAG")
+        salary = job.get("salary")
+        if salary is not None and (not isinstance(salary, dict) or type(salary.get("gross", False)) is not bool):
+            raise ValueError("INVALID_BLIND_SALARY")
+        vacancy = vacancy_from_dict({**job, "published_at": job.get("published_at") or FIXTURE_TIME})
         pairs.append(
             BlindEvalPair(
                 pair_id=str(row["pair_id"]),
                 profession=str(row["profession"]),
                 profile_id=pid,
                 profile=profiles[pid],
-                vacancy=vacancy_from_dict(row["vacancy"]),
+                vacancy=dataclasses.replace(vacancy, reviewed_requirement=str(job.get("reviewed_requirement") or "")),
                 canonical_profile_id=str(row.get("canonical_profile_id", "")),
                 group_id=str(row.get("group_id", "")),
                 relocation_mode=str(row.get("relocation_mode", "")),
@@ -2301,12 +2319,15 @@ def _cmd_blind_eval_export(args: argparse.Namespace) -> int:
 
 def _cmd_blind_eval_reconcile(args: argparse.Namespace) -> int:
     bundle = _load_blind_bundle(args.bundle)
-    sheet_a = reviewer_sheet_from_dict(load_json(args.sheet_a))
-    sheet_b = reviewer_sheet_from_dict(load_json(args.sheet_b))
+    sheet_a = reviewer_sheet_from_dict(load_json(args.sheet_a), bundle=bundle)
+    sheet_b = reviewer_sheet_from_dict(load_json(args.sheet_b), bundle=bundle)
     adjudications: dict[str, ReviewerLabel] | None = None
     if args.adjudications:
         adj_raw = load_json(args.adjudications)
-        if not isinstance(adj_raw, dict):
+        if not isinstance(adj_raw, dict) or any(
+            not isinstance(row, dict) or not {"relevance", "mandatory_violation", "has_unknown_gap"} <= row.keys()
+            for row in adj_raw.values()
+        ):
             raise ValueError("INVALID_ADJUDICATIONS_FILE")
         adjudications = {
             str(pid): ReviewerLabel(
@@ -2335,8 +2356,12 @@ def _cmd_blind_eval_evaluate(args: argparse.Namespace) -> int:
     labels_raw = load_json(args.labels)
     if not isinstance(labels_raw, dict):
         raise ValueError("INVALID_LABELS_FILE")
+    if labels_raw.get("bundle_id") != bundle.bundle_id or labels_raw.get("dataset_sha256") != compute_bundle_sha256(bundle):
+        raise ValueError("DATASET_SHA256_MISMATCH")
+    if not isinstance(labels_raw.get("reconciled"), dict):
+        raise ValueError("INVALID_LABELS_FILE")
     reconciled = reconciled_labels_from_dict(labels_raw)
-    policy = load_policy(args.policy) if args.policy and Path(args.policy).exists() else ApplicationPolicy()
+    policy = load_policy(args.policy) if args.policy else ApplicationPolicy()
     ref_now = parse_iso_dt(args.now) if args.now else utc_now()
     report = evaluate_blind_bundle(
         bundle=bundle,
@@ -3123,7 +3148,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_be_eval = be_sub.add_parser("evaluate", help="Оценить стратегии после согласования разметки (правило C4)")
     p_be_eval.add_argument("--bundle", required=True)
     p_be_eval.add_argument("--labels", required=True)
-    p_be_eval.add_argument("--policy", default=DEFAULT_POLICY_PATH)
+    p_be_eval.add_argument("--policy", default=DEFAULT_POLICY_PATH if Path(DEFAULT_POLICY_PATH).is_file() else None)
     p_be_eval.add_argument("--k", type=int, default=5)
     p_be_eval.add_argument("--min-profiles", type=int, default=2)
     p_be_eval.add_argument("--now", default=FIXTURE_TIME)
