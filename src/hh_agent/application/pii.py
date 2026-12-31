@@ -6,10 +6,11 @@ import re
 from dataclasses import dataclass, field
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_ID_CHAR = r"A-Za-zА-Яа-яЁё0-9_"
 PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+7|8|7)[\s\-\(\)]*(?:\d[\s\-\(\)]*){10}(?!\d)"
+    rf"(?<![{_ID_CHAR}])(?:\+7|8|7)(?:[\s\-\(\)]*\d){{10}}(?![{_ID_CHAR}])"
 )
-INTL_PHONE_RE = re.compile(r"(?<!\w)\+\d{1,3}(?:[\s().\-]*\d){8,14}(?!\d)")
+INTL_PHONE_RE = re.compile(rf"(?<![{_ID_CHAR}])\+\d{{1,3}}(?:[\s().\-]*\d){{8,14}}(?![{_ID_CHAR}])")
 TELEGRAM_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}\b")
 TG_LINK_RE = re.compile(r"https?://(?:www\.)?(?:t\.me|telegram\.me|github\.com|gitlab\.com|linkedin\.com)/\S+", re.IGNORECASE)
 CALLED_NAME_RE = re.compile(

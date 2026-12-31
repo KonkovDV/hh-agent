@@ -24,6 +24,17 @@ def test_pii_redactor_masks_and_restores() -> None:
     assert "t.me/alex_smirnov_dev" not in res.text
     assert redactor.restore(res.text, res.mapping) == src
 
+    # Hex-ID слотов резюме и SHA-256 не должны ложно маскироваться как телефон
+    hex_slot = "a89991234567b0c1d2e3f4a5b6c7d8e9f01234"
+    sha_hex = "059a4eae95565ad11b99c87570fb3874e0b28a5a4be74876b97e2213857de412"
+    mixed = f"resume_id={hex_slot} sha={sha_hex} phone=89997654321 intl=+44 20 7946 0958"
+    res_hex = redactor.redact(mixed)
+    assert hex_slot in res_hex.text
+    assert sha_hex in res_hex.text
+    assert "89997654321" not in res_hex.text
+    assert "7946 0958" not in res_hex.text
+    assert redactor.restore(res_hex.text, res_hex.mapping) == mixed
+
 
 def test_anti_slop_linter_detects_all_violations() -> None:
     profile = load_candidate_profile("data/fixtures/candidate_profile.example.json")

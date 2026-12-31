@@ -76,6 +76,14 @@ CASES = (
      "if len(vals) < eff_min_cell:",
      "if len(vals) < 1:",
      "test_sector_arbitrage_enforces_min_cell"),
+    ("application/pii.py",
+     '_ID_CHAR = r"A-Za-zА-Яа-яЁё0-9_"',
+     '_ID_CHAR = r"0-9"',
+     "test_pii_phone_redaction_preserves_hex_ids"),
+    ("application/radar_tools.py",
+     "elif m_single:",
+     "elif False:",
+     "test_telegram_parser_extracts_single_rub_salary"),
 )
 
 

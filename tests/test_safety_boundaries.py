@@ -11,6 +11,8 @@ from hh_agent.application.followup import FollowupAction, FollowupCadence
 from hh_agent.application.ghost_jobs import detect_repost
 from hh_agent.application.market_intelligence import compute_sector_arbitrage
 from hh_agent.application.offer_stage import LEGAL_DISCLAIMER, ContractCompanion, SalaryGapAnalyzer
+from hh_agent.application.pii import PIIRedactor
+from hh_agent.application.radar_tools import TelegramVacancyParser
 from hh_agent.application.reply_watch import ReplyCategory, ReplyClassification, ReplyClassifier
 from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, verify_holdout_bytes
 from hh_agent.application.skill_graph import ESCO_RU_SNAPSHOT_SHA256, EscoOntology
@@ -248,3 +250,21 @@ def test_sector_arbitrage_enforces_min_cell():
     assert "fintech" not in rep["sectors"]
     assert "fintech" in rep["under_threshold_sectors"]
     assert "general_it" in rep["sectors"]
+
+
+def test_pii_phone_redaction_preserves_hex_ids():
+    redactor = PIIRedactor()
+    hex_id = "3c79991234567a1b2c3d4e5f60718293a4b5c6"
+    src = f"slot={hex_id}, тел.: +7 (999) 123-45-67, запасной 89997654321"
+    res = redactor.redact(src)
+    assert hex_id in res.text
+    assert "123-45-67" not in res.text
+    assert "89997654321" not in res.text
+
+
+def test_telegram_parser_extracts_single_rub_salary():
+    parser = TelegramVacancyParser()
+    fixed = parser.parse_raw_post("Python Developer\n300 000 руб. на руки\nУдалённо").vacancy
+    assert fixed.salary == SalaryRange(300_000, 300_000, "RUR", gross=False)
+    scam_fee = parser.parse_raw_post("Стажёр\nОбучение 5000 руб.\nУдалённо").vacancy
+    assert scam_fee.salary is None

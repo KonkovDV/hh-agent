@@ -178,7 +178,7 @@ from hh_agent.safety import (
 
 from .attestation_export import build_human_oversight_log, build_in_toto_statement, render_sarif_json
 from .mcp_server import MCPToolRegistry
-from .protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle
+from .protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle, redact_public_fields
 
 DEFAULT_POLICY_PATH = "config/config.example.toml"
 DEFAULT_DB_PATH = "outputs/hh_agent.db"
@@ -2225,7 +2225,7 @@ def _cmd_career_os(args: argparse.Namespace) -> int:
         current_net_salary_rub=args.current_net_rub,
         now=ref_now,
     )
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(redact_public_fields(report, profile), ensure_ascii=False, indent=2))
     return 0
 
 
