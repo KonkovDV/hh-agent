@@ -31,6 +31,21 @@ CASES = (
     ("application/a2a_protocol.py", "return self._failed_by_employer.get(key, 0) >= self.max_failed_probes",
      "return False",
      "test_probe_guard_locks_after_max_failed_probes"),
+    ("application/story_bank.py", "if not check.passed:", "if False:",
+     "test_story_bank_adapt_enforces_claim_verifier"),
+    ("application/followup.py",
+     "if application.state is ApplicationState.PAUSED_HUMAN_ACTION:\n            return []\n        if application.state not in _ACTIVE_FOLLOWUP_STATES:\n            return []",
+     "if application.state not in _ACTIVE_FOLLOWUP_STATES and application.state is not ApplicationState.PAUSED_HUMAN_ACTION:\n            return []",
+     "test_followup_blocks_paused_human_action"),
+    ("application/reply_watch.py", "auto_update_tracker = False", "auto_update_tracker = True",
+     "test_reply_watch_never_mutates_application_state"),
+    ("application/ghost_jobs.py", "ghost_hard_block = False", "ghost_hard_block = True",
+     "test_ghost_jobs_is_advisory_not_hard_block"),
+    ("application/offer_stage.py", "delta_net_rub = offered_net - desired",
+     "delta_net_rub = int(round((offered_net - desired) / 100) * 100)",
+     "test_salary_gap_uses_exact_whole_rubles"),
+    ("application/offer_stage.py", "contract_disclaimer = LEGAL_DISCLAIMER", 'contract_disclaimer = ""',
+     "test_contract_companion_includes_disclaimer"),
 )
 
 

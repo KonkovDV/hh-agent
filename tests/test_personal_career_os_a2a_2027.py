@@ -446,8 +446,8 @@ def test_personal_career_os_modes_cloud_profiles_morning_brief_and_cli(
         cfg = build_cloud_agent_profile(platform, mcp_url="https://hh.example.test/mcp")
         assert cfg["containsSecret"] is False
         all_worker_tools = [t for w in cfg["workers"] for t in w["allowedMcpTools"]]
-        assert len(all_worker_tools) == 24
-        assert len(set(all_worker_tools)) == 24
+        assert len(all_worker_tools) == 28
+        assert len(set(all_worker_tools)) == 28
 
     # Режим PASSIVE_RADAR (работающий специалист): 0 исходящих откликов и порог +25% net RUB
     passive = evaluate_personal_career_os(

@@ -62,8 +62,8 @@ def test_unavailable_server_is_not_a_success(tmp_path: Path, monkeypatch: pytest
 
 
 def test_probe_requires_unique_read_only_tools() -> None:
-    tools: list[dict[str, Any]] = [{"name": str(i), "annotations": {"readOnlyHint": True}} for i in range(24)]
-    assert agents._check_catalog({"tools": tools}) == 24
+    tools: list[dict[str, Any]] = [{"name": str(i), "annotations": {"readOnlyHint": True}} for i in range(28)]
+    assert agents._check_catalog({"tools": tools}) == 28
     for invalid in ([], tools[:-1], [*tools[:-1], tools[0]], [*tools[:-1], {"name": "write"}]):
         with pytest.raises(ValueError):
             agents._check_catalog({"tools": invalid})
@@ -192,7 +192,7 @@ def test_runtime_checks_both_clients_and_keeps_local_status_private(tmp_path: Pa
     monkeypatch.setitem(scope, "_get", lambda port, path, token="": data[path])
     monkeypatch.setitem(scope, "read_mcp_token", lambda p: secret)
     monkeypatch.setitem(scope, "default_antigravity_config_path", lambda: config)
-    probe = {"versions_match": True, "sample_parsed": True, "read_only_tools": 24, "resources": 6, "prompts": 4}
+    probe = {"versions_match": True, "sample_parsed": True, "read_only_tools": 28, "resources": 6, "prompts": 4}
     monkeypatch.setattr(checker, "registration", lambda: {})
     monkeypatch.setattr(checker, "check", lambda *a: probe)
     monkeypatch.setattr(checker, "check_bridge", lambda *a: probe)

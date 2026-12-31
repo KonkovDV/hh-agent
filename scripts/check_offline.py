@@ -43,7 +43,7 @@ def check_examples() -> dict[str, Any]:
         if scores[1] <= scores[0]:
             raise ValueError("Не учтена готовность к переезду")
         tools = run_cli(work, "mcp-tools")
-        if len(tools) != 24 or len({tool["name"] for tool in tools}) != len(tools) or not all(
+        if len(tools) != 28 or len({tool["name"] for tool in tools}) != len(tools) or not all(
             tool["annotations"]["readOnlyHint"] is True for tool in tools
         ):
             raise ValueError("Нарушен контракт каталога MCP")

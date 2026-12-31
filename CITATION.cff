@@ -31,6 +31,6 @@ abstract: >-
   zero-fabrication ATS resume adaptation, verifies packages with an isolated
   OFF == ON notary, binds approvals with HMAC-SHA256 mandates and RFC 8785 /
   6962 Merkle audit logs, runs a local CSRF/CSP-hardened Web Control Center and
-  Telegram HITL bot, and exposes 24 read-only MCP tools (2025-11-25) over stdio
+  Telegram HITL bot, and exposes 28 read-only MCP tools (MCP protocol 2025-11-25) over stdio
   and Streamable HTTP. All benchmark and GitHub Pages metrics come from
   synthetic fixtures and simulator runs, not live hiring measurements.

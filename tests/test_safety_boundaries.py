@@ -6,6 +6,20 @@ from io import BytesIO
 import pytest
 
 from hh_agent.application.a2a_protocol import A2ASalaryProbeGuard
+from hh_agent.application.followup import FollowupAction, FollowupCadence
+from hh_agent.application.ghost_jobs import detect_repost
+from hh_agent.application.offer_stage import LEGAL_DISCLAIMER, ContractCompanion, SalaryGapAnalyzer
+from hh_agent.application.reply_watch import ReplyCategory, ReplyClassification, ReplyClassifier
+from hh_agent.application.story_bank import StoryBank
+from hh_agent.domain.models import (
+    ApplicationRecord,
+    ApplicationState,
+    CandidateProfile,
+    EvidenceFact,
+    ResumeSlot,
+    Vacancy,
+    VerificationLevel,
+)
 from hh_agent.domain.salary_tax import whole_net_rub
 from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup
 from hh_agent.infrastructure.daily_backups import DailyBackups
@@ -94,3 +108,54 @@ def test_probe_guard_locks_after_max_failed_probes():
     assert not guard.is_locked("emp_x")
     guard.record_outcome("emp_x", zopa_exists=False)
     assert guard.is_locked("emp_x")
+
+
+def test_story_bank_adapt_enforces_claim_verifier():
+    now = datetime(2026, 12, 31, tzinfo=UTC)
+    fact = EvidenceFact("f1", "v1", "backend", "Разработал сервис на Python.", "Автор", ("Python",), 2.0, VerificationLevel.HH_TEST)
+    profile = CandidateProfile(
+        "c1", "Тест Кандидат", "a@example.org", "+7000", "@tg", "Москва", "", "Высшее", 2.0,
+        False, (), (), (ResumeSlot("s1", "Python", "Dev", True, ("v1",), ("Python",), "remote", 200000, now),), (fact,),
+    )
+    bank = StoryBank()
+    story = bank.add_story(profile, ("f1",))
+    with pytest.raises(ValueError, match="STORY_ADAPTATION_UNGROUNDED"):
+        bank.adapt_story(story, "Опишите масштаб", profile, extra_text="Ускорил систему в 999 раз.")
+
+
+def test_followup_blocks_paused_human_action():
+    rec = ApplicationRecord("v1", "e1", state=ApplicationState.PAUSED_HUMAN_ACTION)
+    assert FollowupCadence().compute_followup_schedule(rec) == []
+    _ = FollowupAction
+
+
+def test_reply_watch_never_mutates_application_state():
+    rec = ApplicationRecord("v1", "e1", state=ApplicationState.SUBMITTED)
+    cls = ReplyClassification(ReplyCategory.INTERVIEW_INVITE, 0.9, ("приглашаем",), ())
+    sug = ReplyClassifier().suggest_tracker_update(rec, cls)
+    assert rec.state is ApplicationState.SUBMITTED
+    assert sug.applied is False
+    assert sug.requires_human_confirmation is True
+
+
+def test_ghost_jobs_is_advisory_not_hard_block():
+    now = datetime(2026, 12, 31, tzinfo=UTC)
+    old = Vacancy("v0", "e1", "Учебная", "Python Backend", "Москва", "remote", "Dev", ("Python",), "Python", now - timedelta(days=40), archived=True)
+    new = Vacancy("v1", "e1", "Учебная", "Python Backend", "Москва", "remote", "Dev", ("Python",), "Python", now - timedelta(days=1))
+    rep = detect_repost(new, [old], now=now)
+    assert rep.is_repost is True
+    assert rep.hard_block is False
+
+
+def test_salary_gap_uses_exact_whole_rubles():
+    rep = SalaryGapAnalyzer().analyze(desired=174_000, advertised=173_950, offered=173_950, gross=False)
+    assert rep.offered_net_rub == 173_950
+    assert rep.delta_net_rub == -50
+
+
+def test_contract_companion_includes_disclaimer():
+    comp = ContractCompanion()
+    clauses = comp.read_contract("Запрет на неконкуренцию после увольнения на 12 месяцев.")
+    pack = comp.generate_lawyer_questions(clauses)
+    assert pack["disclaimer"] == LEGAL_DISCLAIMER
+    assert pack["is_legal_advice"] is False

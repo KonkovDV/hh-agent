@@ -319,5 +319,5 @@ def test_sandbox_prereg_stats_and_mcp_stdio() -> None:
     responses = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
     assert len(responses) == 3
     assert responses[0]["result"]["serverInfo"]["version"] == hh_agent.__version__
-    assert len(responses[1]["result"]["tools"]) == 24
+    assert len(responses[1]["result"]["tools"]) == 28
     assert responses[2]["result"]["isError"] is False

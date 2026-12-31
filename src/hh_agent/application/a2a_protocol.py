@@ -67,6 +67,8 @@ _ROLE_ANALYST_TOOLS: Final = (
     "plan_daily_portfolio",
     "compare_offers_and_scorecard",
     "analyze_career_gap",
+    "analyze_contract_clauses",
+    "compute_salary_gap",
 )
 _ROLE_PREP_TOOLS: Final = (
     "adapt_resume_ats",
@@ -74,6 +76,8 @@ _ROLE_PREP_TOOLS: Final = (
     "lint_cover_letter",
     "draft_chat_reply",
     "build_interview_prep",
+    "adapt_interview_story",
+    "plan_followup_schedule",
     "export_a2a_agent_card",
     "export_sarif_audit",
     "get_funnel_stats",

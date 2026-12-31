@@ -297,7 +297,7 @@ def test_connect_all_agents_configures_antigravity_codex_and_live_mcp_probe(tmp_
         assert "hh-agent" in cx_data["mcp_servers"]
 
         assert res["live_probe"]["reachable"] is True
-        assert res["live_probe"]["tools_count"] == 24
+        assert res["live_probe"]["tools_count"] == 28
         assert res["live_probe"]["server_version"] == __version__
 
         # Идемпотентный повторный вызов Codex не дублирует секцию

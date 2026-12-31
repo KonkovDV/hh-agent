@@ -247,8 +247,8 @@ def _rpc_result(raw: bytes, expected_id: int) -> dict[str, Any]:
 
 def _check_catalog(result: dict[str, Any]) -> int:
     tools = result.get("tools")
-    if not isinstance(tools, list) or len(tools) != 24:
-        raise ValueError("Ожидалось 24 инструмента hh-agent")
+    if not isinstance(tools, list) or len(tools) != 28:
+        raise ValueError("Ожидалось 28 инструментов hh-agent")
     names: set[str] = set()
     for tool in tools:
         if not isinstance(tool, dict):

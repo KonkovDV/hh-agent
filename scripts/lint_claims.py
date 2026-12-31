@@ -142,7 +142,7 @@ def check_claims_registry_range() -> list[str]:
 
 def check_mcp_tool_count_sync() -> list[str]:
     hits: list[str] = []
-    stale_rx = re.compile(r"\b21\s+(?:read-only\s+)?(?:MCP|инструмент)", re.IGNORECASE)
+    stale_rx = re.compile(r"\b(?:21|24)\s+(?:read-only\s+)?(?:MCP|инструмент)", re.IGNORECASE)
     for rel in (
         "README.md",
         "README.en.md",
@@ -157,7 +157,7 @@ def check_mcp_tool_count_sync() -> list[str]:
         text = path.read_text(encoding="utf-8")
         for line_no, line in enumerate(text.splitlines(), start=1):
             if stale_rx.search(line):
-                hits.append(f"{rel}:{line_no}: устаревшее число MCP-инструментов (ожидается 24)")
+                hits.append(f"{rel}:{line_no}: устаревшее число MCP-инструментов (ожидается 28)")
     return hits
 
 
@@ -243,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     if errors:
         sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in errors) + "\n")
         return 1
-    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, реестр C-01..C-NN актуален, MCP=24, пропущенных тестов=0")
+    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, реестр C-01..C-NN актуален, MCP=28, пропущенных тестов=0")
     return 0
 
 
