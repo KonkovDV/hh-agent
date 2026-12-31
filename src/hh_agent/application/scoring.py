@@ -6,6 +6,8 @@ import importlib.resources
 import json
 import math
 import re
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -53,6 +55,82 @@ def _load_tech_taxonomy() -> tuple[dict[str, frozenset[str]], dict[str, str], fr
 
 
 TECH_DOMAINS, SYNONYM_MAP, KNOWN_TECH_TERMS = _load_tech_taxonomy()
+
+
+@dataclass(frozen=True)
+class TechTaxonomy:
+    """Таксономия доменов и терминов для детерминированной проверки применимости судьи."""
+
+    domains: dict[str, frozenset[str]]
+    synonyms: dict[str, str]
+    all_terms: frozenset[str]
+
+    def domain_terms(self, domain: str) -> frozenset[str]:
+        return self.domains.get(domain.strip().lower(), frozenset())
+
+    def infer_domain(self, text: str) -> tuple[str, float, bool]:
+        terms = tokenize_tech(text)
+        if not terms:
+            return "", 0.0, False
+        counts = {
+            dom: sum(1 for tok in terms if tok in dom_terms)
+            for dom, dom_terms in self.domains.items()
+        }
+        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        top_dom, top_hits = ranked[0]
+        if top_hits == 0:
+            return "", 0.0, False
+        second_hits = ranked[1][1] if len(ranked) > 1 else 0
+        mixed_flag = top_hits >= 2 and second_hits >= 2 and second_hits >= top_hits - 1
+        return top_dom, round(top_hits / max(1, len(terms)), 4), mixed_flag
+
+
+DEFAULT_TECH_TAXONOMY = TechTaxonomy(TECH_DOMAINS, SYNONYM_MAP, KNOWN_TECH_TERMS)
+
+
+def reorder_allowed(
+    vacancy: Vacancy,
+    recognized_criteria: int,
+    *,
+    t_dom: float = 0.25,
+    min_criteria: int = 5,
+    taxonomy: TechTaxonomy = DEFAULT_TECH_TAXONOMY,
+    domain: str = "",
+    mixed_domain_flag: bool = False,
+) -> bool:
+    """Детерминированно решает, разрешена ли пересортировка судьи для вакансии."""
+    text = f"{vacancy.title} {vacancy.description}"
+    terms = tokenize_tech(text)
+    explicit_dom = domain.strip().lower()
+    if explicit_dom:
+        target_domain = explicit_dom
+        mixed = mixed_domain_flag
+    else:
+        target_domain, _, inferred_mixed = taxonomy.infer_domain(text)
+        mixed = mixed_domain_flag or inferred_mixed
+    dom_hits = sum(1 for tok in terms if tok in taxonomy.domain_terms(target_domain))
+    confidence = dom_hits / max(1, len(terms))
+    return confidence >= t_dom and recognized_criteria >= min_criteria and not mixed
+
+
+def compute_batch_mixed_domain_flag(
+    items: Sequence[tuple[Vacancy, str]],
+    *,
+    taxonomy: TechTaxonomy = DEFAULT_TECH_TAXONOMY,
+    min_active_domains: int = 3,
+    dominant_share_threshold: float = 0.50,
+) -> bool:
+    """Определяет смешанный пакет вакансий по числу доменов и доле крупнейшего домена."""
+    if not items:
+        return False
+    counts: Counter[str] = Counter()
+    for vac, explicit_domain in items:
+        dom = explicit_domain.strip().lower()
+        if not dom:
+            inferred, _, _ = taxonomy.infer_domain(f"{vac.title} {vac.description}")
+            dom = inferred or "other"
+        counts[dom] += 1
+    return len(counts) >= min_active_domains and (max(counts.values()) / len(items)) < dominant_share_threshold
 
 
 def canonicalize_token(raw: str) -> str:

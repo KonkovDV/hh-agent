@@ -1,0 +1,1488 @@
+[
+  {
+    "domain": "backend",
+    "ground_truth_outcome": "invited",
+    "vacancy": {
+      "vacancy_id": "ho_be_01",
+      "employer_id": "emp_ho_be_01",
+      "employer_name": "Учебный Холдинг №01",
+      "title": "Старший инженер Python (асинхронные сервисы)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "FastAPI",
+        "PostgreSQL",
+        "Docker",
+        "Redis",
+        "Asyncio"
+      ],
+      "salary": {
+        "from_amount": 250000,
+        "to_amount": 340000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Разработка высоконагруженных API на Python, FastAPI и Asyncio с хранением в PostgreSQL и кэшем Redis. Деплой в Docker, покрытие pytest."
+    }
+  },
+  {
+    "domain": "backend",
+    "ground_truth_outcome": "invited",
+    "vacancy": {
+      "vacancy_id": "ho_be_02",
+      "employer_id": "emp_ho_be_02",
+      "employer_name": "Учебный Холдинг №02",
+      "title": "Бэкенд-разработчик (Python, SQL, Linux)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "SQL",
+        "PostgreSQL",
+        "Linux",
+        "Git",
+        "REST API"
+      ],
+      "salary": {
+        "from_amount": 210000,
+        "to_amount": 290000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Обязательно: Python, PostgreSQL, SQL, уверенная работа с Linux и Git. Создание REST сервисов и оптимизация сложных запросов."
+    }
+  },
+  {
+    "domain": "backend",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_be_03",
+      "employer_id": "emp_ho_be_03",
+      "employer_name": "Учебный Холдинг №03",
+      "title": "Разработчик интеграционных сервисов Python",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "Flask",
+        "SQL",
+        "RabbitMQ",
+        "Docker"
+      ],
+      "salary": {
+        "from_amount": 195000,
+        "to_amount": 250000,
+        "currency": "RUR",
+        "gross": true
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Поддержка микросервисов на Python и Flask, очереди RabbitMQ, базовые навыки SQL и Docker. Желательно: Prometheus."
+    }
+  },
+  {
+    "domain": "backend",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_be_04",
+      "employer_id": "emp_ho_be_04",
+      "employer_name": "Учебный Холдинг №04",
+      "title": "Инженер платформ данных (Python + ClickHouse)",
+      "area": "Москва",
+      "work_format": "hybrid",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "SQL",
+        "ClickHouse",
+        "Linux",
+        "Docker"
+      ],
+      "salary": {
+        "from_amount": 220000,
+        "to_amount": 280000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Обязательно: Python, SQL, Linux. Желательно: опыт с ClickHouse и миграциями схем."
+    }
+  },
+  {
+    "domain": "backend",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_be_05",
+      "employer_id": "emp_ho_be_05",
+      "employer_name": "Учебный Холдинг №05",
+      "title": "Ведущий разработчик Go / Kubernetes",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Go",
+        "Kafka",
+        "Kubernetes",
+        "PostgreSQL",
+        "gRPC"
+      ],
+      "salary": {
+        "from_amount": 300000,
+        "to_amount": 420000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Требуется коммерческий опыт на Go от 4 лет, Kafka, gRPC и построение кластеров Kubernetes. Python не используется."
+    }
+  },
+  {
+    "domain": "backend",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_be_06",
+      "employer_id": "emp_ho_be_06",
+      "employer_name": "Учебный Холдинг №06",
+      "title": "Backend-разработчик PHP (поддержка портала)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "PHP",
+        "Bitrix",
+        "MySQL",
+        "JavaScript"
+      ],
+      "salary": {
+        "from_amount": 140000,
+        "to_amount": 175000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Поддержка корпоративного портала на PHP и Bitrix, работа с MySQL и вёрстка на JavaScript."
+    }
+  },
+  {
+    "domain": "bioinformatics",
+    "ground_truth_outcome": "invited",
+    "vacancy": {
+      "vacancy_id": "ho_bi_01",
+      "employer_id": "emp_ho_bi_01",
+      "employer_name": "Учебный Холдинг №07",
+      "title": "Биоинформатик-разработчик пайплайнов (CWL, WGS)",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "CWL",
+        "WGS",
+        "Docker",
+        "Linux",
+        "Bash"
+      ],
+      "salary": {
+        "from_amount": 195000,
+        "to_amount": 260000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Проектирование воспроизводимых WGS-пайплайнов на CWL, Python и Bash в контейнерах Docker под управлением Linux и Slurm."
+    }
+  },
+  {
+    "domain": "bioinformatics",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_bi_02",
+      "employer_id": "emp_ho_bi_02",
+      "employer_name": "Учебный Холдинг №08",
+      "title": "Научный программист (RNA-seq, Python)",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "RNA-seq",
+        "Linux",
+        "Bash",
+        "GitLab",
+        "SQL"
+      ],
+      "salary": {
+        "from_amount": 185000,
+        "to_amount": 240000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Анализ данных RNA-seq, скрипты на Python и Bash, хранение метаданных в SQL, ведение кода в GitLab."
+    }
+  },
+  {
+    "domain": "bioinformatics",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_bi_03",
+      "employer_id": "emp_ho_bi_03",
+      "employer_name": "Учебный Холдинг №09",
+      "title": "Разработчик инструментов анализа генома (C++)",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "C++",
+        "Python",
+        "Linux",
+        "Git",
+        "Slurm"
+      ],
+      "salary": {
+        "from_amount": 200000,
+        "to_amount": 270000,
+        "currency": "RUR",
+        "gross": true
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Оптимизация утилит обработки последовательностей на C++ и Python, запуск расчётов в Slurm под Linux."
+    }
+  },
+  {
+    "domain": "bioinformatics",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_bi_04",
+      "employer_id": "emp_ho_bi_04",
+      "employer_name": "Учебный Холдинг №10",
+      "title": "Инженер-биоинформатик (только R / Shiny)",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "R",
+        "Bioconductor",
+        "SQL",
+        "Linux"
+      ],
+      "salary": {
+        "from_amount": 175000,
+        "to_amount": 220000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Обязательно: продвинутое владение R и пакетами Bioconductor, визуализация когорт в Shiny."
+    }
+  },
+  {
+    "domain": "bioinformatics",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_bi_05",
+      "employer_id": "emp_ho_bi_05",
+      "employer_name": "Учебный Холдинг №11",
+      "title": "Лаборант ПЦР и молекулярной диагностики",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "ПЦР",
+        "Лабораторные исследования",
+        "Секвенирование"
+      ],
+      "salary": {
+        "from_amount": 110000,
+        "to_amount": 145000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Выполнение мокрой лабораторной работы, выделение ДНК, постановка ПЦР и учёт реактивов."
+    }
+  },
+  {
+    "domain": "bioinformatics",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_bi_06",
+      "employer_id": "emp_ho_bi_06",
+      "employer_name": "Учебный Холдинг №12",
+      "title": "Архивариус научных отчётов (удалённо)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Документооборот",
+        "Excel",
+        "SQL"
+      ],
+      "salary": {
+        "from_amount": 165000,
+        "to_amount": 190000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Ведение реестра биомедицинских публикаций, проверка метаданных и выгрузка таблиц."
+    }
+  },
+  {
+    "domain": "devops_sre",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_do_01",
+      "employer_id": "emp_ho_do_01",
+      "employer_name": "Учебный Холдинг №13",
+      "title": "Инженер автоматизации инфраструктуры (Linux, Docker)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Linux",
+        "Bash",
+        "Docker",
+        "GitLab",
+        "CI/CD",
+        "Python"
+      ],
+      "salary": {
+        "from_amount": 210000,
+        "to_amount": 280000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Автоматизация сборок GitLab CI/CD, контейнеризация приложений в Docker, написание утилит на Python и Bash в Linux."
+    }
+  },
+  {
+    "domain": "devops_sre",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_do_02",
+      "employer_id": "emp_ho_do_02",
+      "employer_name": "Учебный Холдинг №14",
+      "title": "Младший SRE-инженер (Python, Nginx, мониторинг)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "Linux",
+        "Nginx",
+        "Prometheus",
+        "Grafana",
+        "Docker"
+      ],
+      "salary": {
+        "from_amount": 190000,
+        "to_amount": 240000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Поддержка продакшн-сервисов на Linux и Nginx, настройка алертов Prometheus и Grafana, автоматизация на Python."
+    }
+  },
+  {
+    "domain": "devops_sre",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_do_03",
+      "employer_id": "emp_ho_do_03",
+      "employer_name": "Учебный Холдинг №15",
+      "title": "Ведущий платформенный инженер Kubernetes",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Kubernetes",
+        "Terraform",
+        "Ansible",
+        "S3",
+        "Prometheus"
+      ],
+      "salary": {
+        "from_amount": 310000,
+        "to_amount": 400000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Обязательно: продакшн-эксплуатация multi-region Kubernetes, Terraform, Ansible и объектных хранилищ S3 от 4 лет."
+    }
+  },
+  {
+    "domain": "devops_sre",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_do_04",
+      "employer_id": "emp_ho_do_04",
+      "employer_name": "Учебный Холдинг №16",
+      "title": "Сетевой администратор ЦОД (L2/L3)",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Cisco",
+        "BGP",
+        "Linux",
+        "Bash"
+      ],
+      "salary": {
+        "from_amount": 165000,
+        "to_amount": 210000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Настройка маршрутизации BGP, коммутаторов и физических стоек в дата-центре. Сменный график."
+    }
+  },
+  {
+    "domain": "devops_sre",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_do_05",
+      "employer_id": "emp_ho_do_05",
+      "employer_name": "Учебный Холдинг №17",
+      "title": "Администратор Windows Server / Active Directory",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Windows",
+        "PowerShell",
+        "Active Directory"
+      ],
+      "salary": {
+        "from_amount": 150000,
+        "to_amount": 195000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Сопровождение серверов Windows, доменных политик Active Directory и скриптов PowerShell."
+    }
+  },
+  {
+    "domain": "devops_sre",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_do_06",
+      "employer_id": "emp_ho_do_06",
+      "employer_name": "Учебный Холдинг №18",
+      "title": "Технический писатель регламентов ИТ-отдела",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Confluence",
+        "Git",
+        "Linux"
+      ],
+      "salary": {
+        "from_amount": 170000,
+        "to_amount": 210000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Подготовка инструкций по резервному копированию, оформление баз знаний и регламентов дежурств."
+    }
+  },
+  {
+    "domain": "data_ml",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_ml_01",
+      "employer_id": "emp_ho_ml_01",
+      "employer_name": "Учебный Холдинг №19",
+      "title": "Инженер данных (Python, PostgreSQL, Airflow)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "PostgreSQL",
+        "SQL",
+        "Airflow",
+        "Docker",
+        "Linux"
+      ],
+      "salary": {
+        "from_amount": 220000,
+        "to_amount": 290000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Построение ETL-потоков на Python, SQL и PostgreSQL, контейнеризация в Docker. Желательно: Airflow."
+    }
+  },
+  {
+    "domain": "data_ml",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_ml_02",
+      "employer_id": "emp_ho_ml_02",
+      "employer_name": "Учебный Холдинг №20",
+      "title": "Аналитик-разработчик (Python, Pandas, SQL)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Python",
+        "Pandas",
+        "SQL",
+        "PostgreSQL",
+        "Git"
+      ],
+      "salary": {
+        "from_amount": 190000,
+        "to_amount": 250000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Обработка выборок на Python, Pandas и SQL, подготовка витрин данных в PostgreSQL."
+    }
+  },
+  {
+    "domain": "data_ml",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_ml_03",
+      "employer_id": "emp_ho_ml_03",
+      "employer_name": "Учебный Холдинг №21",
+      "title": "Senior Computer Vision Engineer (PyTorch)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "PyTorch",
+        "OpenCV",
+        "CUDA",
+        "C++",
+        "MLOps"
+      ],
+      "salary": {
+        "from_amount": 320000,
+        "to_amount": 440000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Обучение нейросетей детекции объектов на PyTorch, квантизация под GPU, продакшн MLOps."
+    }
+  },
+  {
+    "domain": "data_ml",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_ml_04",
+      "employer_id": "emp_ho_ml_04",
+      "employer_name": "Учебный Холдинг №22",
+      "title": "Специалист по Big Data (Hadoop, Spark, Scala)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Spark",
+        "Hadoop",
+        "Scala",
+        "SQL"
+      ],
+      "salary": {
+        "from_amount": 260000,
+        "to_amount": 350000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Разработка распределённых расчётов на Apache Spark и Scala поверх кластера Hadoop."
+    }
+  },
+  {
+    "domain": "data_ml",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_ml_05",
+      "employer_id": "emp_ho_ml_05",
+      "employer_name": "Учебный Холдинг №23",
+      "title": "Исследователь табличного ML (LightGBM, XGBoost)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "LightGBM",
+        "XGBoost",
+        "CatBoost",
+        "SciPy",
+        "NumPy"
+      ],
+      "salary": {
+        "from_amount": 240000,
+        "to_amount": 310000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Построение скоринговых моделей на LightGBM, XGBoost и CatBoost, калибровка вероятностей."
+    }
+  },
+  {
+    "domain": "data_ml",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_ml_06",
+      "employer_id": "emp_ho_ml_06",
+      "employer_name": "Учебный Холдинг №24",
+      "title": "Разметчик текстовых датасетов (удалённо)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Excel",
+        "Внимательность",
+        "Русский язык"
+      ],
+      "salary": {
+        "from_amount": 165000,
+        "to_amount": 180000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Классификация обращений клиентов по инструкции, проверка орфографии и ведение таблицы ошибок."
+    }
+  },
+  {
+    "domain": "product_erp",
+    "ground_truth_outcome": "considered",
+    "vacancy": {
+      "vacancy_id": "ho_pe_01",
+      "employer_id": "emp_ho_pe_01",
+      "employer_name": "Учебный Холдинг №25",
+      "title": "Технический системный аналитик (API, SQL, BPMN)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "SQL",
+        "REST API",
+        "UML",
+        "BPMN",
+        "Jira",
+        "Confluence"
+      ],
+      "salary": {
+        "from_amount": 200000,
+        "to_amount": 260000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Проектирование контрактов REST API, запросы SQL для проверки данных, схемы BPMN и UML в Confluence и Jira."
+    }
+  },
+  {
+    "domain": "product_erp",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_pe_02",
+      "employer_id": "emp_ho_pe_02",
+      "employer_name": "Учебный Холдинг №26",
+      "title": "Владелец продукта B2B-подписок",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Jira",
+        "Confluence",
+        "Unit-экономика",
+        "CustDev"
+      ],
+      "salary": {
+        "from_amount": 260000,
+        "to_amount": 340000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Управление дорожной картой, проверка гипотез через интервью с клиентами, расчёт удержания и воронки."
+    }
+  },
+  {
+    "domain": "product_erp",
+    "ground_truth_outcome": "rejected",
+    "vacancy": {
+      "vacancy_id": "ho_pe_03",
+      "employer_id": "emp_ho_pe_03",
+      "employer_name": "Учебный Холдинг №27",
+      "title": "Консультант по внедрению ERP (логистика)",
+      "area": "Москва",
+      "work_format": "office",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "1C",
+        "BPMN",
+        "ERP",
+        "Документооборот"
+      ],
+      "salary": {
+        "from_amount": 190000,
+        "to_amount": 250000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Сбор требований у складских подразделений, описание процессов BPMN и обучение пользователей ERP."
+    }
+  },
+  {
+    "domain": "product_erp",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_pe_04",
+      "employer_id": "emp_ho_pe_04",
+      "employer_name": "Учебный Холдинг №28",
+      "title": "Менеджер по управлению проектами (маркетинг)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Jira",
+        "Confluence",
+        "Бюджетирование"
+      ],
+      "salary": {
+        "from_amount": 180000,
+        "to_amount": 230000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Контроль сроков рекламных запусков, согласование подрядчиков и ведение календаря публикаций."
+    }
+  },
+  {
+    "domain": "product_erp",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_pe_05",
+      "employer_id": "emp_ho_pe_05",
+      "employer_name": "Учебный Холдинг №29",
+      "title": "Координатор продуктового бэклога",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Jira",
+        "Confluence",
+        "Excel"
+      ],
+      "salary": {
+        "from_amount": 165000,
+        "to_amount": 200000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Ведение встреч команды, актуализация статусов задач и сбор обратной связи от поддержки."
+    }
+  },
+  {
+    "domain": "product_erp",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_pe_06",
+      "employer_id": "emp_ho_pe_06",
+      "employer_name": "Учебный Холдинг №30",
+      "title": "Специалист по делопроизводству проектов",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Документооборот",
+        "Excel",
+        "Confluence"
+      ],
+      "salary": {
+        "from_amount": 162000,
+        "to_amount": 185000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Оформление протоколов совещаний, реестр поручений и архивирование презентаций."
+    }
+  },
+  {
+    "domain": "sales_bizdev",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_sb_01",
+      "employer_id": "emp_ho_sb_01",
+      "employer_name": "Учебный Холдинг №31",
+      "title": "Менеджер по продажам корпоративных лицензий",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Переговоры",
+        "B2B-продажи",
+        "CRM"
+      ],
+      "salary": {
+        "from_amount": 200000,
+        "to_amount": 300000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Ведение длинных сделок с крупными заказчиками, подготовка коммерческих предложений и закрытие квартальных планов."
+    }
+  },
+  {
+    "domain": "sales_bizdev",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_sb_02",
+      "employer_id": "emp_ho_sb_02",
+      "employer_name": "Учебный Холдинг №32",
+      "title": "Специалист по развитию партнёрской сети",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Партнёрства",
+        "Презентации",
+        "CRM"
+      ],
+      "salary": {
+        "from_amount": 180000,
+        "to_amount": 260000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Поиск отраслевых партнёров, проведение встреч и сопровождение совместных маркетинговых активностей."
+    }
+  },
+  {
+    "domain": "sales_bizdev",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_sb_03",
+      "employer_id": "emp_ho_sb_03",
+      "employer_name": "Учебный Холдинг №33",
+      "title": "Руководитель группы телемаркетинга",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Продажи",
+        "Обучение персонала",
+        "CRM"
+      ],
+      "salary": {
+        "from_amount": 190000,
+        "to_amount": 250000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Организация исходящих звонков, контроль конверсии операторов и ведение отчётности по лидам."
+    }
+  },
+  {
+    "domain": "sales_bizdev",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_sb_04",
+      "employer_id": "emp_ho_sb_04",
+      "employer_name": "Учебный Холдинг №34",
+      "title": "Менеджер по сопровождению ключевых клиентов (IT)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Переговоры",
+        "SQL",
+        "CRM"
+      ],
+      "salary": {
+        "from_amount": 185000,
+        "to_amount": 240000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Продление годовых контрактов, обсуждение доработок с клиентами и базовый просмотр отчётов SQL."
+    }
+  },
+  {
+    "domain": "sales_bizdev",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_sb_05",
+      "employer_id": "emp_ho_sb_05",
+      "employer_name": "Учебный Холдинг №35",
+      "title": "Пресейл-консультант корпоративных решений",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Презентации",
+        "Переговоры",
+        "API"
+      ],
+      "salary": {
+        "from_amount": 210000,
+        "to_amount": 280000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Демонстрация возможностей платформы заказчикам, подготовка ответов на запросы предложений без написания кода."
+    }
+  },
+  {
+    "domain": "sales_bizdev",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_sb_06",
+      "employer_id": "emp_ho_sb_06",
+      "employer_name": "Учебный Холдинг №36",
+      "title": "Аналитик отдела продаж (сводки и планы)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Excel",
+        "SQL",
+        "Отчётность"
+      ],
+      "salary": {
+        "from_amount": 175000,
+        "to_amount": 220000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Сбор еженедельных планов продаж, расчёт комиссий менеджеров и контроль дебиторской задолженности."
+    }
+  },
+  {
+    "domain": "finance_accounting",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_fa_01",
+      "employer_id": "emp_ho_fa_01",
+      "employer_name": "Учебный Холдинг №37",
+      "title": "Ведущий бухгалтер на участок ОС и НДС",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Бухгалтерский учёт",
+        "НДС",
+        "1C"
+      ],
+      "salary": {
+        "from_amount": 175000,
+        "to_amount": 220000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Подготовка налоговых деклараций по НДС и налогу на прибыль, учёт основных средств и сверка с контрагентами."
+    }
+  },
+  {
+    "domain": "finance_accounting",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_fa_02",
+      "employer_id": "emp_ho_fa_02",
+      "employer_name": "Учебный Холдинг №38",
+      "title": "Финансовый контролёр производственного блока",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Бюджетирование",
+        "МСФО",
+        "Excel"
+      ],
+      "salary": {
+        "from_amount": 210000,
+        "to_amount": 270000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Контроль исполнения бюджетов подразделений, факторный анализ отклонений и подготовка управленческой отчётности."
+    }
+  },
+  {
+    "domain": "finance_accounting",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_fa_03",
+      "employer_id": "emp_ho_fa_03",
+      "employer_name": "Учебный Холдинг №39",
+      "title": "Специалист по казначейским операциям",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Платежный календарь",
+        "Банк-клиент",
+        "1C"
+      ],
+      "salary": {
+        "from_amount": 170000,
+        "to_amount": 210000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Формирование платёжных поручений, контроль остатков по счетам и согласование заявок на оплату."
+    }
+  },
+  {
+    "domain": "finance_accounting",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_fa_04",
+      "employer_id": "emp_ho_fa_04",
+      "employer_name": "Учебный Холдинг №40",
+      "title": "Внутренний аудитор финансовых процессов",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Аудит",
+        "МСФО",
+        "Риски"
+      ],
+      "salary": {
+        "from_amount": 220000,
+        "to_amount": 290000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Проверка соблюдения учётной политики, оценка внутренних контролей и подготовка рекомендаций для руководства."
+    }
+  },
+  {
+    "domain": "finance_accounting",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_fa_05",
+      "employer_id": "emp_ho_fa_05",
+      "employer_name": "Учебный Холдинг №41",
+      "title": "Аналитик затрат и ценообразования",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Excel",
+        "Экономика",
+        "SQL"
+      ],
+      "salary": {
+        "from_amount": 180000,
+        "to_amount": 230000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Расчёт себестоимости продукции, моделирование сценариев изменения маржи и подготовка таблиц для дирекции."
+    }
+  },
+  {
+    "domain": "finance_accounting",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_fa_06",
+      "employer_id": "emp_ho_fa_06",
+      "employer_name": "Учебный Холдинг №42",
+      "title": "Бухгалтер по расчёту заработной платы",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Расчёт зарплаты",
+        "Кадровый учёт",
+        "1C"
+      ],
+      "salary": {
+        "from_amount": 165000,
+        "to_amount": 200000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Начисление заработной платы, отпускных и больничных, сдача отчётности в фонды и налоговую инспекцию."
+    }
+  },
+  {
+    "domain": "hr_legal",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_hl_01",
+      "employer_id": "emp_ho_hl_01",
+      "employer_name": "Учебный Холдинг №43",
+      "title": "Корпоративный юрист (договорная работа)",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Договорное право",
+        "Арбитраж",
+        "Согласование"
+      ],
+      "salary": {
+        "from_amount": 190000,
+        "to_amount": 260000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Экспертиза договоров поставки и оказания услуг, претензионная работа и сопровождение проверок."
+    }
+  },
+  {
+    "domain": "hr_legal",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_hl_02",
+      "employer_id": "emp_ho_hl_02",
+      "employer_name": "Учебный Холдинг №44",
+      "title": "Специалист по подбору технического персонала",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Рекрутинг",
+        "Интервью",
+        "CRM"
+      ],
+      "salary": {
+        "from_amount": 170000,
+        "to_amount": 230000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Поиск кандидатов на открытые позиции, проведение первичных интервью и координация встреч с руководителями."
+    }
+  },
+  {
+    "domain": "hr_legal",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_hl_03",
+      "employer_id": "emp_ho_hl_03",
+      "employer_name": "Учебный Холдинг №45",
+      "title": "Специалист по кадровому делопроизводству",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Трудовое право",
+        "Кадровый учёт",
+        "1C"
+      ],
+      "salary": {
+        "from_amount": 165000,
+        "to_amount": 195000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Оформление приёма, переводов и увольнений, ведение трудовых книжек и графика отпусков."
+    }
+  },
+  {
+    "domain": "hr_legal",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_hl_04",
+      "employer_id": "emp_ho_hl_04",
+      "employer_name": "Учебный Холдинг №46",
+      "title": "Юрист по защите интеллектуальной собственности",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Патентное право",
+        "Лицензии",
+        "Договоры"
+      ],
+      "salary": {
+        "from_amount": 210000,
+        "to_amount": 280000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Регистрация товарных знаков, подготовка лицензионных соглашений и консультации по правовому режиму ПО."
+    }
+  },
+  {
+    "domain": "hr_legal",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_hl_05",
+      "employer_id": "emp_ho_hl_05",
+      "employer_name": "Учебный Холдинг №47",
+      "title": "Бизнес-партнёр по персоналу",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Оценка персонала",
+        "Обучение",
+        "HR-аналитика"
+      ],
+      "salary": {
+        "from_amount": 200000,
+        "to_amount": 270000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Сопровождение руководителей подразделений, проведение опросов вовлечённости и планирование обучения."
+    }
+  },
+  {
+    "domain": "hr_legal",
+    "ground_truth_outcome": "irrelevant",
+    "vacancy": {
+      "vacancy_id": "ho_hl_06",
+      "employer_id": "emp_ho_hl_06",
+      "employer_name": "Учебный Холдинг №48",
+      "title": "Специалист по защите персональных данных",
+      "area": "Москва",
+      "work_format": "remote",
+      "professional_role": "Специалист",
+      "key_skills": [
+        "Комплаенс",
+        "Документооборот",
+        "Юриспруденция"
+      ],
+      "salary": {
+        "from_amount": 195000,
+        "to_amount": 250000,
+        "currency": "RUR",
+        "gross": false
+      },
+      "has_test": false,
+      "response_url": null,
+      "response_letter_required": false,
+      "archived": false,
+      "published_at": "2026-12-25T10:00:00+03:00",
+      "description": "Актуализация внутренних политик обработки данных, проведение аудитов процессов и ответы на запросы регуляторов."
+    }
+  }
+]

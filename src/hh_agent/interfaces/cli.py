@@ -87,7 +87,14 @@ from hh_agent.application.radar_tools import (
 )
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
-from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem, SandboxMetrics
+from hh_agent.application.sandbox_eval import (
+    HOLDOUT_PREREGISTERED_CONFIG,
+    HOLDOUT_PREREGISTERED_PARAMS,
+    SandboxConfig,
+    SandboxEvaluator,
+    SandboxItem,
+    SandboxMetrics,
+)
 from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.search_lab import compare_search
@@ -421,15 +428,24 @@ def _cmd_check_profile(args: argparse.Namespace) -> int:
 
 def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
     profile = load_candidate_profile(args.profile)
-    raw_dataset = load_json(args.dataset)
+    dataset_path = Path(args.dataset)
+    if args.holdout and args.dataset == "data/fixtures/sandbox_dataset.json":
+        dataset_path = Path("data/fixtures/holdout_multidomain.json")
+    raw_bytes = dataset_path.read_bytes()
+    dataset_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    raw_dataset = json.loads(raw_bytes.decode("utf-8"))
     items = [
         SandboxItem(
             vacancy=vacancy_from_dict(row["vacancy"]),
             ground_truth_outcome=row["ground_truth_outcome"],
+            domain=str(row.get("domain", "")),
+            mixed_domain_flag=bool(row.get("mixed_domain_flag", False)),
         )
         for row in raw_dataset
     ]
     ref_now = parse_iso_dt(args.now) if args.now else None
+    explicit_min = getattr(args, "min_criteria_for_reorder", None)
+    use_selective = bool(getattr(args, "selective", False))
 
     baseline_cfg = SandboxConfig(
         name="baseline_tier1_only",
@@ -438,14 +454,102 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
         use_mirror_judge=False,
     )
     tuned_cfg = SandboxConfig(
-        name="tuned_cascade_judge",
+        name="selective_cascade" if use_selective else "tuned_cascade_judge",
         policy=ApplicationPolicy(min_salary_rub=160000, min_tier1_score=0.35),
         use_tier1_gate=True,
         use_mirror_judge=True,
-        min_criteria_for_reorder=int(getattr(args, "min_criteria_for_reorder", 0) or 0),
+        tier1_blend_weight=HOLDOUT_PREREGISTERED_CONFIG.tier1_blend_weight if use_selective else 0.0,
+        min_criteria_for_reorder=(
+            int(explicit_min)
+            if explicit_min is not None
+            else (HOLDOUT_PREREGISTERED_CONFIG.min_criteria_for_reorder if use_selective else 0)
+        ),
+        selective_reorder=use_selective,
+        t_dom=HOLDOUT_PREREGISTERED_CONFIG.t_dom,
+        dominant_share_threshold=HOLDOUT_PREREGISTERED_CONFIG.dominant_share_threshold,
+        min_active_domains_for_mixed=HOLDOUT_PREREGISTERED_CONFIG.min_active_domains_for_mixed,
     )
 
     evaluator = SandboxEvaluator(llm_factory=LocalHeuristicLLMProvider)
+    if args.holdout:
+        reference_time = ref_now or utc_now()
+        filtered_cfg = SandboxConfig(
+            name="filtered_tier1",
+            policy=ApplicationPolicy(min_salary_rub=160000, min_tier1_score=0.35),
+            use_tier1_gate=True,
+            use_mirror_judge=False,
+            reorder_by_requirements=False,
+        )
+        unguarded_cfg = SandboxConfig(
+            name="tuned_cascade_judge",
+            policy=ApplicationPolicy(min_salary_rub=160000, min_tier1_score=0.35),
+            use_tier1_gate=True,
+            use_mirror_judge=True,
+            reorder_by_requirements=True,
+            min_criteria_for_reorder=0,
+        )
+        selective_cfg = HOLDOUT_PREREGISTERED_CONFIG
+        domain_counts: dict[str, int] = {}
+        for item in items:
+            key = item.domain.strip().lower() or "unspecified"
+            domain_counts[key] = domain_counts.get(key, 0) + 1
+        results = {
+            cfg.name: evaluator.evaluate_config(cfg, items, profile, k=args.k, now=reference_time)
+            for cfg in (baseline_cfg, filtered_cfg, unguarded_cfg, selective_cfg)
+        }
+
+        def holdout_row(m: SandboxMetrics) -> dict[str, object]:
+            return {
+                "ranked": m.ranked_count,
+                "ndcg_at_k": m.ndcg_at_k,
+                "tie_averaged_ndcg": m.tie_averaged_ndcg,
+                "precision_at_k": m.precision_at_k,
+                "recall_at_k": m.recall_at_k,
+                "llm_calls": m.llm_calls,
+                "abstained_count": m.abstained_count,
+                "abstention_ratio": m.abstention_ratio,
+                "batch_mixed_domain": m.batch_mixed_domain,
+            }
+
+        sel = results[selective_cfg.name]
+        filt = results[filtered_cfg.name]
+        ung = results[unguarded_cfg.name]
+        delta_filt = round(sel.tie_averaged_ndcg - filt.tie_averaged_ndcg, 4)
+        delta_ung = round(sel.tie_averaged_ndcg - ung.tie_averaged_ndcg, 4)
+        non_inf = sel.tie_averaged_ndcg >= filt.tie_averaged_ndcg
+        beats_ung = sel.tie_averaged_ndcg > ung.tie_averaged_ndcg
+        if non_inf and beats_ung:
+            verdict = "PASS_NON_INFERIOR_AND_BEATS_UNGUARDED"
+        elif non_inf:
+            verdict = "PASS_NON_INFERIOR_TIE_WITH_UNGUARDED"
+        else:
+            verdict = "FAIL_BELOW_FILTERED_TIER1"
+
+        print(
+            json.dumps(
+                {
+                    "mode": "holdout_single_run",
+                    "dataset": dataset_path.as_posix(),
+                    "dataset_sha256": dataset_sha256,
+                    "n": len(items),
+                    "k": args.k,
+                    "as_of": reference_time.isoformat(),
+                    "domain_counts": dict(sorted(domain_counts.items())),
+                    "preregistered_params": dict(HOLDOUT_PREREGISTERED_PARAMS),
+                    "metrics": {name: holdout_row(m) for name, m in results.items()},
+                    "hypothesis_check": {
+                        "non_inferior_to_filtered_tier1": non_inf,
+                        "beats_unguarded_tuned": beats_ung,
+                        "delta_vs_filtered_tier1": delta_filt,
+                        "delta_vs_tuned": delta_ung,
+                        "verdict": verdict,
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
     if args.sweep_criteria:
         # The final row keeps all filters and ranks solely by Tier 1.
         reference_time = ref_now or utc_now()
@@ -483,6 +587,11 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
         f"Разность вкладов вакансий, 95% Bootstrap CI={cmp.gain_ci95}, "
         f"paired sign-flip p={cmp.sign_flip_p_value:.4f}, promotion_approved={cmp.promotion_approved}"
     )
+    if use_selective:
+        print(
+            f"Селективный каскад: отказов от пересортировки={cmp.tuned.abstained_count}/{cmp.tuned.ranked_count} "
+            f"({cmp.tuned.abstention_ratio * 100:.1f}%), batch_mixed_domain={cmp.tuned.batch_mixed_domain}"
+        )
     if args.explain:
         print("\nЭтап                       | В выдаче | nDCG@K | Среднее при равных баллах")
 
@@ -2256,11 +2365,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--dataset", default="data/fixtures/sandbox_dataset.json")
     p_eval.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_eval.add_argument("--k", type=int, default=5)
-    p_eval.add_argument("--min-criteria-for-reorder", type=int, default=0)
+    p_eval.add_argument("--min-criteria-for-reorder", type=int, default=None)
+    p_eval.add_argument("--selective", action="store_true",
+                        help="Включить детерминированный селективный каскад (t_dom=0.25, min_criteria=5, гибрид 0.5/0.5)")
     output_mode = p_eval.add_mutually_exclusive_group()
     output_mode.add_argument("--explain", action="store_true", help="Сравнить этапы отбора и влияние равных баллов")
     output_mode.add_argument("--sweep-criteria", action="store_true",
                              help="JSON с результатами для всех точек смены порога на одних и тех же оценках")
+    output_mode.add_argument("--holdout", action="store_true",
+                             help="Однократный JSON-прогон пре-регистрированного селективного каскада на независимом holdout")
     p_eval.add_argument("--now", default=FIXTURE_TIME)
     p_eval.set_defaults(func=_cmd_eval_sandbox)
 

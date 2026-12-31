@@ -14,7 +14,31 @@ from hh_agent.domain.ports import LLMProviderPort
 
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
-from .scoring import ResumeSlotSelector, Tier1HybridScorer
+from .scoring import (
+    DEFAULT_TECH_TAXONOMY,
+    ResumeSlotSelector,
+    TechTaxonomy,
+    Tier1HybridScorer,
+    compute_batch_mixed_domain_flag,
+    reorder_allowed,
+)
+
+__all__ = [
+    "DEFAULT_TECH_TAXONOMY",
+    "HOLDOUT_PREREGISTERED_CONFIG",
+    "HOLDOUT_PREREGISTERED_PARAMS",
+    "OUTCOME_GAIN",
+    "OUTCOME_UTILITY",
+    "SandboxComparison",
+    "SandboxConfig",
+    "SandboxEvaluator",
+    "SandboxItem",
+    "SandboxMetrics",
+    "TechTaxonomy",
+    "ThresholdMeasurement",
+    "compute_batch_mixed_domain_flag",
+    "reorder_allowed",
+]
 
 OUTCOME_UTILITY: dict[str, float] = {
     "invited": 1.0,
@@ -35,6 +59,8 @@ OUTCOME_GAIN: dict[str, float] = {
 class SandboxItem:
     vacancy: Vacancy
     ground_truth_outcome: str
+    domain: str = ""
+    mixed_domain_flag: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,12 +73,47 @@ class SandboxConfig:
     apply_queue_threshold: bool = False
     tier1_blend_weight: float = 0.0
     min_criteria_for_reorder: int = 0
+    selective_reorder: bool = False
+    t_dom: float = 0.25
+    dominant_share_threshold: float = 0.50
+    min_active_domains_for_mixed: int = 3
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.tier1_blend_weight <= 1.0:
             raise ValueError("tier1_blend_weight must be between 0.0 and 1.0")
         if self.min_criteria_for_reorder < 0:
             raise ValueError("min_criteria_for_reorder must be >= 0")
+        if not 0.0 <= self.t_dom <= 1.0:
+            raise ValueError("t_dom must be between 0.0 and 1.0")
+        if not 0.0 < self.dominant_share_threshold <= 1.0:
+            raise ValueError("dominant_share_threshold must be in (0.0, 1.0]")
+        if self.min_active_domains_for_mixed < 2:
+            raise ValueError("min_active_domains_for_mixed must be >= 2")
+
+
+HOLDOUT_PREREGISTERED_PARAMS: dict[str, int | float] = {
+    "t_dom": 0.25,
+    "min_criteria": 5,
+    "tier1_blend_weight": 0.5,
+    "dominant_share_threshold": 0.50,
+    "min_active_domains_for_mixed": 3,
+    "tier0_floor_rub": 160000,
+    "min_tier1_score": 0.35,
+}
+
+HOLDOUT_PREREGISTERED_CONFIG = SandboxConfig(
+    name="selective_cascade",
+    policy=ApplicationPolicy(min_salary_rub=160000, min_tier1_score=0.35),
+    use_tier1_gate=True,
+    use_mirror_judge=True,
+    reorder_by_requirements=True,
+    tier1_blend_weight=0.5,
+    min_criteria_for_reorder=5,
+    selective_reorder=True,
+    t_dom=0.25,
+    dominant_share_threshold=0.50,
+    min_active_domains_for_mixed=3,
+)
 
 
 @dataclass(frozen=True)
@@ -84,6 +145,9 @@ class SandboxMetrics:
     per_item_gains: tuple[float, ...] = ()
     tie_averaged_ndcg: float = 0.0
     ranked_count: int = 0
+    abstained_count: int = 0
+    abstention_ratio: float = 0.0
+    batch_mixed_domain: bool = False
 
 
 @dataclass(frozen=True)
@@ -240,7 +304,33 @@ class SandboxEvaluator:
         config: SandboxConfig, items: list[SandboxItem], candidates: list[_Candidate],
         llm_calls: int, k: int, threshold: int,
     ) -> SandboxMetrics:
-        scored_items = [(c.score(config, threshold), c.item) for c in candidates]
+        batch_mixed = False
+        abstained_count = 0
+        if config.selective_reorder:
+            batch_mixed = compute_batch_mixed_domain_flag(
+                [(c.item.vacancy, c.item.domain) for c in candidates],
+                taxonomy=DEFAULT_TECH_TAXONOMY,
+                min_active_domains=config.min_active_domains_for_mixed,
+                dominant_share_threshold=config.dominant_share_threshold,
+            )
+            scored_items: list[tuple[float, SandboxItem]] = []
+            for c in candidates:
+                allowed = reorder_allowed(
+                    c.item.vacancy,
+                    c.criteria,
+                    t_dom=config.t_dom,
+                    min_criteria=threshold,
+                    taxonomy=DEFAULT_TECH_TAXONOMY,
+                    domain=c.item.domain,
+                    mixed_domain_flag=c.item.mixed_domain_flag or batch_mixed,
+                )
+                if allowed:
+                    scored_items.append((c.score(config, threshold), c.item))
+                else:
+                    abstained_count += 1
+                    scored_items.append((c.tier1, c.item))
+        else:
+            scored_items = [(c.score(config, threshold), c.item) for c in candidates]
         pred_map = {item.vacancy.vacancy_id: score for score, item in scored_items}
         scored_items.sort(key=lambda pair: pair[0], reverse=True)
         top_k = scored_items[:k]
@@ -286,6 +376,9 @@ class SandboxEvaluator:
             per_item_gains=per_item,
             tie_averaged_ndcg=round(_expected_dcg(scored_items, k) / idcg, 4) if idcg else 0.0,
             ranked_count=len(scored_items),
+            abstained_count=abstained_count,
+            abstention_ratio=round(abstained_count / max(1, len(candidates)), 4) if candidates else 0.0,
+            batch_mixed_domain=batch_mixed,
         )
 
     def compare(
