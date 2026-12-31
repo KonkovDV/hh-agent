@@ -1,5 +1,11 @@
 # История изменений
 
+## До следующего релиза
+
+- Устранены 5 high-severity предупреждений CodeQL `py/polynomial-redos` (`#61`, `#82`, `#83`, `#84`, `#88`) и 3 смежных пути (`C-223`): разбор HTML JobPosting, очистка `strip_hh_html`, разбиение договора в `ContractCompanion` и маршруты `web_dashboard.py` переведены на линейные `HTMLParser` и строковые методы без backtracking.
+- Исправлено определение `work_format` (`_detect_work_format`, `C-224`) в `TelegramVacancyParser` и `parse_hh_jobposting_html`: нормализация `ё → е` распознаёт «удалённо»/«удалённая работа»/«на удалёнке» как `remote` и исключает ложное срабатывание на «вакансия удалена»/«резюме удалено».
+- В `site/try.js` исправлены кириллические регулярные выражения (`[а-яё]`), линейное извлечение JSON-LD/HTML и учёт премий/ДМС/годовых сумм при проверке потолка «до …» (`C-225`); `scripts/check_mutations.py` расширен с `25/25` до **`28/28`** граничных мутаций.
+
 ## [1.18.2] — 2026-12-31
 
 - В `.dockerignore` явно разрешён файл `src/hh_agent/data/esco_ru_snapshot.csv`, а `deploy/Dockerfile` проверяет загрузку онтологии `EscoOntology.load_default()` на этапе сборки Docker-образа.

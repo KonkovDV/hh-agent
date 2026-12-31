@@ -109,11 +109,55 @@ class GapReport:
         }
 
 
+def _split_contract_blocks(text: str) -> list[str]:
+    """Разбивает текст договора на абзацы и предложения за O(n) без backtracking."""
+    blocks: list[str] = []
+    n = len(text)
+    start = 0
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch in "\r\n":
+            j = i
+            newlines = 0
+            while j < n and text[j] in "\r\n":
+                if text[j] == "\r":
+                    newlines += 1
+                    j += 2 if j + 1 < n and text[j + 1] == "\n" else 1
+                else:
+                    newlines += 1
+                    j += 1
+            if newlines >= 2:
+                chunk = text[start:i].strip()
+                if chunk:
+                    blocks.append(chunk)
+                start = j
+            i = j
+            continue
+        if ch in ".!?":
+            j = i + 1
+            if j < n and text[j].isspace():
+                while j < n and text[j].isspace():
+                    j += 1
+                if j < n and (text[j].isdigit() or "A" <= text[j] <= "Z" or "А" <= text[j] <= "Я" or text[j] == "Ё"):
+                    chunk = text[start : i + 1].strip()
+                    if chunk:
+                        blocks.append(chunk)
+                    start = j
+                i = j
+                continue
+        i += 1
+    tail = text[start:].strip()
+    if tail:
+        blocks.append(tail)
+    return blocks
+
+
 class ContractCompanion:
     """Классифицирует формулировки договора и готовит вопросы юристу (без юрсовета)."""
 
     def read_contract(self, text: str) -> list[Clause]:
-        blocks = [chunk.strip() for chunk in re.split(r"(?:\r?\n){2,}|(?<=[.!?])\s+(?=[А-ЯA-Z\d])", text) if chunk.strip()]
+        blocks = _split_contract_blocks(text)
         clauses: list[Clause] = []
         for idx, block in enumerate(blocks, start=1):
             for ctype, match_rx, flag_rx, note in _CLAUSE_PATTERNS:

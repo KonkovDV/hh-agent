@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import email.utils
-import html
 import json
 import os
 import random
@@ -16,6 +15,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final
 
@@ -68,9 +68,29 @@ def hh_api_access_advisory(
         "message": message,
     }
 
-_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"[ \t\r\f\v]+")
 _NEWLINE_RE = re.compile(r"\n{3,}")
+
+
+class _HHHtmlStripper(HTMLParser):
+    """Линейно очищает HTML описания hh.ru, сохраняя переносы строк и сущности вроде `&lt;b&gt;`."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append("\n" if tag.lower() == "br" else " ")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append("\n" if tag.lower() == "br" else " ")
+
+    def handle_endtag(self, tag: str) -> None:
+        self.parts.append("\n" if tag.lower() in {"p", "li", "br"} else " ")
+
+    def handle_data(self, data: str) -> None:
+        if data:
+            self.parts.append(data)
 
 _HH_WORK_FORMAT_MAP: dict[str, str] = {
     "REMOTE": "remote",
@@ -230,12 +250,13 @@ def classify_hh_api_error(status_code: int, body: str) -> dict[str, Any]:
 
 
 def strip_hh_html(raw: str | None) -> str:
-    """Очищает HTML (`<highlighttext>`, `<p>`, `<li>`, `<br>`) и потом декодирует сущности (сохраняет `&lt;b&gt;`)."""
+    """Очищает HTML (`<highlighttext>`, `<p>`, `<li>`, `<br>`) и декодирует сущности (сохраняет `&lt;b&gt;`)."""
     if not raw:
         return ""
-    text = re.sub(r"(?i)<br\s*/?>|</p>|</li>", "\n", raw)
-    text = _TAG_RE.sub(" ", text)
-    text = html.unescape(text)
+    parser = _HHHtmlStripper()
+    parser.feed(raw)
+    parser.close()
+    text = "".join(parser.parts)
     text = "\n".join(_WS_RE.sub(" ", line).strip() for line in text.splitlines())
     return _NEWLINE_RE.sub("\n\n", text).strip()
 

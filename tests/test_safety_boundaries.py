@@ -12,7 +12,7 @@ from hh_agent.application.ghost_jobs import detect_repost
 from hh_agent.application.market_intelligence import compute_sector_arbitrage
 from hh_agent.application.offer_stage import LEGAL_DISCLAIMER, ContractCompanion, SalaryGapAnalyzer
 from hh_agent.application.pii import PIIRedactor
-from hh_agent.application.radar_tools import TelegramVacancyParser
+from hh_agent.application.radar_tools import TelegramVacancyParser, parse_hh_jobposting_html
 from hh_agent.application.reply_watch import ReplyCategory, ReplyClassification, ReplyClassifier
 from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, verify_holdout_bytes
 from hh_agent.application.skill_graph import ESCO_RU_SNAPSHOT_SHA256, EscoOntology
@@ -268,3 +268,33 @@ def test_telegram_parser_extracts_single_rub_salary():
     assert fixed.salary == SalaryRange(300_000, 300_000, "RUR", gross=False)
     scam_fee = parser.parse_raw_post("Стажёр\nОбучение 5000 руб.\nУдалённо").vacancy
     assert scam_fee.salary is None
+
+
+def test_work_format_detects_udalenno_without_false_positive_on_deleted():
+    parser = TelegramVacancyParser()
+    assert parser.parse_raw_post("Python Backend\nУдалённо, оклад 210 000 руб.").vacancy.work_format == "remote"
+    assert parser.parse_raw_post("Python Backend\nВакансия удалена автором").vacancy.work_format == "office"
+
+
+def test_html_jobposting_parser_handles_ld_json_charset_and_strips_tags():
+    raw = (
+        '<script type="application/ld+json; charset=utf-8">'
+        '{"@type":"JobPosting","title":"<b>Python</b> &amp; Go","description":"Удалённо","validThrough":"2099-01-01"}'
+        "</script>"
+    )
+    res = parse_hh_jobposting_html(raw, now=datetime(2026, 12, 31, tzinfo=UTC))
+    assert res["is_open"] is True
+    assert "<b>" not in res["vacancy"].title
+    assert "Python & Go" in res["vacancy"].title
+
+
+def test_contract_splitter_splits_paragraphs_and_sentences_linearly():
+    comp = ContractCompanion()
+    text = (
+        "Оклад 200 000 руб\n\n"
+        "Запрет на неконкуренцию после увольнения на 12 месяцев. "
+        "Исключительные права на все результаты в нерабочее время переходят компании."
+    )
+    clauses = comp.read_contract(text)
+    assert len(clauses) == 3
+    assert {c.clause_type for c in clauses} == {"comp", "non_compete", "ip"}

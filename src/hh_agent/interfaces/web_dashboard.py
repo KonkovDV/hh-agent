@@ -2127,6 +2127,32 @@ class _DashboardRuntime:
 
 
 _HH_VAC_URL_RE: Final = re.compile(r"https?://(?:[a-z]+\.)?hh\.ru/vacancy/(\d+)", re.IGNORECASE)
+_RESUME_EXTS: Final = frozenset({"tex", "json", "html", "docx"})
+
+
+def _match_application_bundle_route(path: str) -> str | None:
+    prefix = "/api/applications/"
+    suffix = "/bundle"
+    if path.startswith(prefix) and path.endswith(suffix) and len(path) > len(prefix) + len(suffix):
+        return path[len(prefix) : -len(suffix)]
+    return None
+
+
+def _match_ats_verify_route(path: str) -> str | None:
+    prefix = "/api/ats-verify/"
+    if path.startswith(prefix) and len(path) > len(prefix):
+        return path[len(prefix) :]
+    return None
+
+
+def _match_resume_export_route(path: str) -> tuple[str, str] | None:
+    prefix = "/api/resume-"
+    if not path.startswith(prefix):
+        return None
+    ext, sep, vid = path[len(prefix) :].partition("/")
+    if sep and ext in _RESUME_EXTS and vid:
+        return ext, vid
+    return None
 
 
 def _clarification(raw: str | None, reason: str | None) -> list[dict[str, str]]:
@@ -2463,13 +2489,13 @@ def _make_handler(
                     },
                 )
                 return
-            bundle_m = re.fullmatch(r"/api/applications/(.+)/bundle", path)
-            if bundle_m:
+            bundle_vid = _match_application_bundle_route(path)
+            if bundle_vid is not None:
                 if not self._check_origin() or not self._check_auth():
                     return
                 params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 channels = params["channels"][0].split(",") if "channels" in params else None
-                vid = unquote(bundle_m[1]).strip()
+                vid = unquote(bundle_vid).strip()
                 with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                     vac = repo.get_vacancy(vid)
                     rec = repo.get_application(vid)
@@ -2498,13 +2524,13 @@ def _make_handler(
                     return
                 self._send_json(200, {"snapshots": runtime.list_snapshots()}, {"Cache-Control": "no-store"})
                 return
-            ats_ver_m = re.fullmatch(r"/api/ats-verify/(.+)", path)
-            if ats_ver_m:
+            ats_ver_vid = _match_ats_verify_route(path)
+            if ats_ver_vid is not None:
                 if not self._check_origin() or not self._check_auth():
                     return
                 params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 channels = [c for c in params["channels"][0].split(",") if c] if "channels" in params else None
-                vid = unquote(ats_ver_m[1]).strip()
+                vid = unquote(ats_ver_vid).strip()
                 with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                     vac = repo.get_vacancy(vid)
                     prof_snap = runtime.profile
@@ -2638,13 +2664,14 @@ def _make_handler(
                     return
                 self._send_json(200, self._agent_settings(preview=True))
                 return
-            resume = re.fullmatch(r"/api/resume-(tex|json|html|docx)/(.+)", path)
-            if resume:
+            resume_route = _match_resume_export_route(path)
+            if resume_route is not None:
                 if not self._check_origin() or not self._check_auth():
                     return
+                resume_ext, resume_vid = resume_route
                 params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 channels = params["channels"][0].split(",") if "channels" in params else None
-                vid = unquote(resume[2]).strip()
+                vid = unquote(resume_vid).strip()
                 with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                     vac = repo.get_vacancy(vid)
                     profile = runtime.profile
@@ -2652,7 +2679,7 @@ def _make_handler(
                     self._send_json(404, {"error": f"Vacancy not found: {vid}"})
                     return
                 pkg = ZeroFabricationResumeAdapter().adapt(vac, profile, contact_channels=channels)
-                if resume[1] == "html":
+                if resume_ext == "html":
                     self._send_bytes(
                         200,
                         pkg.single_column_html.encode("utf-8"),
@@ -2660,9 +2687,9 @@ def _make_handler(
                         {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"},
                     )
                     return
-                filename = f"resume_{safe_slug(vid, 'id')}.{resume[1]}"
+                filename = f"resume_{safe_slug(vid, 'id')}.{resume_ext}"
                 headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
-                if resume[1] == "docx":
+                if resume_ext == "docx":
                     docx_bytes = export_adapted_resume_docx(pkg, profile, contact_channels=channels)
                     self._send_bytes(
                         200,
@@ -2670,7 +2697,7 @@ def _make_handler(
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         headers,
                     )
-                elif resume[1] == "tex":
+                elif resume_ext == "tex":
                     tex = export_adapted_resume_latex(pkg, profile, contact_channels=channels)
                     self._send_bytes(200, tex.encode("utf-8"), "application/x-tex; charset=utf-8", headers)
                 else:
