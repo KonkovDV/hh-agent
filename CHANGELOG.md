@@ -1,6 +1,6 @@
 # История изменений
 
-## До следующего релиза
+## [1.18.1] — 2026-12-31
 
 - Исправлены находки живого прогона (`C-221`–`C-222`): в `PIIRedactor` (`pii.py`) границы `PHONE_RE`/`INTL_PHONE_RE` переведены на `_ID_CHAR`, что устраняет ложную маскировку hex-ID слотов в `hh-agent://profile/summary` и SHA-256; в `TelegramVacancyParser` (`radar_tools.py`) добавлен линейный ReDoS-безопасный разбор одиночной рублёвой суммы (`«300 000 руб. на руки»`, `«250к net»`); вывод CLI `career-os` дополнительно пропущен через `redact_public_fields()` (defense-in-depth); на витрине GitHub Pages (`site/index.html` / `site/copy.json`) захардкоженное `23/23` заменено на динамический плейсхолдер `{{mutations_count}}`, а `scripts/check_mutations.py` расширен до **`25/25`** граничных мутаций.
 
