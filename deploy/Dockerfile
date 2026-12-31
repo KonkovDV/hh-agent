@@ -12,6 +12,7 @@ RUN useradd -m hhagent \
     && chown -R hhagent:hhagent /home/hhagent
 
 USER hhagent
+RUN python -I -B -c "from hh_agent.application.skill_graph import EscoOntology; EscoOntology.load_default()"
 EXPOSE 8787
 
 VOLUME ["/home/hhagent/.config/hh-agent", "/home/hhagent/outputs"]
