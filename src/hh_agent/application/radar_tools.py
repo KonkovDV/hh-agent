@@ -38,26 +38,43 @@ _TG_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{3,31}\b")
 _COMPANY_LINE_RE = re.compile(r"(?:компан\w*|работодатель)\s*[:\-—]\s*([^\n.;,]{2,60})", re.IGNORECASE)
 _IN_COMPANY_RE = re.compile(r"\bв\s+([A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9\- ]{1,35}?)(?=[.,;\n]|$)")
 
+_FULL_RUB = r"(?:\d[ _]?\d{3}[ _]?\d{3}|\d{2,3}[ _]?\d{3})"
+_THOUSANDS = r"(?:[кk]|тыс\.?)(?!\w)"
+_RUB_UNIT = r"(?:₽|руб(?:\.|л[а-яё]*)?|р\.|rub|rur|net|gross|гросс|на руки|до вычета)(?!\w)"
+_RUB_BOUND = rf"({_FULL_RUB}|\d{{2,3}})(?: *({_THOUSANDS}))?(?!\d)"
 _SALARY_RANGE_RUB_RE = re.compile(
-    r"(?:от[ \t]+)?(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:[-–—]|до)[ \t]*(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)(?:[ \t]*([кk]))?",
-    re.IGNORECASE,
+    rf"(?<!\w){_RUB_BOUND}(?: *{_RUB_UNIT})? *(?:[-–—]|до) *{_RUB_BOUND}", re.IGNORECASE,
 )
-_SALARY_FROM_RUB_RE = re.compile(
-    r"от[ \t]+(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)(?:[ \t]*([кk]))?",
-    re.IGNORECASE,
-)
+_SALARY_FROM_RUB_RE = re.compile(rf"\bот +{_RUB_BOUND}", re.IGNORECASE)
+_CEILING_ONLY_TEXT_RE = re.compile(rf"\bдо +{_RUB_BOUND}", re.IGNORECASE)
+_FX_AMOUNT = r"(\d{1,3}[ _]\d{3}|\d{3,6})"
+_FX_RANGE = rf"{_FX_AMOUNT}(?: *(?:[-–—]|до) *{_FX_AMOUNT})?"
 _SALARY_USD_EUR_RE = re.compile(
-    r"(\$|€|usd|eur)\s*(\d{3,5})(?:\s*[-–—]\s*(\d{3,5}))?|(\d{3,5})(?:\s*[-–—]\s*(\d{3,5}))?\s*(\$|€|usd|eur)",
+    rf"(\$|€|usd|eur) *{_FX_RANGE}(?!\d)|(?<!\d){_FX_RANGE} *(\$|€|usd|eur)",
     re.IGNORECASE,
 )
-
 _SALARY_SINGLE_RUB_RE = re.compile(
-    r"(?<!\d)(?:(\d[ \t_\u00a0\u202f]?\d{3}[ \t_\u00a0\u202f]?\d{3}|\d{2,3}[ \t_\u00a0\u202f]?\d{3})|"
-    r"(\d{2,3})[ \t\u00a0\u202f]{0,2}([кk])(?![a-zа-яё0-9_]))"
-    r"[ \t\u00a0\u202f]{0,3}(?:₽|руб(?:\.|л[а-яё]*)?(?![a-zа-яё0-9_])|р\.(?![a-zа-яё0-9_])|"
-    r"(?:rub|rur|net|gross)(?![a-zа-яё0-9_])|на[ \t]{1,3}руки|до[ \t]{1,3}вычета)",
+    rf"(?<!\w)(?:({_FULL_RUB})|(\d{{2,3}}) *({_THOUSANDS})) *{_RUB_UNIT}",
     re.IGNORECASE,
 )
+_PAY_CLAUSE = re.compile(
+    r"[\n\r;•+!?]|,(?! *(?i:gross|net|гросс|на руки|до вычета)\b)"
+    r"|(?<=\.) +(?=[А-ЯЁA-Z]|оклад|зарплат|вилка)"
+    r"|\b(?i:и|плюс) +(?=(?i:преми|бонус|дмс|оклад|зарплат))"
+    r"| (?=(?i:премия|бонус|дмс)\b)",
+)
+_PAY_LABEL = re.compile(r"\b(?:оклад|зарплат\w*|з/п|вилка|salary)\b")
+_SHORT_QUOTE = re.compile(_PAY_LABEL.pattern + r" *[:—-]? *(?:от )?$")
+_NON_PAY = re.compile(
+    r"\b(?:дмс|преми\w*|бонус\w*|обучени\w*|релокаци\w*|страхов\w*|bonus|бюджет на|"
+    r"компенсация (?:за|питания|проезда|связи|жилья|спорта|аренды)|"
+    r"(?:предыдущ\w*|прошл\w*|текущ\w*) (?:оклад|зарплат\w*|доход))\b"
+)
+_NON_MONTHLY = re.compile(
+    r"(?:\b(?:в|за|per) |/ *)(?:год|час|смену|день|неделю|квартал|year|hour|hr|day|week|annum)\b"
+    r"|\b(?:годов\w*|почасов\w*|annual\w*|yearly|hourly)\b"
+)
+_OTHER_CURRENCY = re.compile(r"\b(?:kzt|byn|тенге|белорусских рублей)\b|₸")
 
 _CITIES: tuple[str, ...] = ("Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Иннополис", "Нижний Новгород")
 _LD_JSON_SCRIPT_RE = re.compile(
@@ -67,10 +84,6 @@ _LD_JSON_SCRIPT_RE = re.compile(
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _HH_VAC_ID_RE = re.compile(r"hh\.(?:ru|kz)/vacancy/(\d{5,12})", re.IGNORECASE)
 _TEST_TASK = re.compile(r"тестов\w*\s+задан|нужно\s+выполнить\s+тест", re.IGNORECASE)
-_CEILING_ONLY_TEXT_RE = re.compile(
-    r"(?<!от\s)(?<!от\t)\bдо[ \t]+(\d{2,3}(?:[ \t_\u00a0\u202f]?\d{3})?)[ \t]*(?:([кk])[ \t]*)?(?:₽|руб\w*|net|gross|на\s+руки|до\s+вычета)",
-    re.IGNORECASE,
-)
 
 
 def _strip_html_clean(raw: str) -> str:
@@ -292,6 +305,63 @@ class TelegramVacancyParser:
             return val * 1000
         return val
 
+    @classmethod
+    def _pay_clause(cls, clause: str) -> SalaryRange | None:
+        gross = any(word in clause for word in ("gross", "до вычета", "гросс"))
+        m_fx = _SALARY_USD_EUR_RE.search(clause)
+        if m_fx:
+            currency = "EUR" if (m_fx[1] or m_fx[6]) in {"€", "eur"} else "USD"
+            lo = int((m_fx[2] or m_fx[4]).replace(" ", ""))
+            upper = m_fx[3] or m_fx[5]
+            hi = int(upper.replace(" ", "")) if upper else None
+            if hi is None and clause[:m_fx.start()].endswith("до "):
+                return SalaryRange(None, lo, currency, gross)
+            return SalaryRange(lo, hi, currency, gross) if hi is None or hi >= lo else None
+        m_rng = _SALARY_RANGE_RUB_RE.search(clause)
+        if m_rng:
+            lo = cls._parse_amount(m_rng[1], m_rng[2])
+            hi = cls._parse_amount(m_rng[3], m_rng[4])
+            # Без единиц измерения «10–19» и «от 20 до 30» могут описывать график или команду.
+            if (
+                m_rng[2] or m_rng[4] or len(m_rng[3]) >= 5
+                or _SHORT_QUOTE.search(clause[:m_rng.start()])
+                or re.match(rf" *{_RUB_UNIT}", clause[m_rng.end():])
+            ):
+                return SalaryRange(lo, hi, gross=gross) if lo <= hi else None
+        bound = _SALARY_FROM_RUB_RE.search(clause) or _CEILING_ONLY_TEXT_RE.search(clause)
+        m_single = _SALARY_SINGLE_RUB_RE.search(clause)
+        if bound and (bound[2] or len(bound[1]) >= 5 or _SHORT_QUOTE.search(clause[:bound.start()])):
+            amount = cls._parse_amount(bound[1], bound[2])
+            if bound.re is _CEILING_ONLY_TEXT_RE:
+                return SalaryRange(None, amount, gross=gross)
+            return SalaryRange(amount, None, gross=gross)
+        elif m_single:
+            amount = cls._parse_amount(m_single[1] or m_single[2], m_single[3])
+            return SalaryRange(amount, amount, gross=gross)
+        return None
+
+    @classmethod
+    def monthly_pay(cls, text: str) -> SalaryRange | None:
+        # Сравниваем только суммы из одной части объявления. У премии может быть свой gross.
+        candidates: set[SalaryRange] = set()
+        has_label = False
+        for part in _PAY_CLAUSE.split(re.sub(r"[ \t\u00a0\u202f]+", " ", text)):
+            clause = part.strip().lower()
+            labelled = bool(_PAY_LABEL.search(clause))
+            if has_label and not labelled:
+                continue
+            if _NON_PAY.search(clause) or _NON_MONTHLY.search(clause) or _OTHER_CURRENCY.search(clause):
+                continue
+            pay = cls._pay_clause(clause)
+            if pay is None:
+                continue
+            if labelled and not has_label:
+                candidates.clear()
+                has_label = True
+            candidates.add(pay)
+        # Несколько несовместимых предложений требуют уточнения у работодателя.
+        return candidates.pop() if len(candidates) == 1 else None
+
     def parse_raw_post(
         self,
         raw_text: str,
@@ -356,56 +426,8 @@ class TelegramVacancyParser:
         if not found_city and work_format != "remote":
             warnings.append("AREA_DEFAULTED_TO_MOSCOW")
 
-        # Зарплата
-        is_gross = any(w in low for w in ("gross", "до вычета", "гросс"))
-        salary: SalaryRange | None = None
-        m_fx = _SALARY_USD_EUR_RE.search(text)
-        m_rng = _SALARY_RANGE_RUB_RE.search(text)
-        m_from = _SALARY_FROM_RUB_RE.search(text)
-        m_single = _SALARY_SINGLE_RUB_RE.search(text)
-        m_ceil = _CEILING_ONLY_TEXT_RE.search(text)
-        if m_fx:
-            cur_raw = (m_fx.group(1) or m_fx.group(6) or "").upper()
-            cur = "EUR" if cur_raw in {"€", "EUR"} else "USD"
-            lo_raw = m_fx.group(2) or m_fx.group(4)
-            hi_raw = m_fx.group(3) or m_fx.group(5)
-            salary = SalaryRange(
-                from_amount=int(lo_raw) if lo_raw else None,
-                to_amount=int(hi_raw) if hi_raw else None,
-                currency=cur,
-                gross=is_gross,
-            )
-        elif m_rng:
-            salary = SalaryRange(
-                from_amount=self._parse_amount(m_rng.group(1), m_rng.group(2)),
-                to_amount=self._parse_amount(m_rng.group(3), m_rng.group(4)),
-                currency="RUR",
-                gross=is_gross,
-            )
-        elif m_from:
-            salary = SalaryRange(
-                from_amount=self._parse_amount(m_from.group(1), m_from.group(2)),
-                to_amount=None,
-                currency="RUR",
-                gross=is_gross,
-            )
-        elif m_ceil:
-            salary = SalaryRange(
-                from_amount=None,
-                to_amount=self._parse_amount(m_ceil.group(1), m_ceil.group(2)),
-                currency="RUR",
-                gross=is_gross,
-            )
-        elif m_single:
-            num_raw = m_single.group(1) or m_single.group(2) or "0"
-            val = self._parse_amount(num_raw, m_single.group(3))
-            salary = SalaryRange(
-                from_amount=val,
-                to_amount=val,
-                currency="RUR",
-                gross=is_gross,
-            )
-        else:
+        salary = self.monthly_pay(text)
+        if salary is None:
             warnings.append("SALARY_NOT_FOUND")
 
         # Стек и тест
@@ -561,14 +583,14 @@ class VacancyRedFlagDetector:
                 )
 
         if vacancy.salary is None:
-            m_ceil = _CEILING_ONLY_TEXT_RE.search(text)
-            if m_ceil and not re.search(r"\bот[ \t]+\d{2,3}", text, re.IGNORECASE):
+            pay = TelegramVacancyParser.monthly_pay(vacancy.description or vacancy.title)
+            if pay and pay.from_amount is None and pay.to_amount is not None:
                 raw_score += 0.10
                 findings.append(
                     RedFlagFinding(
                         code="CEILING_ONLY_SALARY_FORK",
                         severity="warning",
-                        evidence=m_ceil.group(0),
+                        evidence=f"to_only={pay.to_amount} {pay.currency}",
                         question_to_ask="Указан только потолок «до …» без минимального оклада «от» — какая базовая сумма гарантирована на старте?",
                     )
                 )
