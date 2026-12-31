@@ -45,6 +45,9 @@ class BlindEvalPair:
     vacancy: Vacancy
     canonical_profile_id: str = ""
     group_id: str = ""
+    relocation_mode: str = ""
+    salary_floor_mode: str = ""
+    work_format_slice: str = ""
 
     def __post_init__(self) -> None:
         if not self.canonical_profile_id.strip():
@@ -175,6 +178,18 @@ class ProfessionPromotionDecision:
 
 
 @dataclass(frozen=True)
+class IntentSliceSummary:
+    """Ортогональный разрез nDCG@k по намерению кандидата (relocation, salary floor, work format)."""
+
+    axis: str
+    slice_value: str
+    strategy: str
+    total_pairs: int
+    ranked_count: int
+    tie_averaged_ndcg: float | None
+
+
+@dataclass(frozen=True)
 class BlindEvalReport:
     bundle_id: str
     data_origin: str
@@ -186,6 +201,39 @@ class BlindEvalReport:
     profession_summaries: tuple[ProfessionStrategySummary, ...]
     decisions: tuple[ProfessionPromotionDecision, ...]
     reveal_receipt: dict[str, Any]
+    intent_summaries: tuple[IntentSliceSummary, ...] = ()
+
+
+def _resolve_pair_intents(pair: BlindEvalPair) -> dict[str, str]:
+    wf_raw = (pair.work_format_slice or pair.vacancy.work_format or "").strip().casefold()
+    if "remote" in wf_raw or "удал" in wf_raw:
+        work_format = "remote"
+    elif "hybrid" in wf_raw or "гибр" in wf_raw:
+        work_format = "hybrid"
+    else:
+        work_format = "office"
+
+    if pair.relocation_mode.strip():
+        relocation = pair.relocation_mode.strip().casefold()
+    elif work_format == "remote" or pair.profile.city.strip().casefold() == pair.vacancy.area.strip().casefold():
+        relocation = "local"
+    else:
+        relocation = "relocation_ready"
+
+    if pair.salary_floor_mode.strip():
+        salary_floor = pair.salary_floor_mode.strip().casefold()
+    elif pair.vacancy.salary is not None and (
+        pair.vacancy.salary.from_amount is not None or pair.vacancy.salary.to_amount is not None
+    ):
+        salary_floor = "with_floor"
+    else:
+        salary_floor = "no_floor"
+
+    return {
+        "relocation_mode": relocation,
+        "salary_floor_mode": salary_floor,
+        "work_format_slice": work_format,
+    }
 
 
 @dataclass(frozen=True)
@@ -858,6 +906,33 @@ def evaluate_blind_bundle(
         "app_version": app_version,
         "single_reveal_warning": "Контрольную разметку раскрывают один раз. Для повторной настройки нужен новый набор.",
     }
+    intent_summaries: list[IntentSliceSummary] = []
+    for strategy in strategy_list:
+        by_axis_slice: dict[tuple[str, str], list[_AssessedPair]] = defaultdict(list)
+        for item in assessed:
+            intents = _resolve_pair_intents(item.pair)
+            for axis, val in intents.items():
+                by_axis_slice[(axis, val)].append(item)
+        for (axis, slice_val), slist in sorted(by_axis_slice.items()):
+            scored_slice: list[tuple[float, str, float]] = []
+            for item in slist:
+                lbl = reconciled[item.pair.pair_id]
+                assert lbl.relevance is not None
+                sc = _strategy_score(item, strategy)
+                if sc is not None:
+                    scored_slice.append((sc, item.pair.pair_id, RELEVANCE_GAIN[lbl.relevance]))
+            scored_slice.sort(key=lambda row: (-row[0], row[1]))
+            intent_summaries.append(
+                IntentSliceSummary(
+                    axis=axis,
+                    slice_value=slice_val,
+                    strategy=strategy.name,
+                    total_pairs=len(slist),
+                    ranked_count=len(scored_slice),
+                    tie_averaged_ndcg=_tie_averaged_ndcg([(r[0], r[2]) for r in scored_slice], k),
+                )
+            )
+
     return BlindEvalReport(
         bundle_id=bundle.bundle_id,
         data_origin=bundle.data_origin,
@@ -869,6 +944,7 @@ def evaluate_blind_bundle(
         profession_summaries=tuple(summaries),
         decisions=tuple(decisions),
         reveal_receipt=reveal_receipt,
+        intent_summaries=tuple(intent_summaries),
     )
 
 
@@ -1003,4 +1079,15 @@ def blind_eval_report_to_dict(report: BlindEvalReport) -> dict[str, Any]:
             for d in report.decisions
         ],
         "reveal_receipt": report.reveal_receipt,
+        "intent_summaries": [
+            {
+                "axis": s.axis,
+                "slice_value": s.slice_value,
+                "strategy": s.strategy,
+                "total_pairs": s.total_pairs,
+                "ranked_count": s.ranked_count,
+                "tie_averaged_ndcg": s.tie_averaged_ndcg,
+            }
+            for s in report.intent_summaries
+        ],
     }

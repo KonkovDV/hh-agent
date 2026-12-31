@@ -335,7 +335,7 @@ class PrecisionPortfolioPlanner:
             if spec.block_critical_red_flags:
                 rf_report = self._red_flags.analyze(v)
                 blocked_codes = [
-                    f.code for f in rf_report.findings if f.code in {"PAYMENT_FROM_CANDIDATE", "BELOW_MROT_2026"}
+                    f.code for f in rf_report.findings if f.code in {"PAYMENT_FROM_CANDIDATE", "BELOW_MROT_2026", "BELOW_MROT_2027"}
                 ]
                 if blocked_codes:
                     skipped[v.vacancy_id] = f"CALM_PACE_SAFETY_FILTER:{','.join(blocked_codes)}"

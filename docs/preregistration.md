@@ -64,7 +64,7 @@ reorder_allowed = (domain_confidence >= t_dom)
 
 - **Коммит пре-регистрации (до создания holdout):** `38e659597bd658dfbd70678478d86f7250d83fdf`.
 - **Файл holdout:** `data/fixtures/holdout_multidomain.json` (`n = 48`, по `6` вакансий в `8` доменах).
-- **SHA-256 файла holdout:** `db45915715b3c31f638950b63f223ba89e692f59ef39e5e0d82441e0a4f6a3f3`.
+- **SHA-256 файла holdout (канонический LF):** `059a4eae95565ad11b99c87570fb3874e0b28a5a4be74876b97e2213857de412` (RFC 8785 JCS SHA-256: `b52eef44ec2ddb902d33e6a35dbc8a0313314e415a2a1548a278b72457efb429`; проверяется fail-closed в `verify_holdout_bytes()` и `scripts/lint_claims.py`). _(Примечание аудита: исходно записанный на Windows хэш `db459157…a3f3` относился к CRLF-представлению того же коммита `5888a29d`; с `v1.16.0` для файла закреплено `eol=lf` в `.gitattributes`.)_
 - **Команда:** `hh-agent eval-sandbox --holdout --k 5` (однократный прогон, параметры не менялись).
 - **Наблюдаемые значения (`tie_averaged_ndcg` / сырой `nDCG@5`):**
   - `baseline_tier1_only`: `0.8494 / 0.9445` (`ranked = 48`)

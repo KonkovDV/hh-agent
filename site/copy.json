@@ -76,8 +76,8 @@
     "en": "All launch options"
   },
   "trust0": {
-    "ru": "Данные не уходят на сервер",
-    "en": "Your data stays in your browser"
+    "ru": "0 байт в сеть при разборе вакансии",
+    "en": "0 bytes leave your browser during check"
   },
   "trust1": {
     "ru": "Бесплатно · без регистрации",
@@ -260,8 +260,8 @@
     "en": "Connect Antigravity and Codex CLI in one click, run official OAuth 2.0, Telegram notifications or a personal HTTPS server."
   },
   "tier3_p1": {
-    "ru": "Автоподключение Antigravity и Codex (24 MCP)",
-    "en": "1-click Antigravity & Codex setup (24 MCP tools)"
+    "ru": "Автоподключение Antigravity и Codex (28 MCP)",
+    "en": "1-click Antigravity & Codex setup (28 MCP tools)"
   },
   "tier3_p2": {
     "ru": "Фоновый Автопилот и роутинг квот Gemini 4",
@@ -408,8 +408,8 @@
     "en": "AI & engineers"
   },
   "role3_title": {
-    "ru": "Прозрачность и 24 MCP-инструмента",
-    "en": "Verifiable code & 24 MCP tools"
+    "ru": "Прозрачность и 28 MCP-инструментов",
+    "en": "Verifiable code & 28 MCP tools"
   },
   "role3_body": {
     "ru": "Чистый Python 3.12+ без внешних зависимостей, изолированный нотариус OFF == ON, журнал Merkle и подписанные релизы SLSA.",
@@ -824,8 +824,8 @@
     "en": "PolicyEnvelopeMandate cryptographic budget envelope"
   },
   "os_p0_body": {
-    "ru": "Постоянно живущие облачные VM-агенты получают 24 read-only инструмента MCP и строгий конверт полномочий с отпечатком SHA-256 вашего реестра фактов. Любая правка профиля или спорное условие мгновенно ставит агента на паузу.",
-    "en": "Always-on cloud agent VMs operate through 24 read-only MCP tools and a signed policy envelope bound to your Master Fact Ledger SHA-256. Any profile change or ambiguous requirement pauses execution fail-closed."
+    "ru": "Постоянно живущие облачные VM-агенты получают 28 read-only инструментов MCP и строгий конверт полномочий с отпечатком SHA-256 вашего реестра фактов. Любая правка профиля или спорное условие мгновенно ставит агента на паузу.",
+    "en": "Always-on cloud agent VMs operate through 28 read-only MCP tools and a signed policy envelope bound to your Master Fact Ledger SHA-256. Any profile change or ambiguous requirement pauses execution fail-closed."
   },
   "os_p1_title": {
     "ru": "4-фазное рукопожатие A2A вместо слепой пересылки PDF",
@@ -866,5 +866,33 @@
   "career_os_label": {
     "ru": "Personal Career OS и протокол A2A",
     "en": "Personal Career OS & A2A (RU)"
+  },
+  "file10": {
+    "ru": "Пре-регистрированный holdout и TOST",
+    "en": "Pre-registered holdout & TOST"
+  },
+  "holdout_row": {
+    "ru": "Независимый holdout (8 доменов, selective vs без защиты)",
+    "en": "Independent holdout (8 domains, selective vs unguarded)"
+  },
+  "holdout_note": {
+    "ru": "На независимом 8-доменном holdout (LF SHA-256 закреплён fail-closed) селективный каскад сохранил уровень filtered_tier1 (0.849) за счёт 100% отказа от пересортировки и предотвратил падение без защиты (0.635). Расчёт TOST и мощности выборки открыт в demo/holdout-eval.json.",
+    "en": "On the independent 8-domain holdout (LF SHA-256 pinned fail-closed), the selective cascade matched filtered_tier1 (0.849) via 100% abstention and prevented the unguarded drop (0.635). Full TOST and power figures are published in demo/holdout-eval.json."
+  },
+  "mutations_label": {
+    "ru": "Граничных мутаций безопасности",
+    "en": "Boundary safety mutations caught"
+  },
+  "holdout_doc_label": {
+    "ru": "Datasheet holdout и Model Card судьи",
+    "en": "Holdout Datasheet & Judge Model Card"
+  },
+  "threat_model_label": {
+    "ru": "Формальная модель угроз и BFS FSM",
+    "en": "Formal threat model & FSM BFS"
+  },
+  "post_apply_label": {
+    "ru": "Полный цикл после отклика",
+    "en": "Post-application completeness"
   }
 }

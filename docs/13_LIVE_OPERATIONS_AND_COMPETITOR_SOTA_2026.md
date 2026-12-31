@@ -46,7 +46,7 @@ flowchart LR
     A["Внешний ИИ-агент (MCP)"] --> MCP["/mcp (опционально --with-mcp)"]
     W --> CORE["ApplicationPipeline + Notary OFF == ON + MandateAuthority"]
     TG --> CORE
-    MCP --> REG["MCPToolRegistry (24 read-only tools)"]
+    MCP --> REG["MCPToolRegistry (28 read-only tools)"]
     CORE --> DB["SQLite WAL (ACID + Merkle + Outbox)"]
     REG --> DB
     HH["Official api.hh.ru (OAuth; public 403 since 04.2026)"] --> CORE

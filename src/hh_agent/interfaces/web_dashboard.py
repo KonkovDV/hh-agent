@@ -36,7 +36,7 @@ from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.draft_review import approval_revision, batch_reviewer
+from hh_agent.application.draft_review import approval_revision, batch_reviewer, describe_card_funnel_stage
 from hh_agent.application.express import analyze_vacancy_express
 from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.filters import Tier0Filter
@@ -431,6 +431,21 @@ _DASHBOARD_JS: Final = """(() => {
       const format = { concise_star: "Короткое письмо", osint_problem_fit: "С вопросом о задаче", direct_tech_bullets: "Примеры из резюме" };
       const style = it.cover_letter ? " · " + (format[it.letter_style] || "Письмо") : "";
       card.appendChild(el("div", "note", stage[it.state] + style + score + " · " + it.vacancy_id));
+      if (it.funnel_stage && it.funnel_stage.needs_action_label) {
+        const fs = it.funnel_stage;
+        const smf = fs.skip_missing_facts || {};
+        const reqInfo = smf.total_requirements > 0
+          ? " · Факты: " + smf.confirmed_count + "/" + smf.total_requirements
+          : "";
+        const warnCodes = { needs_resume_facts: 1, needs_human_unpause: 1, closed_remove: 1, rejected_by_filter: 1 };
+        const chipCls = warnCodes[fs.needs_action_code] ? "chip warn" : "chip ok";
+        card.appendChild(el("div", chipCls, fs.needs_action_label + reqInfo));
+        if (Array.isArray(smf.missing_criteria) && smf.missing_criteria.length) {
+          card.appendChild(
+            el("div", "note", "Неподтверждённые требования: " + smf.missing_criteria.slice(0, 4).join(", "))
+          );
+        }
+      }
       const pause = {
         NO_CRITERIA: "Требования не распознаны. Выберите одно условие из текста вакансии.",
         QUALIFICATION_UNKNOWN: "Уточните информацию в резюме и сохраните профиль.",
@@ -1291,7 +1306,7 @@ _DASHBOARD_JS: Final = """(() => {
       } else if (!res.live_probe || !res.live_probe.reachable) {
         setStatus("MCP недоступен или вернул неверный каталог. Настройки сохранены без изменений.", "err");
       } else {
-        setStatus("Сервер подтвердил 24 инструмента для чтения. Обновите список MCP в клиентах.", "ok");
+        setStatus("Сервер подтвердил 28 инструментов для чтения. Обновите список MCP в клиентах.", "ok");
       }
     } catch (e) { setStatus("Ошибка подключения агентов: " + e.message, "err"); }
     finally { btnConnectAgents.disabled = false; }
@@ -2008,6 +2023,7 @@ class _DashboardRuntime:
                             "review": inspect_draft(rec),
                             "approval_revision": approval_revision(rec) if rec.state is ApplicationState.APPROVED else None,
                             "pause_reason": rec.pause_reason,
+                            "funnel_stage": describe_card_funnel_stage(rec, vacancy=vac),
                             "clarification": _clarification(rec.report_json, rec.pause_reason),
                             "requirement_text": vac.description if vac and rec.pause_reason == "NO_CRITERIA" else None,
                         }

@@ -50,7 +50,7 @@ from hh_agent.application.career_os import (
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.draft_review import approval_revision, review_draft
+from hh_agent.application.draft_review import approval_revision, build_screening_gap_report, review_draft
 from hh_agent.application.employer_osint import (
     EmployerGroupResolver,
     EmployerOSINTEngine,
@@ -92,14 +92,18 @@ from hh_agent.application.reply_watch import ReplyClassifier
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.sandbox_eval import (
+    HOLDOUT_DATASET_JCS_SHA256,
+    HOLDOUT_DATASET_SHA256,
     HOLDOUT_PREREGISTERED_CONFIG,
     HOLDOUT_PREREGISTERED_PARAMS,
     SandboxConfig,
     SandboxEvaluator,
     SandboxItem,
     SandboxMetrics,
+    compute_holdout_jcs_sha256,
     compute_paired_power_sample_size,
     compute_tost_equivalence,
+    verify_holdout_bytes,
 )
 from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
@@ -122,7 +126,12 @@ from hh_agent.domain.models import (
 from hh_agent.infrastructure.agent_connect import connect_all_agents
 from hh_agent.infrastructure.autopilot import AutopilotController
 from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup, verify_workspace_backup
-from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource, OfficialHHApiClient
+from hh_agent.infrastructure.career_page_import import import_career_feed
+from hh_agent.infrastructure.hh_api_adapter import (
+    FixtureVacancySource,
+    OfficialHHApiClient,
+    hh_api_access_advisory,
+)
 from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import (
@@ -263,6 +272,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print(f"  LLM configured (env/key): {settings.llm_explicitly_configured} (model={settings.llm_model})")
     print(f"  Telegram configured: {bool(settings.tg_bot_token and settings.tg_admin_chat_id)}")
     print(f"  HH OAuth token present: {bool(settings.hh_access_token)}")
+    api_advisory = hh_api_access_advisory(has_oauth_token=bool(settings.hh_access_token))
+    print(
+        f"  hh.ru API policy ({api_advisory['policy_effective_date']}): {api_advisory['status']} — "
+        f"{api_advisory['message']}"
+    )
     if policy.mode is ExecutionMode.AUTO and not (policy.enable_real_apply and policy.auto_apply_enabled):
         print("  ВНИМАНИЕ: mode=auto без обоих guard-флагов работает как approval.")
 
@@ -440,7 +454,26 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
     if args.holdout and args.dataset == "data/fixtures/sandbox_dataset.json":
         dataset_path = Path("data/fixtures/holdout_multidomain.json")
     raw_bytes = dataset_path.read_bytes()
-    dataset_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    is_default_holdout = bool(
+        args.holdout
+        and (
+            args.dataset == "data/fixtures/sandbox_dataset.json"
+            or dataset_path.as_posix().endswith("data/fixtures/holdout_multidomain.json")
+        )
+    )
+    if args.holdout:
+        dataset_sha256 = verify_holdout_bytes(
+            raw_bytes,
+            expected_sha256=HOLDOUT_DATASET_SHA256 if is_default_holdout else None,
+        )
+        dataset_jcs_sha256 = compute_holdout_jcs_sha256(raw_bytes)
+        if is_default_holdout and dataset_jcs_sha256 != HOLDOUT_DATASET_JCS_SHA256:
+            raise ValueError(
+                f"HOLDOUT_JCS_SHA256_MISMATCH: expected={HOLDOUT_DATASET_JCS_SHA256}, actual={dataset_jcs_sha256}"
+            )
+    else:
+        dataset_sha256 = hashlib.sha256(raw_bytes.replace(b"\r\n", b"\n")).hexdigest()
+        dataset_jcs_sha256 = ""
     raw_dataset = json.loads(raw_bytes.decode("utf-8"))
     items = [
         SandboxItem(
@@ -545,6 +578,8 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
                     "mode": "holdout_single_run",
                     "dataset": dataset_path.as_posix(),
                     "dataset_sha256": dataset_sha256,
+                    "dataset_jcs_sha256": dataset_jcs_sha256,
+                    "sha256_pinned_verified": is_default_holdout,
                     "n": len(items),
                     "k": args.k,
                     "as_of": reference_time.isoformat(),
@@ -1788,6 +1823,8 @@ def _cmd_sync_live(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
     profile = load_candidate_profile(args.profile)
     settings = load_runtime_settings(args.policy)
+    advisory = hh_api_access_advisory(has_oauth_token=bool(settings.hh_access_token))
+    print(f"DEPRECATION WARNING (sync-live): {advisory['message']}", file=sys.stderr)
     client = OfficialHHApiClient(
         access_token=settings.hh_access_token,
         hh_user_agent=settings.hh_user_agent,
@@ -1825,6 +1862,7 @@ def _cmd_sync_live(args: argparse.Namespace) -> int:
                     }
                     for r in results
                 ],
+                "deprecation_notice": advisory,
                 "funnel": stats,
             },
             ensure_ascii=False,
@@ -2222,6 +2260,9 @@ def _load_blind_bundle(path: str | Path) -> BlindBundle:
                 vacancy=vacancy_from_dict(row["vacancy"]),
                 canonical_profile_id=str(row.get("canonical_profile_id", "")),
                 group_id=str(row.get("group_id", "")),
+                relocation_mode=str(row.get("relocation_mode", "")),
+                salary_floor_mode=str(row.get("salary_floor_mode", "")),
+                work_format_slice=str(row.get("work_format_slice", "")),
             )
         )
     return BlindBundle(
@@ -2856,7 +2897,10 @@ def build_parser() -> argparse.ArgumentParser:
     import_action.add_argument("--compare-with", metavar="FILE", help="Сравнить два исходных резюме без записи")
     p_imp.set_defaults(func=_cmd_import_resume)
 
-    p_sync = sub.add_parser("sync-live", help="Разовая живая синхронизация с публичным api.hh.ru + прогон пайплайна")
+    p_sync = sub.add_parser(
+        "sync-live",
+        help="[DEPRECATED с 2027-02-08] Разовая синхронизация с api.hh.ru (альтернативы: VacancyInbox, import-career-feed)",
+    )
     p_sync.add_argument("--query", required=True)
     p_sync.add_argument("--area", default="1")
     p_sync.add_argument("--per-page", type=int, default=20)
@@ -3132,7 +3176,61 @@ def build_parser() -> argparse.ArgumentParser:
     p_off_gap.add_argument("--contract-file")
     p_off_gap.set_defaults(func=_cmd_offer)
 
+    p_feed = sub.add_parser("import-career-feed", help="Локальный импорт JSON/CSV фидов карьерных страниц без OAuth")
+    p_feed.add_argument("--input", required=True)
+    p_feed.add_argument("--db")
+    p_feed.add_argument("--out-inbox-dir")
+    p_feed.add_argument("--max-age-days", type=int, default=30)
+    p_feed.add_argument("--now")
+    p_feed.set_defaults(func=_cmd_import_career_feed)
+
+    p_sg = sub.add_parser("screening-gaps", help="Отчёт о требованиях без фактической опоры в резюме (без генерации ответов)")
+    p_sg.add_argument("--vacancy-id")
+    p_sg.add_argument("--vacancy-file")
+    p_sg.add_argument("--db", default=DEFAULT_DEMO_DB_PATH)
+    p_sg.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_sg.set_defaults(func=_cmd_screening_gaps)
+
     return parser
+
+
+def _cmd_import_career_feed(args: argparse.Namespace) -> int:
+    out_inbox = Path(args.out_inbox_dir) if args.out_inbox_dir else None
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    if args.db:
+        with SQLiteStateRepository(args.db) as repo:
+            report = import_career_feed(
+                Path(args.input),
+                repository=repo,
+                out_inbox_dir=out_inbox,
+                max_age_days=args.max_age_days,
+                now=ref_now,
+            )
+    else:
+        report = import_career_feed(
+            Path(args.input),
+            out_inbox_dir=out_inbox,
+            max_age_days=args.max_age_days,
+            now=ref_now,
+        )
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_screening_gaps(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancy = None
+    if args.vacancy_file:
+        raw = load_json(args.vacancy_file)
+        vacancy = vacancy_from_dict(raw)
+    elif args.vacancy_id and args.db:
+        with SQLiteStateRepository(args.db) as repo:
+            vacancy = repo.get_vacancy(args.vacancy_id)
+    if vacancy is None:
+        raise ConfigValidationError("Укажите --vacancy-file или существующий --vacancy-id в --db")
+    report = build_screening_gap_report(vacancy, profile)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

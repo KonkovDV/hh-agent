@@ -197,7 +197,7 @@
         </div>
         <div class="panel" id="os-agents"><strong class="fallback">{{os_tab0}}</strong>
           <h3>{{os_p0_title}}</h3>
-          <div class="verdict"><strong>{{os_p0_verdict}}</strong><span class="mono">24 MCP · SHA-256</span></div>
+          <div class="verdict"><strong>{{os_p0_verdict}}</strong><span class="mono">{{mcp_tools_count}} MCP · SHA-256</span></div>
           <p>{{os_p0_body}}</p>
         </div>
         <div class="panel" id="os-a2a"><strong class="fallback">{{os_tab1}}</strong>
@@ -288,14 +288,17 @@
         <a href="demo/a2a-agent-card.json"><span>{{file7}}</span><small>JSON ↗</small></a>
         <a href="demo/career-os.json"><span>{{file9}}</span><small>JSON ↗</small></a>
         <a href="demo/audit.sarif.json"><span>{{file8}}</span><small>JSON ↗</small></a>
+        <a href="demo/holdout-eval.json"><span>{{file10}}</span><small>JSON ↗</small></a>
       </div>
       <details id="strategy"><summary>{{ranking}}</summary>
         <p>{{metric}}</p>
         <div class="scroll" tabindex="0"><table>
           <thead><tr><th>{{ds}}</th><th>N</th><th>{{before}}</th><th>{{after}}</th></tr></thead>
           <tbody><tr><th>{{primary}}</th><td>{{primary_n}}</td><td>{{primary_baseline}}</td><td>{{primary_tuned}}</td></tr>
-          <tr><th>{{mixed}}</th><td>{{mixed_n}}</td><td>{{mixed_baseline}}</td><td>{{mixed_tuned}}</td></tr></tbody>
+          <tr><th>{{mixed}}</th><td>{{mixed_n}}</td><td>{{mixed_baseline}}</td><td>{{mixed_tuned}}</td></tr>
+          <tr><th>{{holdout_row}}</th><td>{{holdout_n}}</td><td>{{holdout_filtered}}</td><td>{{holdout_selective}} ({{holdout_unguarded}})</td></tr></tbody>
         </table></div>
+        <p class="small">{{holdout_note}}</p>
         <h3>{{stratcap}}</h3>
         <p class="small">{{modelnote}}</p>
         <div class="scroll" tabindex="0"><table>
@@ -358,6 +361,10 @@
         <a href="{{repo}}/tree/main/tests"><span>{{tf}}</span>{{tests_count}} ↗</a>
         <a href="{{repo}}/blob/main/CLAIMS_REGISTRY.md"><span>{{claims}}</span>{{claims_count}} ↗</a>
         <a href="{{repo}}/blob/main/docs/12_MCP_AGENT_INTEGRATION.md"><span>{{mcp}}</span>{{mcp_tools_count}} ↗</a>
+        <a href="{{repo}}/blob/main/scripts/check_mutations.py"><span>{{mutations_label}}</span>{{mutations_count}}/{{mutations_count}} ↗</a>
+        <a href="{{repo}}/blob/main/datasheets/holdout.md"><span>{{holdout_doc_label}}</span>n={{holdout_n}} · TOST ↗</a>
+        <a href="{{repo}}/blob/main/docs/threat_model.md"><span>{{threat_model_label}}</span>Dolev-Yao · FSM ↗</a>
+        <a href="{{repo}}/blob/main/docs/26_POST_APPLICATION_COMPLETENESS.md"><span>{{post_apply_label}}</span>After Apply ↗</a>
         <p class="small">{{testnote}}</p>
         <a href="{{repo}}/releases/tag/v{{version}}"><span>{{rel_label}}</span>v{{version}} · SLSA ↗</a>
         <a href="{{repo}}/blob/main/docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md"><span>{{launch_arch_label}}</span>3 tiers · Express ↗</a>

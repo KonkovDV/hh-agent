@@ -293,7 +293,7 @@ def evaluate_a2a_inquiry(
 
     red_report = VacancyRedFlagDetector().analyze(vacancy)
     flag_codes = tuple(f.code for f in red_report.findings)
-    blocking_flags = {"PAYMENT_FROM_CANDIDATE", "BELOW_MROT_2026"}
+    blocking_flags = {"PAYMENT_FROM_CANDIDATE", "BELOW_MROT_2026", "BELOW_MROT_2027"}
     if blocking_flags.intersection(flag_codes):
         return _finalize_presentation(
             inquiry=inquiry,

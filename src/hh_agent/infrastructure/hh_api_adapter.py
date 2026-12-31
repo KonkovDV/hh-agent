@@ -15,9 +15,9 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from hh_agent import __version__
 from hh_agent.domain.errors import (
@@ -28,6 +28,45 @@ from hh_agent.domain.errors import (
 from hh_agent.domain.models import SearchQuerySpec, Vacancy
 
 from .loaders import load_vacancies, vacancy_from_dict
+
+HH_API_VACANCY_POLICY_DATE: Final[date] = date(2027, 2, 8)
+
+
+def hh_api_access_advisory(
+    *,
+    as_of: date | datetime | None = None,
+    has_oauth_token: bool = False,
+) -> dict[str, Any]:
+    """Справка по изменению правил чтения вакансий hh.ru с 08.02.2027 и альтернативным оффлайн-каналам."""
+    if as_of is None:
+        ref_date = datetime.now(UTC).date()
+    elif isinstance(as_of, datetime):
+        ref_date = as_of.date()
+    else:
+        ref_date = as_of
+    days_left = (HH_API_VACANCY_POLICY_DATE - ref_date).days
+    after_cutoff = ref_date >= HH_API_VACANCY_POLICY_DATE
+    status = "after_policy_change" if after_cutoff else "approaching_policy_change"
+    message = (
+        "С 2027-02-08 чтение вакансий через api.hh.ru зависит от прав аккредитованного приложения и пользователя; "
+        "токен приложения сам по себе не гарантирует доступ. Команда sync-live устаревает (deprecated): "
+        "используйте VacancyInbox (data/private/vacancies), hh-agent import-career-feed или hh-agent express --vacancy-file."
+    )
+    return {
+        "policy_effective_date": HH_API_VACANCY_POLICY_DATE.isoformat(),
+        "as_of": ref_date.isoformat(),
+        "days_until_cutoff": days_left,
+        "after_cutoff": after_cutoff,
+        "status": status,
+        "has_oauth_token": bool(has_oauth_token),
+        "deprecated_commands": ["sync-live"],
+        "recommended_alternatives": [
+            "VacancyInbox (data/private/vacancies)",
+            "hh-agent import-career-feed",
+            "hh-agent express --vacancy-file",
+        ],
+        "message": message,
+    }
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"[ \t\r\f\v]+")

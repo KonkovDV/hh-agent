@@ -8,7 +8,7 @@
 Набор создан для **однократной независимой проверки** пре-регистрированного селективного каскада (`selective_cascade` против `filtered_tier1` и `tuned_cascade_judge`) на задаче ранжирования разнородных вакансий. Предыдущие два учебных набора (`sandbox_dataset.json`, `n=20`; `sandbox_multidomain.json`, `n=30`) использовались для разведки и не могли служить доказательством качества.
 
 - **Файл:** `data/fixtures/holdout_multidomain.json`.
-- **Контрольная сумма SHA-256:** `db45915715b3c31f638950b63f223ba89e692f59ef39e5e0d82441e0a4f6a3f3`.
+- **Контрольная сумма SHA-256 (канонический LF):** `059a4eae95565ad11b99c87570fb3874e0b28a5a4be74876b97e2213857de412` (RFC 8785 JCS SHA-256: `b52eef44ec2ddb902d33e6a35dbc8a0313314e415a2a1548a278b72457efb429`; закреплена в `.gitattributes` `eol=lf`, `sandbox_eval.py::HOLDOUT_DATASET_SHA256` и `scripts/lint_claims.py::check_holdout_sha_sync()`). _(Примечание аудита: прежнее значение `db459157…a3f3` соответствовало CRLF-выгрузке этого же коммита `5888a29d` на Windows до добавления правила `eol=lf`.)_
 - **Коммит пре-регистрации (до создания файла):** `38e659597bd658dfbd70678478d86f7250d83fdf`.
 
 ## 2. Состав (Composition)

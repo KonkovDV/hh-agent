@@ -16,7 +16,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from hh_agent.domain.models import (
@@ -27,6 +27,7 @@ from hh_agent.domain.models import (
     parse_iso_dt,
     utc_now,
 )
+from hh_agent.domain.salary_tax import mrot_info_for_date
 
 from .employer_osint import detect_ai_inflated_vacancy, detect_tk_rf_risk_signals
 from .nlp_guard import extract_positive_tech_terms
@@ -505,7 +506,13 @@ _RED_FLAG_RULES: tuple[tuple[str, str, float, re.Pattern[str], str], ...] = (
 class VacancyRedFlagDetector:
     """8-факторный детектор скрытых рисков вакансии (паттерн HHBro + ТК РФ ст. 3/64)."""
 
-    def analyze(self, vacancy: Vacancy, *, ai_jd: dict[str, Any] | None = None) -> VacancyRedFlagReport:
+    def analyze(
+        self,
+        vacancy: Vacancy,
+        *,
+        ai_jd: dict[str, Any] | None = None,
+        as_of: date | datetime | None = None,
+    ) -> VacancyRedFlagReport:
         text = f"{vacancy.title}\n{vacancy.description}"
         findings: list[RedFlagFinding] = []
         raw_score = 0.0
@@ -559,14 +566,17 @@ class VacancyRedFlagDetector:
             if vacancy.salary.currency.upper() in {"RUR", "RUB"}:
                 s_lo = vacancy.salary.from_amount
                 s_hi = vacancy.salary.to_amount
-                if (s_lo is not None and 0 < s_lo < 27_093) or (s_hi is not None and 0 < s_hi < 27_093):
+                mrot_rub, mrot_year = mrot_info_for_date(as_of if as_of is not None else vacancy.published_at)
+                if (s_lo is not None and 0 < s_lo < mrot_rub) or (s_hi is not None and 0 < s_hi < mrot_rub):
                     raw_score += 0.35
                     findings.append(
                         RedFlagFinding(
-                            code="BELOW_MROT_2026",
+                            code=f"BELOW_MROT_{mrot_year}",
                             severity="high",
                             evidence=f"salary={s_lo}..{s_hi}",
-                            question_to_ask="Указанная сумма ниже МРОТ 2026 (27 093 ₽, 429-ФЗ) — это неполная ставка или опечатка?",
+                            question_to_ask=(
+                                f"Указанная сумма ниже МРОТ {mrot_year} ({mrot_rub:,} ₽) — это неполная ставка или опечатка?"
+                            ).replace(",", " "),
                         )
                     )
                 if s_lo and s_hi and s_lo > 0 and s_hi > s_lo * 3.5:

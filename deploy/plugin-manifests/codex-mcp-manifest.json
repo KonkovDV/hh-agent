@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0",
+  "client": "openai-codex-cli",
+  "serverName": "hh-agent",
+  "transport": "stdio-bridge",
+  "command": "hh-agent",
+  "args": [
+    "mcp-bridge",
+    "--url",
+    "http://127.0.0.1:8787/mcp",
+    "--env-file",
+    ".env"
+  ],
+  "readOnlyTools": 28,
+  "readOnlyHint": true,
+  "zeroPii": true,
+  "secretsStoredInManifest": false,
+  "setupCommand": "hh-agent connect-agents --client codex"
+}
