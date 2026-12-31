@@ -19,6 +19,7 @@ from hh_agent.interfaces.mcp_server import MCPToolRegistry
         ("Оклад 210 000 ₽ и бонус до 90 000 ₽", SalaryRange(210_000, 210_000)),
         ("Вилка от 220 до 310 тыс. руб., gross", SalaryRange(220_000, 310_000, gross=True)),
         ("до 300 000 RUB", SalaryRange(None, 300_000)),
+        ("Оклад\t 210\u202f000 руб.   и   бонус до 90\u00a0000 ₽", SalaryRange(210_000, 210_000)),
         ("до 250к", SalaryRange(None, 250_000)),
         ("до $4500", SalaryRange(None, 4_500, "USD")),
         ("от 3 000 до 4 500 EUR", SalaryRange(3_000, 4_500, "EUR")),

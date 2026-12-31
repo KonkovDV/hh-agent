@@ -38,33 +38,34 @@ _TG_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{3,31}\b")
 _COMPANY_LINE_RE = re.compile(r"(?:компан\w*|работодатель)\s*[:\-—]\s*([^\n.;,]{2,60})", re.IGNORECASE)
 _IN_COMPANY_RE = re.compile(r"\bв\s+([A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9\- ]{1,35}?)(?=[.,;\n]|$)")
 
+# В monthly_pay горизонтальные пробелы сводятся к одному до разбора условий.
 _FULL_RUB = r"(?:\d[ _]?\d{3}[ _]?\d{3}|\d{2,3}[ _]?\d{3})"
 _THOUSANDS = r"(?:[кk]|тыс\.?)(?!\w)"
 _RUB_UNIT = r"(?:₽|руб(?:\.|л[а-яё]*)?|р\.|rub|rur|net|gross|гросс|на руки|до вычета)(?!\w)"
-_RUB_BOUND = rf"({_FULL_RUB}|\d{{2,3}})(?: *({_THOUSANDS}))?(?!\d)"
+_RUB_BOUND = rf"({_FULL_RUB}|\d{{2,3}})(?: ?({_THOUSANDS}))?(?!\d)"
 _SALARY_RANGE_RUB_RE = re.compile(
-    rf"(?<!\w){_RUB_BOUND}(?: *{_RUB_UNIT})? *(?:[-–—]|до) *{_RUB_BOUND}", re.IGNORECASE,
+    rf"(?<!\w){_RUB_BOUND}(?: ?{_RUB_UNIT})? ?(?:[-–—]|до) ?{_RUB_BOUND}", re.IGNORECASE,
 )
-_SALARY_FROM_RUB_RE = re.compile(rf"\bот +{_RUB_BOUND}", re.IGNORECASE)
-_CEILING_ONLY_TEXT_RE = re.compile(rf"\bдо +{_RUB_BOUND}", re.IGNORECASE)
+_SALARY_FROM_RUB_RE = re.compile(rf"\bот {_RUB_BOUND}", re.IGNORECASE)
+_CEILING_ONLY_TEXT_RE = re.compile(rf"\bдо {_RUB_BOUND}", re.IGNORECASE)
 _FX_AMOUNT = r"(\d{1,3}[ _]\d{3}|\d{3,6})"
-_FX_RANGE = rf"{_FX_AMOUNT}(?: *(?:[-–—]|до) *{_FX_AMOUNT})?"
+_FX_RANGE = rf"{_FX_AMOUNT}(?: ?(?:[-–—]|до) ?{_FX_AMOUNT})?"
 _SALARY_USD_EUR_RE = re.compile(
-    rf"(\$|€|usd|eur) *{_FX_RANGE}(?!\d)|(?<!\d){_FX_RANGE} *(\$|€|usd|eur)",
+    rf"(\$|€|usd|eur) ?{_FX_RANGE}(?!\d)|(?<!\d){_FX_RANGE} ?(\$|€|usd|eur)",
     re.IGNORECASE,
 )
 _SALARY_SINGLE_RUB_RE = re.compile(
-    rf"(?<!\w)(?:({_FULL_RUB})|(\d{{2,3}}) *({_THOUSANDS})) *{_RUB_UNIT}",
+    rf"(?<!\w)(?:({_FULL_RUB})|(\d{{2,3}}) ?({_THOUSANDS})) ?{_RUB_UNIT}",
     re.IGNORECASE,
 )
 _PAY_CLAUSE = re.compile(
-    r"[\n\r;•+!?]|,(?! *(?i:gross|net|гросс|на руки|до вычета)\b)"
-    r"|(?<=\.) +(?=[А-ЯЁA-Z]|оклад|зарплат|вилка)"
-    r"|\b(?i:и|плюс) +(?=(?i:преми|бонус|дмс|оклад|зарплат))"
+    r"[\n\r;•+!?]|,(?! ?(?i:gross|net|гросс|на руки|до вычета)\b)"
+    r"|(?<=\.) (?=[А-ЯЁA-Z]|оклад|зарплат|вилка)"
+    r"|\b(?i:и|плюс) (?=(?i:преми|бонус|дмс|оклад|зарплат))"
     r"| (?=(?i:премия|бонус|дмс)\b)",
 )
 _PAY_LABEL = re.compile(r"\b(?:оклад|зарплат\w*|з/п|вилка|salary)\b")
-_SHORT_QUOTE = re.compile(_PAY_LABEL.pattern + r" *[:—-]? *(?:от )?$")
+_SHORT_QUOTE = re.compile(_PAY_LABEL.pattern + r" ?[:—-]? ?(?:от )?$")
 _NON_PAY = re.compile(
     r"\b(?:дмс|преми\w*|бонус\w*|обучени\w*|релокаци\w*|страхов\w*|bonus|бюджет на|"
     r"компенсация (?:за|питания|проезда|связи|жилья|спорта|аренды)|"
@@ -325,7 +326,7 @@ class TelegramVacancyParser:
             if (
                 m_rng[2] or m_rng[4] or len(m_rng[3]) >= 5
                 or _SHORT_QUOTE.search(clause[:m_rng.start()])
-                or re.match(rf" *{_RUB_UNIT}", clause[m_rng.end():])
+                or re.match(rf" ?{_RUB_UNIT}", clause[m_rng.end():])
             ):
                 return SalaryRange(lo, hi, gross=gross) if lo <= hi else None
         bound = _SALARY_FROM_RUB_RE.search(clause) or _CEILING_ONLY_TEXT_RE.search(clause)
@@ -345,7 +346,8 @@ class TelegramVacancyParser:
         # Сравниваем только суммы из одной части объявления. У премии может быть свой gross.
         candidates: set[SalaryRange] = set()
         has_label = False
-        for part in _PAY_CLAUSE.split(re.sub(r"[ \t\u00a0\u202f]+", " ", text)):
+        normalized = re.sub(r"[ \t\u00a0\u202f]+", " ", text)
+        for part in _PAY_CLAUSE.split(normalized):
             clause = part.strip().lower()
             labelled = bool(_PAY_LABEL.search(clause))
             if has_label and not labelled:
