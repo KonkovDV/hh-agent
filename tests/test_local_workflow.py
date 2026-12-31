@@ -232,3 +232,12 @@ def test_docker_copies_only_example_configs() -> None:
     assert "COPY config " not in dockerfile
     ignore = Path(".dockerignore").read_text(encoding="utf-8").splitlines()
     assert "**" in ignore and "!config/" not in ignore
+
+
+def test_docker_includes_packaged_dictionaries() -> None:
+    rules = Path(".dockerignore").read_text(encoding="utf-8").splitlines()
+    data = Path("src/hh_agent/data")
+    resources = {f"!{path.as_posix()}" for path in data.iterdir() if path.suffix in {".csv", ".json"}}
+    assert "!src/hh_agent/data/esco_ru_snapshot.csv" in resources
+    assert resources <= set(rules)
+    assert "!src/hh_agent/data/*" not in rules

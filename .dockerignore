@@ -7,6 +7,7 @@
 !src/hh_agent/**/*.py
 !src/hh_agent/py.typed
 !src/hh_agent/data/tech_taxonomy.json
+!src/hh_agent/data/esco_ru_snapshot.csv
 !config/config.example.toml
 !config/policy.example.json
 !data/fixtures/*.json

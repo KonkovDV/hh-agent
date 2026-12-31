@@ -324,6 +324,14 @@ hh-agent verify-backup --file data/private/recovery-monday.zip
 
 ## Docker Compose
 
+При сборке образа пользователь `hhagent` загружает справочник навыков ESCO из установленного пакета. Отсутствующий файл или несовпадение контрольной суммы останавливает сборку. Чтобы проверить уже работающий контейнер без обращения к профилю и базе, выполните из корня проекта
+
+```bash
+docker compose -f deploy/docker-compose.yml exec -T hh-agent-web python -I -B -c "from hh_agent.application.skill_graph import EscoOntology; print(EscoOntology.load_default().sha256)"
+```
+
+Если в старой сборке отсутствует `esco_ru_snapshot.csv`, обновите исходники и пересоберите образ штатным сценарием. Том с данными сохраните.
+
 ```powershell
 .\start-docker.ps1
 ```
