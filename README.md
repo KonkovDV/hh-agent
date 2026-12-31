@@ -214,6 +214,6 @@ hh-agent verify-backup --file outputs/demo_backup.zip
 
 ## Разработка
 
-Актуальный релиз `v1.18.2` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
+Актуальный релиз `v1.18.3` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
 
 [План работ на 12 недель](docs/roadmap.md) · [Стратегия SOTA 2026–2028](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 и экономия квоты](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Архитектура запуска v1.12](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [SOTA 2026 Fact Ledger v1.13](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Personal Career OS и A2A 2027](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md) · [Готовность к 2027](docs/27_2027_REGULATORY_AND_MARKET_READINESS.md) · [Архитектура](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Реестр проверок](CLAIMS_REGISTRY.md) · [Вклад в проект](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [Поддержка](SUPPORT.md) · [Цитирование](CITATION.cff)

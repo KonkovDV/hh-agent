@@ -1,6 +1,6 @@
 # История изменений
 
-## До следующего релиза
+## [1.18.3] — 2026-12-31
 
 - Устранены 5 high-severity предупреждений CodeQL `py/polynomial-redos` (`#61`, `#82`, `#83`, `#84`, `#88`) и 3 смежных пути (`C-223`): разбор HTML JobPosting, очистка `strip_hh_html`, разбиение договора в `ContractCompanion` и маршруты `web_dashboard.py` переведены на линейные `HTMLParser` и строковые методы без backtracking.
 - Исправлено определение `work_format` (`_detect_work_format`, `C-224`) в `TelegramVacancyParser` и `parse_hh_jobposting_html`: нормализация `ё → е` распознаёт «удалённо»/«удалённая работа»/«на удалёнке» как `remote` и исключает ложное срабатывание на «вакансия удалена»/«резюме удалено».
