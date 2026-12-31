@@ -1,5 +1,8 @@
 """Контракты на границах правил. Запускаются также на временных копиях пакета."""
 
+from __future__ import annotations
+
+import base64
 import json
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
@@ -18,6 +21,7 @@ from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, verify_hol
 from hh_agent.application.skill_graph import ESCO_RU_SNAPSHOT_SHA256, EscoOntology
 from hh_agent.application.story_bank import StoryBank
 from hh_agent.domain.models import (
+    ApplicationPolicy,
     ApplicationRecord,
     ApplicationState,
     CandidateProfile,
@@ -32,10 +36,12 @@ from hh_agent.infrastructure.backup import export_workspace_backup, restore_work
 from hh_agent.infrastructure.credentials_import import resolve_credential_level
 from hh_agent.infrastructure.daily_backups import DailyBackups
 from hh_agent.infrastructure.hh_api_adapter import HH_API_VACANCY_POLICY_DATE, hh_api_access_advisory
+from hh_agent.infrastructure.notifiers import ConsoleNotifier
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.infrastructure.vacancy_inbox import VacancyInbox
 from hh_agent.interfaces import mcp_framing
 from hh_agent.interfaces.attestation_export import build_human_oversight_log
+from hh_agent.interfaces.web_dashboard import _DashboardRuntime
 from hh_agent.safety.jcs_merkle import JcsError, canonicalize_jcs
 from hh_agent.safety.mandate_outbox import MandateAuthority
 from hh_agent.safety.notary import NotaryOutcome, compute_package_outcome
@@ -331,3 +337,50 @@ def test_vacancy_inbox_ingests_json_csv_feed_and_skips_closed_rows(tmp_path):
     inbox.scan()
     assert len(ingested) == 1
     assert inbox.status()["processed"] == 1
+
+
+def test_jcs_fast_string_rejects_lone_surrogate():
+    with pytest.raises(JcsError):
+        canonicalize_jcs("\ud800")
+    out = canonicalize_jcs({"b": 1, "\U0001f600": 2, "\ue000": 3})
+    assert out.index("\U0001f600") < out.index("\ue000")
+
+
+def test_web_career_feed_upload_rejects_nul_and_oversized(tmp_path):
+    now = datetime(2026, 12, 31, tzinfo=UTC)
+    profile = CandidateProfile(
+        "c1", "Тест Кандидат", "a@example.org", "+7000", "@tg", "Москва", "", "Высшее", 2.0,
+        False, (), (), (ResumeSlot("s1", "Python", "Dev", True, ("v1",), ("Python",), "remote", 200000, now),), (),
+    )
+    runtime = _DashboardRuntime(
+        policy=ApplicationPolicy(),
+        profile=profile,
+        db_path=tmp_path / "t.db",
+        review_dir=tmp_path / "rev",
+        llm_mode="heuristic",
+    )
+    with pytest.raises(ValueError) as exc_nul:
+        runtime.ingest_career_feed_upload(
+            filename="feed.json",
+            content_b64=base64.b64encode(b"[]\x00").decode("ascii"),
+        )
+    assert "NUL-байты" in str(exc_nul.value)
+    with pytest.raises(ValueError) as exc_big:
+        runtime.ingest_career_feed_upload(
+            filename="feed.json",
+            content_b64=base64.b64encode(b" " * (4 * 1024 * 1024 + 1)).decode("ascii"),
+        )
+    assert "4 МиБ" in str(exc_big.value)
+
+
+def test_console_notifier_redacts_embedded_pii():
+    now = datetime(2026, 12, 31, tzinfo=UTC)
+    vac = Vacancy(
+        "v_pii", "emp_pii", "hr@example.org", "Python Dev +7 999 123-45-67",
+        "Москва", "remote", "Dev", ("Python",), "Python", now,
+    )
+    card = ConsoleNotifier._format_card(vac, 0.9, None)
+    assert "+7 999 123-45-67" not in card
+    assert "hr@example.org" not in card
+    assert "[PII_PHONE_" in card
+    assert "[PII_EMAIL_" in card

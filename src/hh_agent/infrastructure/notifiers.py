@@ -13,6 +13,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from hh_agent.application.pii import PIIRedactor
 from hh_agent.application.scoring import KNOWN_TECH_TERMS
 from hh_agent.domain.errors import AlreadyRunningError
 from hh_agent.domain.models import ApplicationRecord, ApplicationState, CandidateProfile, Vacancy
@@ -60,9 +61,12 @@ class ConsoleNotifier:
 
     @staticmethod
     def _format_card(vacancy: Vacancy, score: float | None, letter: str | None) -> str:
+        redactor = PIIRedactor()
+        safe_title = redactor.redact(vacancy.title).text
+        safe_employer = redactor.redact(vacancy.employer_name).text
         score_str = f"{score:.2f}" if score is not None else "-"
         lines = [
-            f"[{score_str}] {vacancy.title} — {vacancy.employer_name}",
+            f"[{score_str}] {safe_title} — {safe_employer}",
             f"  url: {vacancy.hh_url}",
         ]
         if letter:

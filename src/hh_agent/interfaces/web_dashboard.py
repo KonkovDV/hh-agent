@@ -36,7 +36,12 @@ from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.claim_verifier import ClaimVerifier, OutputLeakGuard
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
-from hh_agent.application.draft_review import approval_revision, batch_reviewer, describe_card_funnel_stage
+from hh_agent.application.draft_review import (
+    approval_revision,
+    batch_reviewer,
+    build_screening_gap_report,
+    describe_card_funnel_stage,
+)
 from hh_agent.application.express import analyze_vacancy_express
 from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.filters import Tier0Filter
@@ -50,6 +55,7 @@ from hh_agent.application.market_intelligence import (
     compute_employer_responsiveness,
     compute_funnel_pulse,
     compute_salary_quartiles,
+    compute_sector_arbitrage,
 )
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.application.nlp_guard import extract_positive_tech_terms
@@ -67,6 +73,7 @@ from hh_agent.application.radar_tools import (
     KanbanTrackerEngine,
     TelegramVacancyParser,
     VacancyRedFlagDetector,
+    parse_hh_jobposting_html,
 )
 from hh_agent.application.reply_watch import ReplyClassifier
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
@@ -96,14 +103,17 @@ from hh_agent.domain.models import (
     Vacancy,
     utc_now,
 )
+from hh_agent.domain.salary_tax import mrot_info_for_date
 from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateMachine
 from hh_agent.infrastructure.agent_connect import connect_all_agents
 from hh_agent.infrastructure.autopilot import AutopilotController
 from hh_agent.infrastructure.backup import export_workspace_backup
+from hh_agent.infrastructure.career_page_import import import_career_feed
 from hh_agent.infrastructure.daily_backups import DailyBackups
-from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient
+from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient, hh_api_access_advisory
 from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
 from hh_agent.infrastructure.interview import saved_interview
+from hh_agent.infrastructure.llm_providers import classify_model_provenance
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_vacancies
 from hh_agent.infrastructure.runtime_config import (
     build_llm_provider,
@@ -129,8 +139,9 @@ from hh_agent.safety import (
     WorkWindow,
     safe_slug,
 )
+from hh_agent.safety.jcs_merkle import build_journal_merkle
 
-from .attestation_export import render_sarif_json
+from .attestation_export import build_human_oversight_log, render_sarif_json
 from .interview_ui import PREP_CSS, PREP_HTML, PREP_JS
 from .mcp_http import (
     AgentHTTPHandler,
@@ -147,6 +158,8 @@ from .meetings_ui import MEETINGS_CSS, MEETINGS_HTML, MEETINGS_JS
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = 8 * 1024 * 1024
+_MAX_FEED_UPLOAD_BYTES: Final = 4 * 1024 * 1024
+_MAX_WEB_FEED_PROCESS: Final = 64
 _CSP_HEADER: Final = (
     "default-src 'self'; script-src 'self'; style-src 'self'; "
     "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
@@ -1481,6 +1494,55 @@ _DASHBOARD_JS: Final = """(() => {
     } catch (e) { setStatus(e.message, "err"); }
   });
 
+  bindClick("btn-export-oversight", () => openProtectedBlob("/api/export/oversight-log", "hh_agent_oversight_log.json", true));
+  bindClick("btn-wizard-oversight", () => openProtectedBlob("/api/export/oversight-log", "hh_agent_oversight_log.json", true));
+  bindClick("btn-readiness-2027", async () => {
+    const out = document.getElementById("readiness-2027-out");
+    try {
+      const data = await apiGet("/api/readiness-2027");
+      if (out) out.textContent = JSON.stringify(data, null, 2);
+      const mrot = data.mrot ? data.mrot.gross_rub + " ₽ (" + data.mrot.year + ")" : "—";
+      const days = data.hh_api_pivot && data.hh_api_pivot.days_until_cutoff !== undefined ? data.hh_api_pivot.days_until_cutoff : "—";
+      setStatus("Готовность 2027: МРОТ " + mrot + ", до пивота API hh.ru: " + days + " дн.", "ok");
+    } catch (e) {
+      if (out) out.textContent = "Ошибка: " + e.message;
+      setStatus("Готовность 2027: " + e.message, "err");
+    }
+  });
+  const feedUploadBtn = document.getElementById("btn-feed-upload");
+  if (feedUploadBtn) {
+    feedUploadBtn.addEventListener("click", async () => {
+      const inp = document.getElementById("feed-upload-file");
+      const out = document.getElementById("feed-upload-out");
+      if (!inp || !inp.files || !inp.files.length) {
+        setStatus("Выберите файл фида (.json, .csv, .html или .htm).", "warn");
+        return;
+      }
+      const file = inp.files[0];
+      feedUploadBtn.disabled = true;
+      try {
+        const b64 = await new Promise((resolve, reject) => {
+          const rd = new FileReader();
+          rd.onload = () => {
+            const raw = String(rd.result || "");
+            const idx = raw.indexOf(",");
+            resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+          };
+          rd.onerror = () => reject(new Error("Не удалось прочитать файл"));
+          rd.readAsDataURL(file);
+        });
+        const res = await apiPost("/api/ingest/career-feed", { filename: file.name, content_b64: b64 });
+        const count = Array.isArray(res.processed) ? res.processed.length : 0;
+        if (out) out.textContent = "Импорт (" + res.imported_kind + "): обработано " + count + ", отклонено строк " + (res.invalid_rows || 0) + ". Автоотправка выключена.";
+        setStatus("Фид " + file.name + " импортирован (HITL включён).", "ok");
+        await refresh();
+      } catch (e) {
+        if (out) out.textContent = "Ошибка: " + e.message;
+        setStatus("Ошибка импорта фида: " + e.message, "err");
+      } finally { feedUploadBtn.disabled = false; }
+    });
+  }
+
   refresh();
 })();
 """
@@ -1603,6 +1665,15 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<label class="jd-test"><input type="checkbox" id="express-test">Есть обязательный тест</label>'
         '<div class="row"><button type="button" class="primary" id="btn-express-run">Разобрать вакансию</button></div>'
         '<div id="express-result" aria-live="polite"></div></div>'
+        '<div class="card"><h3>6. Готовность 2027 и импорт фидов (без API hh.ru)</h3>'
+        '<p class="note">Загрузка локальных выгрузок карьерных страниц (.json, .csv, .html, .htm) без скрапинга и без автоотправки.</p>'
+        '<label for="feed-upload-file">Файл фида или HTML-страница вакансии</label>'
+        '<input id="feed-upload-file" type="file" accept=".json,.csv,.html,.htm">'
+        '<div class="row"><button type="button" class="primary" id="btn-feed-upload">Загрузить фид / HTML-страницу</button></div>'
+        '<div id="feed-upload-out" class="meta"></div>'
+        '<div class="row"><button type="button" id="btn-readiness-2027">Проверить готовность 2027</button>'
+        '<button type="button" id="btn-wizard-oversight">Скачать журнал Art. 14</button></div>'
+        '<pre id="readiness-2027-out"></pre></div>'
         '</div></section>'
         # Tab 2: Kanban & Funnel
         '<section id="panel-kanban" class="panel"><h2>Мои отклики</h2>'
@@ -1705,7 +1776,8 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<div class="row"><button type="button" class="primary" id="btn-import-profile" disabled>Заменить профиль</button>'
         '<button type="button" id="btn-export-csv">Скачать безопасный CSV</button>'
         '<button type="button" id="btn-export-sarif">Скачать SARIF 2.1.0</button>'
-        '<button type="button" id="btn-export-backup">Скачать бэкап (.zip)</button></div>'
+        '<button type="button" id="btn-export-backup">Скачать бэкап (.zip)</button>'
+        '<button type="button" id="btn-export-oversight">Скачать журнал Art. 14</button></div>'
         '</div>'
         '<div class="card mb"><h3>Проверка маскировки контактов</h3>'
         '<label for="pp-text">Текст перед отправкой во внешнюю модель</label>'
@@ -1992,9 +2064,8 @@ class _DashboardRuntime:
             records = repo.list_applications()
             vacs = repo.list_vacancies(limit=100)
             funnel = repo.get_funnel_stats()
-            chain_ok, chain_detail, _ = repo.verify_audit_chain()
+            chain_ok, chain_detail, _, merkle_root, tree_size = repo.verify_audit_and_merkle()
             cons_ok, mismatches = repo.verify_state_event_consistency()
-            merkle_root, tree_size = repo.get_audit_merkle_root()
             clarifications = repo.list_clarifications()
             bandit_arms = repo.bandit_get_arms()
             review_items: list[dict[str, Any]] = []
@@ -2123,6 +2194,165 @@ class _DashboardRuntime:
             "slots_count": len(imported.resume_slots),
             "facts_count": len(imported.evidence_facts),
             "persisted_to": saved_path,
+        }
+
+    def get_readiness_2027(self) -> dict[str, Any]:
+        """Обезличенная сводка готовности к 2027 году (МРОТ, пивот API, 243-ФЗ, Art. 14, пробелы скрининга)."""
+        ref = utc_now()
+        with self.lock, SQLiteStateRepository(self.db_path) as repo:
+            vacs = repo.list_vacancies(limit=200)
+            records = repo.list_applications()
+            events = repo.list_merkle_events()
+            merkle_root, _ = build_journal_merkle(events)
+            tree_size = len(events)
+            prof_snap = self.profile
+            pol_snap = self.policy
+            has_oauth = bool(self.hh_client.access_token or self.settings.hh_access_token)
+            eff_base_url = None if self.llm_mode == "heuristic" else self.settings.llm_base_url
+            eff_model = "local_heuristic" if self.llm_mode == "heuristic" else self.settings.llm_model
+        mrot_rub, mrot_year = mrot_info_for_date(ref.date())
+        api_advisory = hh_api_access_advisory(has_oauth_token=has_oauth, as_of=ref.date())
+        model_prov = classify_model_provenance(
+            eff_base_url,
+            eff_model,
+            ru_cloud_only=pol_snap.ru_cloud_only,
+        )
+        sector_arb = compute_sector_arbitrage(vacs, min_cell=3, as_of=ref)
+        oversight = build_human_oversight_log(events, merkle_root_hex=merkle_root)
+        vac_map = {v.vacancy_id: v for v in vacs}
+        gap_items: list[dict[str, Any]] = []
+        for rec in records:
+            if rec.state not in {ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION}:
+                continue
+            vac = vac_map.get(rec.vacancy_id)
+            if vac is None:
+                continue
+            gap = build_screening_gap_report(vac, prof_snap, policy=pol_snap)
+            gap_items.append(
+                {
+                    "vacancy_id": rec.vacancy_id,
+                    "state": rec.state.value,
+                    "backed_count": int(gap["backed_count"]),
+                    "partial_count": int(gap["partial_count"]),
+                    "unanswerable_count": int(gap["unanswerable_count"]),
+                }
+            )
+            if len(gap_items) >= 25:
+                break
+        return {
+            "schema_version": "hh-agent-readiness-2027/v1",
+            "version": __version__,
+            "zero_pii": True,
+            "as_of_utc": ref.isoformat(),
+            "mrot": {
+                "year": mrot_year,
+                "gross_rub": mrot_rub,
+                "is_2027_rate": mrot_year >= 2027,
+            },
+            "hh_api_pivot": api_advisory,
+            "model_provenance": model_prov,
+            "sector_arbitrage": sector_arb,
+            "oversight_summary": {
+                "summary": oversight["summary"],
+                "merkle_tree_size": tree_size,
+                "merkle_root_sha256": merkle_root,
+                "log_sha256": oversight["log_sha256"],
+                "zero_pii": True,
+            },
+            "screening_gaps": {
+                "checked_cards": len(gap_items),
+                "cards_with_gaps": sum(1 for item in gap_items if item["unanswerable_count"] > 0),
+                "items": gap_items,
+            },
+        }
+
+    def export_oversight_log(self) -> dict[str, Any]:
+        """Экспорт обезличенного журнала человеческого контроля (ориентир EU AI Act Art. 14)."""
+        with self.lock, SQLiteStateRepository(self.db_path) as repo:
+            events = repo.list_merkle_events()
+        merkle_root, _ = build_journal_merkle(events)
+        return build_human_oversight_log(events, merkle_root_hex=merkle_root)
+
+    def ingest_career_feed_upload(
+        self,
+        *,
+        filename: str,
+        content_b64: str,
+        max_age_days: int = 30,
+    ) -> dict[str, Any]:
+        """Безопасный импорт локального фида (.json/.csv) или HTML-вакансии (.html/.htm) без автоотправки."""
+        suffix = Path(filename or "feed.json").suffix.lower()
+        if suffix not in {".json", ".csv", ".html", ".htm"}:
+            raise ValueError("Поддерживаются только файлы .json, .csv, .html и .htm")
+        if not isinstance(max_age_days, int) or isinstance(max_age_days, bool) or not 1 <= max_age_days <= 365:
+            raise ValueError("max_age_days должен быть целым числом от 1 до 365")
+        try:
+            raw_bytes = base64.b64decode(content_b64.encode("ascii"), validate=True)
+        except Exception as exc:
+            raise ValueError("Некорректное содержимое base64 файла") from exc
+        if not raw_bytes or len(raw_bytes) > _MAX_FEED_UPLOAD_BYTES or b"\x00" in raw_bytes:
+            raise ValueError("Файл фида пуст, содержит NUL-байты или превышает лимит 4 МиБ")
+
+        safe_name = Path(filename).name
+        if suffix in {".json", ".csv"}:
+            with tempfile.TemporaryDirectory(prefix="hh-feed-upload-") as tmp:
+                tmp_file = Path(tmp) / f"feed{suffix}"
+                tmp_file.write_bytes(raw_bytes)
+                with self.lock, SQLiteStateRepository(self.db_path) as repo:
+                    report = import_career_feed(tmp_file, repository=repo, max_age_days=max_age_days)
+                    target_ids = list(dict.fromkeys([*report.created_ids, *report.updated_ids]))[:_MAX_WEB_FEED_PROCESS]
+                    pipeline = self._build_pipeline(repo)
+                    processed: list[dict[str, Any]] = []
+                    for vid in target_ids:
+                        vac = repo.get_vacancy(vid)
+                        if vac is None:
+                            continue
+                        res = pipeline.process_vacancy(vac, self.profile)
+                        processed.append(
+                            {
+                                "vacancy_id": res.vacancy_id,
+                                "title": res.title,
+                                "state": res.state.value,
+                                "reason": res.reason,
+                                "judge_score": res.judge_score,
+                            }
+                        )
+            return {
+                "imported_kind": "career_feed",
+                "filename": safe_name,
+                "hitl_enforced": True,
+                "source_origin": report.source_origin,
+                "total_rows": report.total_rows,
+                "created_ids": list(report.created_ids),
+                "updated_ids": list(report.updated_ids),
+                "matched_unchanged_ids": list(report.matched_unchanged_ids),
+                "closed_removed_ids": list(report.closed_removed_ids),
+                "stale_removed_ids": list(report.stale_removed_ids),
+                "invalid_rows": report.invalid_rows,
+                "processed": processed,
+            }
+
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
+        parsed = parse_hh_jobposting_html(raw_text)
+        vac = parsed["vacancy"]
+        with self.lock, SQLiteStateRepository(self.db_path) as repo:
+            res = self._build_pipeline(repo).process_vacancy(vac, self.profile)
+        return {
+            "imported_kind": "hh_html",
+            "filename": safe_name,
+            "hitl_enforced": True,
+            "status": parsed["status"],
+            "is_open": parsed["is_open"],
+            "valid_through": parsed["valid_through"],
+            "processed": [
+                {
+                    "vacancy_id": res.vacancy_id,
+                    "title": res.title,
+                    "state": res.state.value,
+                    "reason": res.reason,
+                    "judge_score": res.judge_score,
+                }
+            ],
         }
 
 
@@ -2486,6 +2716,23 @@ def _make_handler(
                     {
                         "Content-Disposition": 'attachment; filename="hh_agent_backup.zip"',
                         "Cache-Control": "no-store",
+                    },
+                )
+                return
+            if path == "/api/readiness-2027":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(200, runtime.get_readiness_2027(), {"Cache-Control": "no-store"})
+                return
+            if path == "/api/export/oversight-log":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(
+                    200,
+                    runtime.export_oversight_log(),
+                    {
+                        "Cache-Control": "no-store",
+                        "Content-Disposition": 'attachment; filename="hh_agent_oversight_log.json"',
                     },
                 )
                 return
@@ -3232,6 +3479,15 @@ def _make_handler(
                         persist=bool(body.get("persist", True)),
                     )
                     self._send_json(200, upload_res)
+                    return
+
+                if path == "/api/ingest/career-feed":
+                    feed_res = runtime.ingest_career_feed_upload(
+                        filename=str(body.get("filename") or ""),
+                        content_b64=str(body.get("content_b64") or ""),
+                        max_age_days=body.get("max_age_days", 30),
+                    )
+                    self._send_json(200, feed_res, {"Cache-Control": "no-store"})
                     return
 
                 if path == "/api/express":

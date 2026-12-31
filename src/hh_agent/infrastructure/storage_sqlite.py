@@ -29,7 +29,13 @@ from hh_agent.domain.models import (
     parse_iso_dt,
     utc_now,
 )
-from hh_agent.safety.jcs_merkle import build_journal_merkle, inclusion_proof
+from hh_agent.safety.jcs_merkle import (
+    build_journal_merkle,
+    canonicalize_jcs,
+    inclusion_proof,
+    leaf_hash,
+    merkle_root,
+)
 from hh_agent.safety.mandate_outbox import OutboxEvent, OutboxStatus
 from hh_agent.safety.prompt_guard import csv_safe_row
 
@@ -1143,6 +1149,80 @@ class SQLiteStateRepository:
         records = self._merkle_records()
         root_hex, _ = build_journal_merkle(records)
         return root_hex, len(records)
+
+    def verify_audit_and_merkle(self) -> tuple[bool, int, str | None, str, int]:
+        """За один проход по `state_events` проверяет хэш-цепочку и вычисляет корень дерева Меркла."""
+        rows = self._conn.execute(
+            "SELECT id, vacancy_id, from_state, to_state, reason, metadata_json, created_at, prev_hash, event_hash "
+            "FROM state_events ORDER BY id ASC"
+        )
+        expected_prev = "GENESIS"
+        count = 0
+        chain_ok = True
+        first_bad_id = 0
+        first_reason: str | None = None
+        leaves: list[bytes] = []
+        for row in rows:
+            count += 1
+            row_id = int(row["id"])
+            vacancy_id = str(row["vacancy_id"])
+            from_state = row["from_state"]
+            to_state = str(row["to_state"])
+            reason = str(row["reason"])
+            metadata_json = str(row["metadata_json"])
+            created_at = str(row["created_at"])
+            actual_prev = str(row["prev_hash"])
+            actual_hash = str(row["event_hash"])
+            leaves.append(
+                leaf_hash(
+                    canonicalize_jcs(
+                        {
+                            "id": row_id,
+                            "vacancy_id": vacancy_id,
+                            "from_state": from_state,
+                            "to_state": to_state,
+                            "reason": reason,
+                            "metadata_json": metadata_json,
+                            "created_at": created_at,
+                            "prev_hash": actual_prev,
+                            "event_hash": actual_hash,
+                        }
+                    ).encode("utf-8")
+                )
+            )
+            if chain_ok:
+                if not actual_hash:
+                    chain_ok = False
+                    first_bad_id = row_id
+                    first_reason = "MISSING_EVENT_HASH"
+                elif actual_prev != expected_prev:
+                    chain_ok = False
+                    first_bad_id = row_id
+                    first_reason = (
+                        f"PREV_HASH_MISMATCH (got={actual_prev[:12]}, exp={expected_prev[:12]})"
+                    )
+                else:
+                    recomputed = self._compute_event_hash(
+                        actual_prev,
+                        vacancy_id,
+                        from_state,
+                        to_state,
+                        reason,
+                        metadata_json,
+                        created_at,
+                    )
+                    if recomputed != actual_hash:
+                        chain_ok = False
+                        first_bad_id = row_id
+                        first_reason = "EVENT_HASH_MISMATCH"
+                expected_prev = actual_hash
+        return (
+            chain_ok,
+            count if chain_ok else first_bad_id,
+            first_reason,
+            merkle_root(leaves).hex(),
+            len(leaves),
+        )
 
     def get_event_inclusion_proof(self, event_id: int) -> dict[str, Any]:
         records = self._merkle_records()

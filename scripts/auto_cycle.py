@@ -221,6 +221,7 @@ def run_auto_cycle(
     funnel: dict[str, Any] = {"total_vacancies": 0, "by_state": {}, "counted_last_24h": 0, "manual_queue_size": 0}
     pending_review: list[dict[str, Any]] = []
     ghost_jobs: dict[str, Any] = {"scanned": 0, "flagged": 0}
+    readiness_2027: dict[str, Any] = {"available": False}
     snapshot_ok = False
 
     token = read_mcp_token(env_file) if env_file.is_file() else ""
@@ -237,6 +238,31 @@ def run_auto_cycle(
             snapshot_ok = True
         except (OSError, ValueError, TypeError, RuntimeError, http.client.HTTPException):
             snapshot_ok = False
+        try:
+            r27 = _get_json(port, "/api/readiness-2027", token)
+            prov = r27.get("model_provenance") if isinstance(r27.get("model_provenance"), dict) else {}
+            ov = r27.get("oversight_summary") if isinstance(r27.get("oversight_summary"), dict) else {}
+            sg = r27.get("screening_gaps") if isinstance(r27.get("screening_gaps"), dict) else {}
+            readiness_2027 = {
+                "available": True,
+                "mrot": r27.get("mrot"),
+                "model_provenance": {
+                    "origin_tier": prov.get("origin_tier"),
+                    "is_local": prov.get("is_local"),
+                    "ru_cloud_allowlisted": prov.get("ru_cloud_allowlisted"),
+                },
+                "oversight_summary": {
+                    "summary": ov.get("summary"),
+                    "merkle_tree_size": ov.get("merkle_tree_size"),
+                    "log_sha256": ov.get("log_sha256"),
+                },
+                "screening_gaps": {
+                    "checked_cards": sg.get("checked_cards"),
+                    "cards_with_gaps": sg.get("cards_with_gaps"),
+                },
+            }
+        except (OSError, ValueError, TypeError, RuntimeError, http.client.HTTPException):
+            readiness_2027 = {"available": False}
 
     integrity: dict[str, Any] = {"checked": False}
     integrity_ok = True
@@ -305,6 +331,7 @@ def run_auto_cycle(
         "pending_review_count": len(pending_review),
         "pending_review": pending_review,
         "ghost_jobs": ghost_jobs,
+        "readiness_2027": readiness_2027,
         "integrity": integrity,
         "purge": purge_result,
         "restore_drill": drill,
