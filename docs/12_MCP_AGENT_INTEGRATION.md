@@ -2,7 +2,8 @@
 title: "12. Интеграция внешних ИИ-агентов через MCP"
 doc_id: "12"
 status: active
-last_updated: "2026-12-30"
+version: "1.15.0"
+last_updated: "2026-12-31"
 ---
 
 [← Карта документов](README.md) · [README](../README.md) · [← 11](11_HH_ENGINE_FIRST_PRINCIPLES_AND_DIGITAL_TWIN.md) · [13 →](13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md)
@@ -17,7 +18,7 @@ last_updated: "2026-12-30"
 sequenceDiagram
     participant A as "External AI Agent (Claude/Cursor/Codex/etc.)"
     participant T as "Transport (stdio NDJSON/Content-Length or Streamable HTTP)"
-    participant S as "MCPToolRegistry (v1.13.0)"
+    participant S as "MCPToolRegistry (v1.15.0)"
     participant Core as "hh-agent Kernel (Read-Only + Zero-PII)"
 
     A->>T: "initialize (protocolVersion=2025-11-25)"

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+import hh_agent
 from hh_agent.domain.models import ApplicationPolicy
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_json
 from hh_agent.interfaces import cli
@@ -72,7 +73,7 @@ def test_mcp_protocol_negotiation_notifications_and_structured_content() -> None
         )
         assert resp is not None
         assert resp["result"]["protocolVersion"] == ver
-        assert resp["result"]["serverInfo"]["version"] == "1.14.0"
+        assert resp["result"]["serverInfo"]["version"] == hh_agent.__version__
 
     fallback = registry.handle_message(
         {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}
@@ -241,7 +242,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         st_h, _, body_h = _http_request(f"{base}/health")
         assert st_h == 200
         health = json.loads(body_h)
-        assert health["version"] == "1.14.0"
+        assert health["version"] == hh_agent.__version__
         assert health["tools_count"] == 24
         assert health["read_only"] is True
 
@@ -261,7 +262,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         assert st_init == 200
         sid = hdrs.get("Mcp-Session-Id")
         assert sid
-        assert json.loads(body_init)["result"]["serverInfo"]["version"] == "1.14.0"
+        assert json.loads(body_init)["result"]["serverInfo"]["version"] == hh_agent.__version__
 
         st_n, _, body_n = _http_request(
             f"{base}/mcp",
@@ -344,7 +345,7 @@ def test_mcp_http_security_origin_guard_and_bearer_auth() -> None:
         )
         assert st_ok == 200
         assert hdrs_ok.get("Mcp-Session-Id")
-        assert json.loads(body_ok)["result"]["serverInfo"]["version"] == "1.14.0"
+        assert json.loads(body_ok)["result"]["serverInfo"]["version"] == hh_agent.__version__
     finally:
         server.shutdown()
         server.server_close()

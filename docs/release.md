@@ -47,7 +47,7 @@ python scripts/verify_dist.py outputs/dist_check
 
 - [ ] **Immutable Releases:** в `Settings → General → Releases` включить неизменяемые релизы (защита опубликованных `.whl`/`.tar.gz`/`SHA256SUMS.txt` от перезаписи).
 - [ ] **Tag Protection Ruleset:** в `Settings → Rules → Rulesets` создать правило для `refs/tags/v*` с запретом удаления и force-push (и ограничением создания тегов только доверенными ролями).
-- [ ] **Подпись тегов (`git tag -s` или `gitsign`):** настроить GPG/SSH-ключ или Sigstore `gitsign` на машине мейнтейнера, создавать релизные теги командой `git tag -s v1.14.0 -m "hh-agent v1.14.0"` и проверять `git verify-tag v1.14.0` до `git push`.
+- [ ] **Подпись тегов (`git tag -s` или `gitsign`):** настроить GPG/SSH-ключ или Sigstore `gitsign` на машине мейнтейнера, создавать релизные теги командой `git tag -s v1.15.0 -m "hh-agent v1.15.0"` и проверять `git verify-tag v1.15.0` до `git push`.
 
 ## Проверка скачанного выпуска
 

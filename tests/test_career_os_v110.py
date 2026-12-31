@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import hh_agent
 from hh_agent.domain.models import ApplicationPolicy, ExecutionMode
 from hh_agent.infrastructure.loaders import load_candidate_profile
 from hh_agent.interfaces.web_dashboard import create_web_dashboard_server
@@ -76,7 +77,7 @@ def test_career_os_web_bearer_auth_demo_seed_plan_day_and_recourse(tmp_path: Pat
         st_h, _, body_h = _http_call(f"{base}/health")
         assert st_h == 200
         health = json.loads(body_h)
-        assert health["version"] == "1.14.0"
+        assert health["version"] == hh_agent.__version__
         assert health["auth_required"] is True
         assert token not in body_h
 
@@ -354,7 +355,7 @@ def test_career_os_web_ui_resume_import_and_csv_sarif_exports(tmp_path: Path) ->
         assert "sarif" in sarif_hdrs.get("Content-Type", "")
         sarif = json.loads(sarif_body)
         assert sarif["version"] == "2.1.0"
-        assert sarif["runs"][0]["tool"]["driver"]["version"] == "1.14.0"
+        assert sarif["runs"][0]["tool"]["driver"]["version"] == hh_agent.__version__
     finally:
         server.shutdown()
         server.server_close()

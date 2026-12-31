@@ -7,6 +7,7 @@ import secrets
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
+import hh_agent
 from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.calibration import SplitConformalClassifier, wilson_interval
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
@@ -387,5 +388,5 @@ def test_selective_abstention_notary_gate_mandate_outbox_and_mcp_v070(tmp_path: 
     raw_vacs = load_json("data/fixtures/sample_vacancies_osint.json")
     reg = MCPToolRegistry(policy=ApplicationPolicy(), profile=profile)
     out = reg.call_tool("audit_system_seams", {"vacancies": raw_vacs})
-    assert out["version"] == "1.14.0"
+    assert out["version"] == hh_agent.__version__
     assert out["monotonicity_certified"] is True

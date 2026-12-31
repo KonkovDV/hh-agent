@@ -59,6 +59,8 @@ python scripts/check_codex.py
 
 This leaves Antigravity untouched. The check runs the registered bridge from a temporary directory and parses a synthetic vacancy without a model call. Start a new Codex session and ask it to compare a vacancy with your profile, cite evidence and list interview questions. Tool results become visible to the client.
 
+When both the dashboard and clients are configured, run `python scripts/check_runtime.py` (or add `--client codex` / `--client antigravity`) to verify the dashboard, bridges, and status in one pass. See [diagnostics (RU)](docs/operations.md#проверка-подключений).
+
 ## Run an offline check from a source archive
 
 Download the ZIP of `main` from **Code** and extract it. From the repository root, run the following with Python 3.12+.
@@ -69,6 +71,12 @@ python -S scripts/check_offline.py
 
 The script runs `compare-offers` twice, checks the relocation option and inspects the MCP catalog. The sample ranking stays the same when relocation is enabled. For a separate office job in another city the location score changes from 1.5 to 3.8 out of 5.
 
+To exercise the full offline path — from résumé import and inbox deduplication through approval, ATS verification, interview feedback, calendar export, and ZIP backup recovery — run:
+
+```bash
+python -I -S -B scripts/check_cycle.py
+```
+
 For the raw results set `$env:PYTHONPATH = "src"` in PowerShell or `export PYTHONPATH=src` in Bash.
 
 ```bash
@@ -78,7 +86,7 @@ python -S -m hh_agent search-lab --k 5 --budget 20
 
 Offer comparison includes the entire input. The [search experiment](docs/evaluation.md) excludes closed listings and manual steps before it measures how many jobs the extra fields recover. The queue offers the same comparison for reviewable cards. Track changing requirements with the card history. The meetings tab flags schedule conflicts, exports a calendar entry without private notes and compares two sets of funnel counts.
 
-Open `konkovdv.github.io/hh-agent/en.html` for interactive examples built from `main`. See the [changelog](CHANGELOG.md) for changes since the latest tag.
+Open `konkovdv.github.io/hh-agent/en.html` for interactive examples built from the latest release tag. See the [changelog](CHANGELOG.md) for changes since the latest tag.
 
 ## Reviewing a vacancy
 
@@ -124,8 +132,13 @@ hh-agent cloud-agent-config --platform claude-duet
 hh-agent connect-agents --url http://127.0.0.1:8787/mcp --env-file .env
 hh-agent verify-audit --db outputs/demo.db
 hh-agent verify-consistency --db outputs/demo.db
+hh-agent verify-backup --file outputs/demo_backup.zip
 hh-agent eval-sandbox --dataset data/fixtures/sandbox_multidomain.json
 ```
+
+### Docker daily backups
+
+Local Docker Compose keeps up to seven verified database-and-profile archives in the dedicated `hh-agent-backups` volume (weekday slots `day-1.zip`..`day-7.zip` in UTC, verified via trial restore on startup). Run `python scripts/check_runtime.py --require-backup` to verify that today's UTC backup passed checks. See [daily backups guide (RU)](docs/operations.md#ежедневные-копии-панели).
 
 An approved draft can be returned to review with **Отозвать одобрение** before manual submission. This invalidates the previous approval. If you have already applied on the job site, record the submission instead.
 
@@ -135,6 +148,6 @@ Profile labels describe where claims came from. The software cannot establish wh
 
 The dashboard hosts 24 read-only MCP tools at `/mcp`. Only connect trusted clients. External language models and Telegram can transmit data outside your computer. Review the [configuration](config/config.example.toml) and [environment variables](.env.example) first.
 
-Releases starting from `v1.7.0` (latest: `v1.13.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
+Releases starting from `v1.7.0` (latest: `v1.15.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
 
 [Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 Quota Router (RU)](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Launch Architecture v1.12 (RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [Fact Ledger & ATS Round-Trip v1.13 (RU)](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Personal Career OS & A2A 2027 (RU)](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md) · [Architecture](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
