@@ -89,6 +89,7 @@ from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, co
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.sandbox_eval import (
     HOLDOUT_PREREGISTERED_CONFIG,
+    HOLDOUT_PREREGISTERED_PARAMS,
     SandboxConfig,
     SandboxEvaluator,
     SandboxItem,
@@ -534,15 +535,7 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
                     "k": args.k,
                     "as_of": reference_time.isoformat(),
                     "domain_counts": dict(sorted(domain_counts.items())),
-                    "preregistered_params": {
-                        "t_dom": selective_cfg.t_dom,
-                        "min_criteria": selective_cfg.min_criteria_for_reorder,
-                        "tier1_blend_weight": selective_cfg.tier1_blend_weight,
-                        "dominant_share_threshold": selective_cfg.dominant_share_threshold,
-                        "min_active_domains_for_mixed": selective_cfg.min_active_domains_for_mixed,
-                        "min_salary_rub": selective_cfg.policy.min_salary_rub,
-                        "min_tier1_score": selective_cfg.policy.min_tier1_score,
-                    },
+                    "preregistered_params": dict(HOLDOUT_PREREGISTERED_PARAMS),
                     "metrics": {name: holdout_row(m) for name, m in results.items()},
                     "hypothesis_check": {
                         "non_inferior_to_filtered_tier1": non_inf,

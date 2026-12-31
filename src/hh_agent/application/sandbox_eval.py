@@ -26,6 +26,7 @@ from .scoring import (
 __all__ = [
     "DEFAULT_TECH_TAXONOMY",
     "HOLDOUT_PREREGISTERED_CONFIG",
+    "HOLDOUT_PREREGISTERED_PARAMS",
     "OUTCOME_GAIN",
     "OUTCOME_UTILITY",
     "SandboxComparison",
@@ -89,6 +90,16 @@ class SandboxConfig:
         if self.min_active_domains_for_mixed < 2:
             raise ValueError("min_active_domains_for_mixed must be >= 2")
 
+
+HOLDOUT_PREREGISTERED_PARAMS: dict[str, int | float] = {
+    "t_dom": 0.25,
+    "min_criteria": 5,
+    "tier1_blend_weight": 0.5,
+    "dominant_share_threshold": 0.50,
+    "min_active_domains_for_mixed": 3,
+    "tier0_floor_rub": 160000,
+    "min_tier1_score": 0.35,
+}
 
 HOLDOUT_PREREGISTERED_CONFIG = SandboxConfig(
     name="selective_cascade",
