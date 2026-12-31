@@ -10,7 +10,7 @@ last_updated: "2026-12-26"
 
 # 05. Аудит, Триаж, Red Team и Murder Board (6 ролей) — `hh-agent v0.3.0`
 
-> **Исторический снимок (`v0.3.0`, 2026-12-26).** Актуальные инварианты на `v1.18.0`, property-тест изоляции нотариуса `OFF == ON` (`tests/test_security_audit_hardening_v130.py`, `tests/test_architecture_boundaries.py`), исчерпывающий BFS 16-состоятельного FSM (`tests/test_fsm_model_check.py`) и `25/25` граничных мутаций поддерживаются в [`CLAIMS_REGISTRY.md`](../CLAIMS_REGISTRY.md) (`C-01`–`C-222`) и [`docs/release.md`](release.md).
+> **Исторический снимок (`v0.3.0`, 2026-12-26).** Актуальные инварианты на `v1.18.1`, property-тест изоляции нотариуса `OFF == ON` (`tests/test_security_audit_hardening_v130.py`, `tests/test_architecture_boundaries.py`), исчерпывающий BFS 16-состоятельного FSM (`tests/test_fsm_model_check.py`) и `25/25` граничных мутаций поддерживаются в [`CLAIMS_REGISTRY.md`](../CLAIMS_REGISTRY.md) (`C-01`–`C-222`) и [`docs/release.md`](release.md).
 
 > Проведено по результатам аудита архитектуры `hh-agent`, а также лучших практик открытых репозиториев (`KonkovDV/fsp-talent`, `KonkovDV/Provero`, `KonkovDV/Mandat`, `KonkovDV/RailBreak`, `KonkovDV/SynAPS`) и открытых ATS/job-search решений (`diktator06-fsp-scout`, `Digital-platform-aggregator-of-IT-vacancies-FSP-`, `hh-but-it-works`, `andercat2-fsp-career`, `invite-match`).
 
@@ -79,9 +79,9 @@ last_updated: "2026-12-26"
 
 ---
 
-## 5. Статус актуализации на `v1.18.0` и процесс еженедельной «прожарки»
+## 5. Статус актуализации на `v1.18.1` и процесс еженедельной «прожарки»
 
-Пересчитано на `v1.18.0` (2026-12-31):
+Пересчитано на `v1.18.1` (2026-12-31):
 
 - **Закрыто кодом и автотестами (`C-01`–`C-222`):** изоляция нотариуса `OFF == ON`, RFC 8032 Ed25519 векторы + 100× кросс-проверка с `cryptography`, `PolicyEnvelopeMandate`, модель угроз Dolev-Yao ([`threat_model.md`](threat_model.md)), исчерпывающий BFS 16-состоятельного FSM (`tests/test_fsm_model_check.py`), `spotlight_untrusted_text()`, пре-регистрация + fail-closed пин holdout SHA-256 + TOST/power (`datasheets/holdout.md`, `model_cards/judge.md`), календарный МРОТ-2027 (`28 935 ₽`), API-пивот `2027-02-08` + `scripts/check_api_pivot.py`, локальный импортёр подтверждений (`credentials_import.py`), агентная таксономия (`career-gap --demand-weights`), отраслевой арбитраж (`compute_sector_arbitrage`), `SALARY_HISTORY_QUESTION`, журнал контроля Art. 14 (`export-oversight-log`), метаданные происхождения модели (`classify_model_provenance`), защита hex-ID в `pii.py`, одиночная рублёвая сумма в `TelegramVacancyParser`, ESCO-RU LCA, FSRS-6, Post-Application Completeness, `28` read-only MCP-инструментов и **`25/25`** мутаций в `scripts/check_mutations.py`.
 - **Еженедельная «прожарка» (процесс, а не разовый документ):** внешний рецензент `C1` (выполняющий слепую сверку κ в `hh-agent blind-eval`) одновременно проверяет актуальность формулировок против кода; прогон `scripts/check_mutations.py` и `scripts/lint_claims.py` запускается перед каждым PR.
