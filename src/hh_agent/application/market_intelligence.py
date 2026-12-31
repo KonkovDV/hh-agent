@@ -214,6 +214,124 @@ def compute_salary_quartiles(
     return result
 
 
+_SECTOR_KEYWORDS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("fintech", ("финтех", "fintech", "банк", "платёж", "платеж", "эквайринг", "брокер", "трейдинг")),
+    ("hrtech", ("hrtech", "hr-tech", "рекрутмент", "подбор персонала", "ats", "talantix", "hrm")),
+    ("healthtech", ("healthtech", "medtech", "телемедицин", "клиник", "фарма", "биоинформат", "медицин")),
+    ("ecommerce", ("e-com", "ecom", "маркетплейс", "ритейл", "retail", "интернет-магазин", "доставк")),
+    ("ai_ml_platform", ("llm", "ии-агент", "ai-агент", "mcp", "rag", "nlp", "mlops", "нейросет", "machine learning")),
+    ("telecom_cloud", ("телеком", "облачн", "cloud", "k8s", "kubernetes", "инфраструктур", "cdn")),
+    ("industrial_erp", ("1с", "erp", "промышлен", "логистик", "производств", "нефтегаз", "энергетик")),
+)
+
+
+def classify_vacancy_sector(vacancy: Vacancy) -> str:
+    """Детерминированно определяет отрасль вакансии по заголовку, описанию и навыкам."""
+    haystack = (
+        f"{vacancy.title}\n{vacancy.employer_name}\n{vacancy.description}\n{' '.join(vacancy.key_skills)}"
+    ).casefold()
+    for sector, keywords in _SECTOR_KEYWORDS:
+        if any(kw in haystack for kw in keywords):
+            return sector
+    return "general_it"
+
+
+def compute_sector_arbitrage(
+    vacancies: Sequence[Vacancy],
+    *,
+    baseline_sector: str | None = None,
+    min_cell: int = 3,
+    as_of: date | datetime | None = None,
+) -> dict[str, Any]:
+    """Сравнивает медиану net RUB по отраслям внутри переданной выборки (k-анонимность `min_cell`)."""
+    eff_min_cell = max(1, int(min_cell))
+    pub_dates = [v.published_at for v in vacancies if v.published_at is not None]
+    mrot_ref = as_of if as_of is not None else (max(pub_dates) if pub_dates else None)
+    effective_mrot = mrot_for_date(mrot_ref)
+
+    buckets: dict[str, list[int]] = {}
+    all_midpoints: list[int] = []
+    for vac in vacancies:
+        sal = vac.salary
+        if sal is None or sal.currency.upper() not in {"RUR", "RUB"}:
+            continue
+        net_lo = sal.net_from()
+        net_hi = sal.net_to()
+        mid: int | None = None
+        if net_lo and net_hi and net_hi >= net_lo:
+            mid = round((net_lo + net_hi) / 2)
+        elif net_lo and net_lo > 0:
+            mid = net_lo
+        elif net_hi and net_hi > 0:
+            mid = net_hi
+        if mid is None or mid <= 0:
+            continue
+        sector = classify_vacancy_sector(vac)
+        buckets.setdefault(sector, []).append(mid)
+        all_midpoints.append(mid)
+
+    qualified: dict[str, dict[str, int]] = {}
+    under: list[str] = []
+    for sector, vals in sorted(buckets.items()):
+        if len(vals) < eff_min_cell:
+            under.append(sector)
+            continue
+        ordered = sorted(vals)
+        qualified[sector] = {
+            "n": len(ordered),
+            "p25_net_rub": _percentile(ordered, 0.25),
+            "median_net_rub": _percentile(ordered, 0.50),
+            "p75_net_rub": _percentile(ordered, 0.75),
+            "effective_mrot_gross_rub": effective_mrot,
+        }
+
+    reference_sector: str | None = None
+    if baseline_sector and baseline_sector in qualified:
+        reference_sector = baseline_sector
+    elif "general_it" in qualified:
+        reference_sector = "general_it"
+    elif qualified:
+        reference_sector = min(qualified.keys(), key=lambda s: (-qualified[s]["n"], s))
+
+    reference_median: int | None = None
+    if reference_sector is not None:
+        reference_median = qualified[reference_sector]["median_net_rub"]
+    elif len(all_midpoints) >= eff_min_cell:
+        reference_median = _percentile(sorted(all_midpoints), 0.50)
+
+    opportunities: list[dict[str, Any]] = []
+    if reference_median is not None and reference_median > 0:
+        for sector, stats in qualified.items():
+            if sector == reference_sector:
+                continue
+            med = stats["median_net_rub"]
+            if med > reference_median:
+                premium_rub = med - reference_median
+                opportunities.append(
+                    {
+                        "sector": sector,
+                        "n": stats["n"],
+                        "median_net_rub": med,
+                        "premium_net_rub": premium_rub,
+                        "premium_pct": round((premium_rub / reference_median) * 100.0, 1),
+                    }
+                )
+        opportunities.sort(key=lambda item: (-int(item["premium_net_rub"]), str(item["sector"])))
+
+    return {
+        "shown": bool(qualified),
+        "data_origin": "input_batch_only",
+        "min_cell": eff_min_cell,
+        "effective_mrot_gross_rub": effective_mrot,
+        "reference_sector": reference_sector,
+        "reference_median_net_rub": reference_median,
+        "sectors": qualified,
+        "under_threshold_sectors": sorted(under),
+        "opportunities": opportunities,
+        "note": "Расчёт отражает только переданную выборку вакансий и не является статистикой рынка РФ.",
+    }
+
+
 def compute_funnel_pulse(
     records: Sequence[ApplicationRecord],
     *,

@@ -61,6 +61,10 @@ assert.match(analyze(saved({}, "RUR", "bad-date")), /проверитьсрок/
 assert.match(analyze(saved({}, "RUR", "2020-01-01")), /истёксрок/i);
 assert.doesNotMatch(analyze("от 120 000 до 190 000 ₽"), /потолок/);
 assert.match(analyze("до 190000 ₽"), /потолок/);
+assert.match(analyze("Укажите вашу текущую зарплату и предыдущий оклад"), /прошлогооклада|PayTransparency/i);
+const agentic = analyze("Нужен опыт с Model Context Protocol и LangGraph");
+assert.match(agentic, /mcp/i);
+assert.match(agentic, /orchestration/i);
 salary.value = "350000";
 salary.events.input();
 assert.match(analyze(saved({minValue: 180000})), /350000/);

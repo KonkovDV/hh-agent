@@ -19,7 +19,7 @@ import re
 import shutil
 import sys
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +46,7 @@ from hh_agent.application.filters import Tier0Filter  # noqa: E402
 from hh_agent.application.freshness import UnifiedProfileAuditor  # noqa: E402
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin  # noqa: E402
 from hh_agent.application.interview_prep import InterviewPrepEngine  # noqa: E402
+from hh_agent.application.market_intelligence import compute_sector_arbitrage  # noqa: E402
 from hh_agent.application.mirror_judge import MirrorHHJudge  # noqa: E402
 from hh_agent.application.pipeline import ApplicationPipeline  # noqa: E402
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine, StrategySimulator  # noqa: E402
@@ -67,8 +68,9 @@ from hh_agent.application.sandbox_eval import (  # noqa: E402
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer  # noqa: E402
 from hh_agent.application.search_lab import compare_search  # noqa: E402
 from hh_agent.domain.models import ApplicationPolicy, ExecutionMode  # noqa: E402
-from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource  # noqa: E402
-from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider  # noqa: E402
+from hh_agent.domain.salary_tax import mrot_info_for_date  # noqa: E402
+from hh_agent.infrastructure.hh_api_adapter import FixtureVacancySource, hh_api_access_advisory  # noqa: E402
+from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider, classify_model_provenance  # noqa: E402
 from hh_agent.infrastructure.loaders import (  # noqa: E402
     load_candidate_profile,
     load_json,
@@ -78,7 +80,7 @@ from hh_agent.infrastructure.loaders import (  # noqa: E402
 from hh_agent.infrastructure.runtime_config import import_resume_text_to_profile  # noqa: E402
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository  # noqa: E402
 from hh_agent.infrastructure.submitter_hitl import HITLAssistedSubmitter  # noqa: E402
-from hh_agent.interfaces.attestation_export import build_sarif_report  # noqa: E402
+from hh_agent.interfaces.attestation_export import build_human_oversight_log, build_sarif_report  # noqa: E402
 from hh_agent.interfaces.mcp_server import MCPToolRegistry  # noqa: E402
 from hh_agent.interfaces.protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle  # noqa: E402
 
@@ -252,7 +254,7 @@ def _holdout_eval(profile: Any) -> dict[str, Any]:
     }
 
 
-def _run_pipeline_kanban_and_sarif(profile: Any) -> tuple[str, int, dict[str, Any]]:
+def _run_pipeline_kanban_and_sarif(profile: Any) -> tuple[str, int, dict[str, Any], dict[str, Any]]:
     policy = ApplicationPolicy(mode=ExecutionMode.APPROVAL)
     vacancies = FixtureVacancySource(ROOT / "data" / "fixtures" / "sample_vacancies.json").fetch_vacancies()
     with tempfile.TemporaryDirectory() as tmp:
@@ -272,6 +274,8 @@ def _run_pipeline_kanban_and_sarif(profile: Any) -> tuple[str, int, dict[str, An
             pipeline.run_batch(vacancies, profile, now=REF_NOW)
             records = repo.list_applications()
             by_state = repo.get_funnel_stats().get("by_state", {})
+            events = repo.list_merkle_events()
+            merkle_root, _ = repo.get_audit_merkle_root()
 
         kanban = KanbanTrackerEngine()
         board = kanban.build_board(records, now=REF_NOW)
@@ -284,7 +288,13 @@ def _run_pipeline_kanban_and_sarif(profile: Any) -> tuple[str, int, dict[str, An
             diagnostics=diagnostics,
             tool_version=__version__,
         )
-        return kanban_html, board.total_cards, sarif
+        oversight_log = build_human_oversight_log(
+            events,
+            merkle_root_hex=merkle_root,
+            code_version=__version__,
+            generated_at=REF_NOW.isoformat(),
+        )
+        return kanban_html, board.total_cards, sarif, oversight_log
 
 
 def build_site(out_dir: Path) -> dict[str, Any]:
@@ -332,10 +342,27 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     ats_pkg = ZeroFabricationResumeAdapter().adapt(vac_by_id["osint_fintech_fresh"], profile, now=REF_NOW)
     (demo_dir / "resume-ats.html").write_text(ats_pkg.single_column_html, encoding="utf-8")
 
-    # 3. Kanban HTML & SARIF 2.1.0 from clean temp SQLite run
-    kanban_html, kanban_cards, sarif_payload = _run_pipeline_kanban_and_sarif(profile)
+    # 3. Kanban HTML, SARIF 2.1.0 & Art. 14 oversight log from clean temp SQLite run
+    kanban_html, kanban_cards, sarif_payload, oversight_log = _run_pipeline_kanban_and_sarif(profile)
     (demo_dir / "kanban-board.html").write_text(kanban_html, encoding="utf-8")
     _write_json(demo_dir / "audit.sarif.json", sarif_payload)
+    _write_json(demo_dir / "oversight-log.json", oversight_log)
+
+    mrot_2026_rub, mrot_2026_year = mrot_info_for_date(date(2026, 12, 31))
+    mrot_2027_rub, mrot_2027_year = mrot_info_for_date(date(2027, 1, 1))
+    readiness_2027 = {
+        "schemaVersion": "hh-agent-readiness-2027/v1",
+        "zeroPii": True,
+        "dataOrigin": "synthetic_fixtures_and_policy_dates",
+        "mrotSchedule": {
+            "2026": {"year": mrot_2026_year, "gross_rub": mrot_2026_rub},
+            "2027": {"year": mrot_2027_year, "gross_rub": mrot_2027_rub},
+        },
+        "hhApiPivot": hh_api_access_advisory(as_of=date(2027, 2, 8)),
+        "sectorArbitrageDemo": compute_sector_arbitrage(osint_vacs, min_cell=2, as_of=REF_NOW),
+        "modelProvenanceDemo": classify_model_provenance(None, "local_heuristic"),
+    }
+    _write_json(demo_dir / "readiness-2027.json", readiness_2027)
 
     # 4. Zero-PII A2A Agent Card + W3C VC 2.0 + Personal Career OS / Cloud Agents / Nash ZOPA
     policy = ApplicationPolicy()
@@ -452,6 +479,11 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
             "cloud_agents": sorted(cloud_profiles.keys()),
             "spence_signal_index": spence_val,
             "zopa_settlement_net_rub": zopa_net_val,
+        },
+        "readiness_2027": {
+            "mrot_2027_gross_rub": mrot_2027_rub,
+            "api_pivot_date": "2027-02-08",
+            "oversight_events": oversight_log["summary"]["oversight_events_count"],
         },
         "hh_twin": {
             "osint_fintech_fresh": {

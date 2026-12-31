@@ -45,6 +45,8 @@ REQUIRED_FILES = (
     "demo/audit.sarif.json",
     "demo/strategy-sim.json",
     "demo/holdout-eval.json",
+    "demo/oversight-log.json",
+    "demo/readiness-2027.json",
 )
 FORBIDDEN_A2A_PII = (
     "a.smirnov@example.ru",
@@ -157,7 +159,13 @@ def verify_site(site_dir: Path) -> list[str]:
         except json.JSONDecodeError as exc:
             errors.append(f"{rel_json}: невалидный JSON ({exc})")
 
-    for rel_zero_pii in ("demo/a2a-agent-card.json", "demo/career-os.json", "demo/holdout-eval.json"):
+    for rel_zero_pii in (
+        "demo/a2a-agent-card.json",
+        "demo/career-os.json",
+        "demo/holdout-eval.json",
+        "demo/oversight-log.json",
+        "demo/readiness-2027.json",
+    ):
         zpath = root / rel_zero_pii
         if zpath.is_file():
             ztext = zpath.read_text(encoding="utf-8")

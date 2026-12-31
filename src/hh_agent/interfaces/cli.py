@@ -176,7 +176,7 @@ from hh_agent.safety import (
     verify_application_package,
 )
 
-from .attestation_export import build_in_toto_statement, render_sarif_json
+from .attestation_export import build_human_oversight_log, build_in_toto_statement, render_sarif_json
 from .mcp_server import MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle
 
@@ -3210,6 +3210,14 @@ def build_parser() -> argparse.ArgumentParser:
     cred_mode.add_argument("--confirm", metavar="REVISION", help="Подтвердить запись профиля по полученной revision")
     p_cred.set_defaults(func=_cmd_import_credentials)
 
+    p_ov = sub.add_parser(
+        "export-oversight-log",
+        help="Выгрузить обезличенный журнал человеческого контроля (структурный ориентир EU AI Act Art. 14)",
+    )
+    p_ov.add_argument("--db", default=DEFAULT_DEMO_DB_PATH, help="Путь к SQLite-базе")
+    p_ov.add_argument("--out", help="Необязательный путь для сохранения JSON-отчёта")
+    p_ov.set_defaults(func=_cmd_export_oversight_log)
+
     return parser
 
 
@@ -3294,6 +3302,20 @@ def _cmd_import_credentials(args: argparse.Namespace) -> int:
     save_profile_json(updated, target, expected_revision=before)
     payload["saved"] = True
     print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_export_oversight_log(args: argparse.Namespace) -> int:
+    with SQLiteStateRepository(args.db) as repo:
+        events = repo.list_merkle_events()
+        merkle_root, _ = repo.get_audit_merkle_root()
+    payload = build_human_oversight_log(events, merkle_root_hex=merkle_root)
+    rendered = json.dumps(payload, ensure_ascii=False, indent=2)
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
     return 0
 
 

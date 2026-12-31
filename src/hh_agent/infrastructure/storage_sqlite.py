@@ -1135,6 +1135,10 @@ class SQLiteStateRepository:
             for row in rows
         ]
 
+    def list_merkle_events(self) -> list[dict[str, Any]]:
+        """Публичный доступ к записям `state_events` для сверки и экспорта журнала контроля."""
+        return self._merkle_records()
+
     def get_audit_merkle_root(self) -> tuple[str, int]:
         records = self._merkle_records()
         root_hex, _ = build_journal_merkle(records)

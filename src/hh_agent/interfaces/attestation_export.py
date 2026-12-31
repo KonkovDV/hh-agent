@@ -320,3 +320,126 @@ def verify_in_toto_statement(
         errors.append("in-toto predicate writes_summary_passed must be false")
 
     return (not errors, errors)
+
+
+_OVERSIGHT_STATES: Final[frozenset[str]] = frozenset({
+    "APPROVED",
+    "SUBMITTED",
+    "PAUSED_HUMAN_ACTION",
+    "WITHDRAWN",
+    "AWAITING_APPROVAL",
+})
+_OVERSIGHT_REASONS: Final[frozenset[str]] = frozenset({
+    "APPROVAL_REVOKED",
+    "HUMAN_APPROVED",
+    "MANUAL_SUBMIT_CONFIRMED",
+    "DRAFT_REGENERATED",
+})
+_OVERSIGHT_SAFE_META_KEYS: Final[frozenset[str]] = frozenset({
+    "approval_revision",
+    "review_revision",
+    "mandate_id",
+    "nonce",
+    "channel",
+    "pause_reason",
+    "source",
+    "auto_submitted",
+    "revoked",
+    "counts_toward_limit",
+})
+
+
+def build_human_oversight_log(
+    events: Sequence[Mapping[str, Any]],
+    *,
+    merkle_root_hex: str | None = None,
+    code_version: str = __version__,
+    generated_at: str | None = None,
+) -> dict[str, Any]:
+    """Строит обезличенный журнал человеческого контроля (структурный ориентир EU AI Act Art. 14)."""
+    entries: list[dict[str, Any]] = []
+    approvals = 0
+    revocations = 0
+    manual_submissions = 0
+    human_pauses = 0
+    withdrawals = 0
+
+    for ev in events:
+        to_state = str(ev.get("to_state") or "")
+        from_state = str(ev.get("from_state")) if ev.get("from_state") is not None else None
+        reason = str(ev.get("reason") or "")
+        reason_up = reason.upper()
+        if not (
+            to_state in _OVERSIGHT_STATES
+            or reason in _OVERSIGHT_REASONS
+            or "APPROV" in reason_up
+            or "PAUSE" in reason_up
+            or "MANUAL" in reason_up
+        ):
+            continue
+
+        raw_meta: Mapping[str, Any] = {}
+        meta_field = ev.get("metadata")
+        meta_json = ev.get("metadata_json")
+        if isinstance(meta_field, Mapping):
+            raw_meta = meta_field
+        elif isinstance(meta_json, str) and meta_json.strip():
+            try:
+                decoded = json.loads(meta_json)
+                if isinstance(decoded, Mapping):
+                    raw_meta = decoded
+            except ValueError:
+                raw_meta = {}
+
+        safe_meta = {
+            str(k): v
+            for k, v in raw_meta.items()
+            if str(k) in _OVERSIGHT_SAFE_META_KEYS
+        }
+
+        if to_state == "APPROVED":
+            approvals += 1
+        if reason == "APPROVAL_REVOKED" or (from_state == "APPROVED" and to_state == "AWAITING_APPROVAL"):
+            revocations += 1
+        if to_state == "SUBMITTED":
+            manual_submissions += 1
+        if to_state == "PAUSED_HUMAN_ACTION":
+            human_pauses += 1
+        if to_state == "WITHDRAWN":
+            withdrawals += 1
+
+        entries.append(
+            {
+                "id": int(ev.get("id") or 0),
+                "vacancy_id": str(ev.get("vacancy_id") or ""),
+                "from_state": from_state,
+                "to_state": to_state,
+                "reason": reason,
+                "created_at": str(ev.get("created_at") or ""),
+                "event_hash": str(ev.get("event_hash") or ""),
+                "metadata": safe_meta,
+            }
+        )
+
+    log_sha256 = hashlib.sha256(canonicalize_jcs(entries).encode("utf-8")).hexdigest()
+    override_rate = round(revocations / approvals, 4) if approvals > 0 else 0.0
+    return {
+        "schemaVersion": "hh-agent-human-oversight-log/2027-v1",
+        "referenceFramework": "EU AI Act Art. 14 structural oversight trail (informational, not legal certification)",
+        "zeroPii": True,
+        "code_version": code_version,
+        "generated_at": generated_at or utc_now().isoformat(),
+        "merkle_root_sha256": merkle_root_hex,
+        "log_sha256": log_sha256,
+        "summary": {
+            "total_events_inspected": len(events),
+            "oversight_events_count": len(entries),
+            "approvals": approvals,
+            "revocations": revocations,
+            "manual_submissions": manual_submissions,
+            "human_pauses": human_pauses,
+            "withdrawals": withdrawals,
+            "override_or_revoke_rate": override_rate,
+        },
+        "entries": entries,
+    }

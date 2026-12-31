@@ -1,5 +1,6 @@
 """Контракты на границах правил. Запускаются также на временных копиях пакета."""
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 
@@ -8,6 +9,7 @@ import pytest
 from hh_agent.application.a2a_protocol import A2ASalaryProbeGuard
 from hh_agent.application.followup import FollowupAction, FollowupCadence
 from hh_agent.application.ghost_jobs import detect_repost
+from hh_agent.application.market_intelligence import compute_sector_arbitrage
 from hh_agent.application.offer_stage import LEGAL_DISCLAIMER, ContractCompanion, SalaryGapAnalyzer
 from hh_agent.application.reply_watch import ReplyCategory, ReplyClassification, ReplyClassifier
 from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, verify_holdout_bytes
@@ -19,6 +21,7 @@ from hh_agent.domain.models import (
     CandidateProfile,
     EvidenceFact,
     ResumeSlot,
+    SalaryRange,
     Vacancy,
     VerificationLevel,
 )
@@ -29,6 +32,7 @@ from hh_agent.infrastructure.daily_backups import DailyBackups
 from hh_agent.infrastructure.hh_api_adapter import HH_API_VACANCY_POLICY_DATE, hh_api_access_advisory
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.interfaces import mcp_framing
+from hh_agent.interfaces.attestation_export import build_human_oversight_log
 from hh_agent.safety.jcs_merkle import JcsError, canonicalize_jcs
 from hh_agent.safety.mandate_outbox import MandateAuthority
 from hh_agent.safety.notary import NotaryOutcome, compute_package_outcome
@@ -199,3 +203,48 @@ def test_credentials_import_rejects_self_declared():
 def test_api_pivot_cutoff_date_is_inclusive():
     assert hh_api_access_advisory(as_of=date(2027, 2, 7))["after_cutoff"] is False
     assert hh_api_access_advisory(as_of=HH_API_VACANCY_POLICY_DATE)["after_cutoff"] is True
+
+
+def test_oversight_log_strips_pii_metadata():
+    events = [
+        {
+            "id": 1,
+            "vacancy_id": "v_1",
+            "from_state": "AWAITING_APPROVAL",
+            "to_state": "APPROVED",
+            "reason": "HUMAN_APPROVED",
+            "metadata_json": json.dumps(
+                {
+                    "approval_revision": "rev_1",
+                    "cover_letter": "Иван Иванов +79991234567",
+                    "email": "secret@example.ru",
+                },
+                ensure_ascii=False,
+            ),
+            "created_at": "2027-01-10T10:00:00+00:00",
+            "event_hash": "a" * 64,
+        }
+    ]
+    rep = build_human_oversight_log(events, merkle_root_hex="b" * 64)
+    meta = rep["entries"][0]["metadata"]
+    assert "approval_revision" in meta
+    assert "cover_letter" not in meta
+    assert "email" not in meta
+    serialized = json.dumps(rep, ensure_ascii=False)
+    assert "Иван Иванов" not in serialized
+    assert "secret@example.ru" not in serialized
+
+
+def test_sector_arbitrage_enforces_min_cell():
+    now = datetime(2027, 1, 10, tzinfo=UTC)
+    vacs = [
+        Vacancy("f1", "e1", "ФинтехБанк", "Python dev", "Москва", "remote", "Dev", ("Python",), "Финтех", now, salary=SalaryRange(300_000, 320_000, "RUR", False)),
+        Vacancy("f2", "e2", "ФинтехБанк", "Python dev", "Москва", "remote", "Dev", ("Python",), "Финтех", now, salary=SalaryRange(310_000, 330_000, "RUR", False)),
+        Vacancy("g1", "e3", "Компания 1", "Python dev", "Москва", "remote", "Dev", ("Python",), "Сервис", now, salary=SalaryRange(200_000, 220_000, "RUR", False)),
+        Vacancy("g2", "e4", "Компания 2", "Python dev", "Москва", "remote", "Dev", ("Python",), "Сервис", now, salary=SalaryRange(210_000, 230_000, "RUR", False)),
+        Vacancy("g3", "e5", "Компания 3", "Python dev", "Москва", "remote", "Dev", ("Python",), "Сервис", now, salary=SalaryRange(220_000, 240_000, "RUR", False)),
+    ]
+    rep = compute_sector_arbitrage(vacs, min_cell=3, as_of=now)
+    assert "fintech" not in rep["sectors"]
+    assert "fintech" in rep["under_threshold_sectors"]
+    assert "general_it" in rep["sectors"]
