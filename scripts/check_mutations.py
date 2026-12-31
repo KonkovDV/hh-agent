@@ -68,6 +68,14 @@ CASES = (
      "after_cutoff = ref_date >= HH_API_VACANCY_POLICY_DATE",
      "after_cutoff = ref_date > HH_API_VACANCY_POLICY_DATE",
      "test_api_pivot_cutoff_date_is_inclusive"),
+    ("interfaces/attestation_export.py",
+     "if str(k) in _OVERSIGHT_SAFE_META_KEYS",
+     "if True",
+     "test_oversight_log_strips_pii_metadata"),
+    ("application/market_intelligence.py",
+     "if len(vals) < eff_min_cell:",
+     "if len(vals) < 1:",
+     "test_sector_arbitrage_enforces_min_cell"),
 )
 
 

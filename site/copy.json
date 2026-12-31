@@ -894,5 +894,77 @@
   "post_apply_label": {
     "ru": "Полный цикл после отклика",
     "en": "Post-application completeness"
+  },
+  "r27_cap": {
+    "ru": "Готовность к рынку 2027",
+    "en": "2027 market & regulatory readiness"
+  },
+  "r27_title": {
+    "ru": "Работает без привязки к внешнему API и с прозрачным контролем",
+    "en": "Built to run offline with transparent human oversight"
+  },
+  "r27_sub": {
+    "ru": "Каждое правило 2027 года встроено в чистое stdlib-ядро и подтверждено изолированными тестами и мутациями — без скрытых сервисов и громких обещаний.",
+    "en": "Every 2027 safeguard runs inside the pure stdlib core and is backed by automated tests and boundary mutations — with honest scope limits."
+  },
+  "r27_c0_tag": {
+    "ru": "API Pivot · 2027-02-08",
+    "en": "API Pivot · 2027-02-08"
+  },
+  "r27_c0_title": {
+    "ru": "Оффлайн-каналы вместо сбоев доступа",
+    "en": "Offline ingestion instead of fragile API access"
+  },
+  "r27_c0_body": {
+    "ru": "Разбор в браузере (try.html), папка VacancyInbox, локальный импортёр import-career-feed и оффлайн-проверка scripts/check_api_pivot.py работают без OAuth и сети.",
+    "en": "Browser checkup (try.html), local VacancyInbox, import-career-feed, and scripts/check_api_pivot.py run with zero OAuth or network calls."
+  },
+  "r27_c1_tag": {
+    "ru": "МРОТ-2027 · Art. 14",
+    "en": "MROT-2027 · Art. 14"
+  },
+  "r27_c1_title": {
+    "ru": "Календарный МРОТ, Pay Transparency и лог контроля",
+    "en": "Effective-date MROT, Pay Transparency & oversight log"
+  },
+  "r27_c1_body": {
+    "ru": "Порог автоматически переключается с 27 093 ₽ на 28 935 ₽ с 2027-01-01; флаг SALARY_HISTORY_QUESTION предупреждает о вопросе про прошлый оклад, а export-oversight-log выгружает Zero-PII журнал решений.",
+    "en": "Minimum wage switches automatically from 27,093 to 28,935 RUB on 2027-01-01; SALARY_HISTORY_QUESTION flags salary-history prompts, and export-oversight-log exports a Zero-PII decision trail."
+  },
+  "r27_c2_tag": {
+    "ru": "ESCO-RU · FSRS-6",
+    "en": "ESCO-RU · FSRS-6"
+  },
+  "r27_c2_title": {
+    "ru": "Онтология, повторения и цикл после отклика",
+    "en": "Skill ontology, spaced repetition & post-apply loop"
+  },
+  "r27_c2_body": {
+    "ru": "Закреплённый по SHA-256 снимок ESCO-RU (101/101 токенов, LCA), агентная таксономия (mcp/a2a/rag), планировщик FSRS-6 с Merkle-следом и 5 модулей After Apply.",
+    "en": "SHA-256-pinned ESCO-RU snapshot (101/101 tokens, LCA), agentic taxonomy (mcp/a2a/rag), Merkle-logged FSRS-6 scheduling, and 5 After Apply modules."
+  },
+  "r27_c3_tag": {
+    "ru": "W3C VC · 23/23 мутаций",
+    "en": "W3C VC · 23/23 mutations"
+  },
+  "r27_c3_title": {
+    "ru": "Подтверждения, арбитраж и аттестация релизов",
+    "en": "Credentials, provenance & attested releases"
+  },
+  "r27_c3_body": {
+    "ru": "Локальный import-credentials с проверкой Ed25519 (RFC 8032), метаданные происхождения модели (243-ФЗ), отраслевой арбитраж выборки и SLSA Provenance v1.",
+    "en": "Local import-credentials with RFC 8032 Ed25519 verification, 243-FZ model provenance metadata, batch sector arbitrage, and SLSA Provenance v1."
+  },
+  "file11": {
+    "ru": "Снимок готовности к 2027 (МРОТ, пивот, арбитраж)",
+    "en": "2027 readiness proof (MROT, pivot, arbitrage)"
+  },
+  "file12": {
+    "ru": "Обезличенный журнал контроля (Art. 14)",
+    "en": "Zero-PII human-oversight log (Art. 14)"
+  },
+  "readiness_2027_doc_label": {
+    "ru": "Готовность к 2027 году и контроль",
+    "en": "2027 readiness & oversight guide (RU)"
   }
 }

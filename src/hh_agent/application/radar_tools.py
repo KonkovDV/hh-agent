@@ -500,11 +500,23 @@ _RED_FLAG_RULES: tuple[tuple[str, str, float, re.Pattern[str], str], ...] = (
         re.compile(r"(кадровый\s+резерв|в\s+базу\s+резюме|потенциальные\s+проекты|набор\s+в\s+пул)", re.IGNORECASE),
         "Это открытая позиция с бюджетом и сроком выхода или сбор резерва на будущее?",
     ),
+    (
+        "SALARY_HISTORY_QUESTION",
+        "warning",
+        0.14,
+        re.compile(
+            r"(предыдущ\w*\s+(?:зарплат\w*|оклад\w*|доход\w*)|текущ\w*\s+(?:зарплат\w*|оклад\w*)|"
+            r"справк\w*\s+2-?ндфл\s+(?:до|для)\s+оффер|salary\s+history|"
+            r"current\s+(?:salary|compensation)|previous\s+(?:salary|compensation))",
+            re.IGNORECASE,
+        ),
+        "Компенсация определяется бюджетом роли, а не прошлым окладом (практика EU Pay Transparency) — какой диапазон заложен в бюджет?",
+    ),
 )
 
 
 class VacancyRedFlagDetector:
-    """8-факторный детектор скрытых рисков вакансии (паттерн HHBro + ТК РФ ст. 3/64)."""
+    """9-факторный детектор скрытых рисков вакансии (паттерн HHBro + ТК РФ ст. 3/64 + EU Pay Transparency)."""
 
     def analyze(
         self,

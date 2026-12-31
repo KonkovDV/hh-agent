@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from typing import Any
@@ -24,7 +25,7 @@ from hh_agent.domain.models import (
     VacancyRequirement,
     Verdict,
 )
-from hh_agent.safety.url_guard import ensure_safe_url
+from hh_agent.safety.url_guard import RU_LLM_ALLOWLIST_HOSTS, ensure_safe_url
 
 
 def extract_json_object(raw: str, required_keys: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -177,6 +178,55 @@ def estimate_prefix_cache_eligible(system_prompt: str, static_prefix: str) -> bo
     return approx_tokens >= GEMINI4_IMPLICIT_CACHE_MIN_TOKENS
 
 
+def classify_model_provenance(
+    base_url: str | None,
+    model: str,
+    *,
+    ru_cloud_only: bool = True,
+) -> dict[str, Any]:
+    """Классифицирует происхождение модели для прозрачного раскрытия (информационно, ориентир 243-ФЗ)."""
+    clean_model = (model or "").strip() or "local_heuristic"
+    if not base_url or not base_url.strip() or clean_model == "local_heuristic":
+        return {
+            "origin_tier": "local_heuristic",
+            "is_local": True,
+            "ru_cloud_allowlisted": True,
+            "ru_cloud_only_enforced": bool(ru_cloud_only),
+            "host": "local",
+            "model": clean_model,
+            "disclosure_note": (
+                "Локальные детерминированные правила без передачи данных в сеть "
+                "(не является юридической сертификацией 243-ФЗ)."
+            ),
+        }
+    parsed = urllib.parse.urlsplit(base_url.strip())
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        tier = "local_loopback"
+        is_local = True
+        allowlisted = True
+        note = "Локальный loopback-сервер модели на устройстве пользователя (не является юридической сертификацией 243-ФЗ)."
+    elif host in RU_LLM_ALLOWLIST_HOSTS or any(host.endswith(f".{h}") for h in RU_LLM_ALLOWLIST_HOSTS):
+        tier = "ru_cloud_allowlisted"
+        is_local = False
+        allowlisted = True
+        note = "Облачный хост из российского allowlist (не является юридической сертификацией 243-ФЗ)."
+    else:
+        tier = "external_cloud"
+        is_local = False
+        allowlisted = False
+        note = "Внешний облачный провайдер вне российского allowlist (передача после PIIRedactor; требуется оценка 152-ФЗ/243-ФЗ)."
+    return {
+        "origin_tier": tier,
+        "is_local": is_local,
+        "ru_cloud_allowlisted": allowlisted,
+        "ru_cloud_only_enforced": bool(ru_cloud_only),
+        "host": host or "unknown",
+        "model": clean_model,
+        "disclosure_note": note,
+    }
+
+
 def estimate_gemini4_cost_usd(
     model: str,
     *,
@@ -263,6 +313,14 @@ class OpenAICompatibleLLMProvider:
         self._consecutive_failures = 0
         self._quota_guard_tripped = False
 
+    def model_provenance(self) -> dict[str, Any]:
+        """Возвращает обезличенные метаданные происхождения модели без ключей и пути запроса."""
+        return classify_model_provenance(
+            self.base_url,
+            self.model,
+            ru_cloud_only=self.ru_cloud_only,
+        )
+
     def usage_summary(self) -> dict[str, Any]:
         """Возвращает Zero-PII сводку расхода токенов, кэш-попаданий и экономии квоты."""
         return {
@@ -276,6 +334,7 @@ class OpenAICompatibleLLMProvider:
             "cached_tokens": int(self._stats["cached_tokens"]),
             "estimated_cost_usd": round(float(self._stats["estimated_cost_usd"]), 6),
             "by_model": dict(self._stats["by_model"]),
+            "model_provenance": self.model_provenance(),
         }
 
     def _chat(

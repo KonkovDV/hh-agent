@@ -31,6 +31,7 @@
     "postgresql", "sql", "mysql", "mongodb", "redis", "kafka", "rabbitmq", "clickhouse", "elasticsearch",
     "docker", "kubernetes", "terraform", "ansible", "linux", "ci/cd", "git", "gitlab", "github",
     "pytorch", "tensorflow", "ml", "llm", "nlp", "pandas", "numpy", "spark", "airflow",
+    "mcp", "a2a", "rag", "llm-agents", "orchestration",
     "pytest", "qa", "postman", "jmeter", "1с", "php", "laravel", "swift", "kotlin", "flutter",
     // Analytics, Product, Management, Marketing, Sales, HR, Design, Finance
     "excel", "power bi", "tableau", "bi", "a/b-тесты", "метрики", "unit-экономика",
@@ -64,7 +65,12 @@
     "бухгалтерский учёт": "бухучёт",
     "бухгалтерский учет": "бухучёт",
     "финмодель": "финансовое моделирование",
-    "директ": "яндекс директ"
+    "директ": "яндекс директ",
+    "model context protocol": "mcp",
+    "agent-to-agent": "a2a",
+    "ии-агенты": "llm-agents",
+    "langgraph": "orchestration",
+    "crewai": "orchestration"
   };
 
   const IMPLIES = {
@@ -87,7 +93,10 @@
     amocrm: ["crm"],
     scrum: ["agile"],
     kanban: ["agile"],
-    "дизайн-система": ["figma", "ui"]
+    "дизайн-система": ["figma", "ui"],
+    mcp: ["llm-agents"],
+    a2a: ["llm-agents"],
+    orchestration: ["llm-agents"]
   };
 
   const DOMAINS = {
@@ -95,7 +104,7 @@
     frontend: ["javascript", "typescript", "react", "vue", "angular", "next.js"],
     mobile: ["swift", "kotlin", "flutter"],
     devops: ["docker", "kubernetes", "terraform", "ansible", "linux", "ci/cd", "gitlab", "github"],
-    data_bi: ["pytorch", "tensorflow", "ml", "llm", "nlp", "pandas", "numpy", "spark", "airflow", "clickhouse", "power bi", "tableau", "excel", "sql"],
+    data_bi: ["pytorch", "tensorflow", "ml", "llm", "nlp", "rag", "mcp", "a2a", "llm-agents", "orchestration", "pandas", "numpy", "spark", "airflow", "clickhouse", "power bi", "tableau", "excel", "sql"],
     management: ["agile", "scrum", "kanban", "jira", "confluence", "управление проектами", "roadmap", "custdev", "unit-экономика"],
     sales_mkt: ["crm", "bitrix24", "amocrm", "b2b", "переговоры", "продажи", "seo", "smm", "яндекс директ", "таргет"],
     design_hr_fin: ["figma", "ux", "ui", "подбор персонала", "hr", "бухучёт", "1с", "финансовое моделирование"]
@@ -124,7 +133,8 @@
     { code: "PAYMENT_FROM_CANDIDATE", level: "HIGH", rx: /(оплат(?:ить|ите)\s+(?:рассмотрение|обучение|стажировку|медосмотр|форму)|предоплата\s+от\s+кандидата|переведите\s+на\s+карту|вступительный\s+взнос)/i, msg: "Запрос оплаты от кандидата — высокий риск мошенничества" },
     { code: "GREY_SALARY_RISK", level: "HIGH", rx: /(зп\s+в\s+конверт|сер\w+\s+зарплат|неофициальн\w*\s+оформлен|без\s+оформления)/i, msg: "Признак серой зарплаты или неофициального оформления" },
     { code: "UNPAID_OVERTIME", level: "HIGH", rx: /(переработк\w*|24\/7|ненормирован\w*\s+граф|горящ\w*\s+дедлайн|быть\s+на\s+связи\s+в\s+выходные)/i, msg: "Риск регулярных неоплачиваемых переработок и выгорания" },
-    { code: "GHOST_RESERVE", level: "WARN", rx: /(кадровый\s+резерв|в\s+базу\s+резюме|набор\s+в\s+пул)/i, msg: "Похоже на набор в кадровый резерв, а не на открытую позицию" }
+    { code: "GHOST_RESERVE", level: "WARN", rx: /(кадровый\s+резерв|в\s+базу\s+резюме|набор\s+в\s+пул)/i, msg: "Похоже на набор в кадровый резерв, а не на открытую позицию" },
+    { code: "SALARY_HISTORY_QUESTION", level: "WARN", rx: /(предыдущ[а-яё]*\s+(?:зарплат[а-яё]*|оклад[а-яё]*|доход[а-яё]*)|текущ[а-яё]*\s+(?:зарплат[а-яё]*|оклад[а-яё]*)|справк[а-яё]*\s+2-?ндфл\s+(?:до|для)\s+оффер|salary\s+history|current\s+(?:salary|compensation))/i, msg: "Запрос прошлого оклада / 2-НДФЛ до оффера — ориентируйтесь на бюджет роли (практика Pay Transparency)" }
   ];
 
   const PRESETS = {

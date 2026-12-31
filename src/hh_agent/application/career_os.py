@@ -38,7 +38,7 @@ from .a2a_protocol import (
     evaluate_a2a_inquiry,
 )
 from .fact_coach import audit_fact_ledger_star_car
-from .market_intelligence import compute_salary_quartiles
+from .market_intelligence import compute_salary_quartiles, compute_sector_arbitrage
 from .skill_graph import analyze_career_gap
 
 
@@ -234,7 +234,12 @@ def evaluate_personal_career_os(
                 verified_vc_count += 1
 
     # 2. Рыночная телеметрия и граф навыков (компенсационный дрейф + рычаг обучения)
-    quartiles = compute_salary_quartiles(vacancies, candidate_target_rub=effective_min_net or None)
+    quartiles = compute_salary_quartiles(
+        vacancies,
+        candidate_target_rub=effective_min_net or None,
+        as_of=ref,
+    )
+    sector_arbitrage = compute_sector_arbitrage(vacancies, as_of=ref)
     gap_report = analyze_career_gap(profile, vacancies)
 
     # 3. Zero-PII A2A оценка потока и Morning Brief с baseline-diff
@@ -310,11 +315,12 @@ def evaluate_personal_career_os(
             "salaryQuartilesNetRub": {
                 "shown": quartiles.get("shown", False),
                 "n": quartiles.get("n", 0),
-                "p25": quartiles.get("p25"),
-                "median": quartiles.get("median"),
-                "p75": quartiles.get("p75"),
+                "p25": quartiles.get("p25_net_rub"),
+                "median": quartiles.get("median_net_rub"),
+                "p75": quartiles.get("p75_net_rub"),
                 "candidateBand": quartiles.get("candidate_band"),
             },
+            "sectorArbitrage": sector_arbitrage,
             "topLeverageSkill": gap_report.top_unlock_skill,
             "singleSkillUnlockedVacancies": gap_report.top_unlock_count,
         },
