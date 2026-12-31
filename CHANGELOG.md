@@ -1,5 +1,10 @@
 # История изменений
 
+## До следующего релиза
+
+- `VacancyInbox` автоматически принимает локальные карьерные фиды `.json` и `.csv` (наряду с `.html`/`.htm`/`.txt`/`.md`, `C-226`) с проверкой TOCTOU/ссылок/NUL, пропуском закрытых и устаревших записей и лимитом `_MAX_FEED_VACANCIES = 64`.
+- Добавлен скрипт полного Zero-PII цикла `scripts/auto_cycle.py` (`--ensure-docker`, `--purge-expired`, `--restore-drill`, `C-227`) с проверкой цепочки Меркла, бэкапов, `ghost-jobs`, `manual_submission == true` (строгий HITL) и флагом `--client none` в `scripts/check_runtime.py`; `scripts/check_mutations.py` расширен с `28/28` до **`29/29`** мутаций.
+
 ## [1.18.3] — 2026-12-31
 
 - Устранены 5 high-severity предупреждений CodeQL `py/polynomial-redos` (`#61`, `#82`, `#83`, `#84`, `#88`) и 3 смежных пути (`C-223`): разбор HTML JobPosting, очистка `strip_hh_html`, разбиение договора в `ContractCompanion` и маршруты `web_dashboard.py` переведены на линейные `HTMLParser` и строковые методы без backtracking.

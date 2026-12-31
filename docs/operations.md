@@ -299,6 +299,18 @@ hh-agent restore --file outputs/hh_agent_backup.zip --db outputs/recovered/hh_ag
 добавьте `--client codex` или `--client antigravity`. Поле `daily_backup` отражает
 последнюю проверку сервера. Отдельной проверки содержимого ZIP эта команда не делает.
 
+## Полный автоматический цикл (`auto_cycle.py` и фиды `VacancyInbox`)
+
+Локальный `VacancyInbox` (`data/private/vacancies/`) автоматически подхватывает не только `.html`/`.htm`/`.txt`/`.md`, но и публичные карьерные фиды `.json` и `.csv` (лимит `_MAX_FEED_VACANCIES = 64` открытых актуальных записей на файл, TOCTOU-проверка дескриптора, запрет ссылок/NUL, автоматический пропуск закрытых и устаревших позиций, дедупликация в SQLite без сети и скрапинга).
+
+Для сквозного регламентного цикла «от и до» (без автоодобрения и без автоотправки — строгий двухшаговый HITL) используйте:
+
+```bash
+python scripts/auto_cycle.py --ensure-docker --purge-expired --restore-drill
+```
+
+Команда последовательно: проверяет `GET /health` (при сбое и `--ensure-docker` перезапускает стек через `start-docker.ps1 -NoBuild`), запускает `check_runtime.diagnose(...)`, формирует Zero-PII снимок `inbox`, воронки, карточек `AWAITING_APPROVAL`/`PAUSED_HUMAN_ACTION` (без писем, названий компаний и ПДн) и `ghost-jobs`, проверяет `verify-consistency` и корень Меркла в контейнере, выполняет опциональный TTL `purge` (152-ФЗ) и неразрушающие учения восстановления последнего `day-*.zip` во временном каталоге (`touched_live_workspace: false`), атомарно сохраняет отчёт в `outputs/auto_cycle_latest.json` и проверяет `hitl_enforced: true`.
+
 | Состояние | Что происходит |
 |---|---|
 | `verified` | В `verified_day_utc` указана дата проверенной копии. С флагом `--require-backup` требуется текущий день. |

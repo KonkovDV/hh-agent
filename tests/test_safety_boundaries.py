@@ -33,6 +33,7 @@ from hh_agent.infrastructure.credentials_import import resolve_credential_level
 from hh_agent.infrastructure.daily_backups import DailyBackups
 from hh_agent.infrastructure.hh_api_adapter import HH_API_VACANCY_POLICY_DATE, hh_api_access_advisory
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
+from hh_agent.infrastructure.vacancy_inbox import VacancyInbox
 from hh_agent.interfaces import mcp_framing
 from hh_agent.interfaces.attestation_export import build_human_oversight_log
 from hh_agent.safety.jcs_merkle import JcsError, canonicalize_jcs
@@ -298,3 +299,35 @@ def test_contract_splitter_splits_paragraphs_and_sentences_linearly():
     clauses = comp.read_contract(text)
     assert len(clauses) == 3
     assert {c.clause_type for c in clauses} == {"comp", "non_compete", "ip"}
+
+
+def test_vacancy_inbox_ingests_json_csv_feed_and_skips_closed_rows(tmp_path):
+    inbox_dir = tmp_path / "inbox"
+    inbox_dir.mkdir()
+    feed = {
+        "jobs": [
+            {
+                "id": "open-1",
+                "title": "Python Engineer",
+                "company": "Acme Lab",
+                "description": "Python, FastAPI, PostgreSQL",
+                "published_at": datetime.now(UTC).isoformat(),
+                "is_open": True,
+            },
+            {
+                "id": "closed-1",
+                "title": "Closed Role",
+                "company": "Acme Lab",
+                "description": "Python",
+                "published_at": datetime.now(UTC).isoformat(),
+                "is_open": False,
+            },
+        ]
+    }
+    (inbox_dir / "feed.json").write_text(json.dumps(feed, ensure_ascii=False), encoding="utf-8")
+    ingested = []
+    inbox = VacancyInbox(inbox_dir, lambda v: (ingested.append(v.vacancy_id) or "processed"), profile_ready=lambda: True)
+    inbox.scan()
+    inbox.scan()
+    assert len(ingested) == 1
+    assert inbox.status()["processed"] == 1

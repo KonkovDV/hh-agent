@@ -89,7 +89,8 @@ def test_inbox_ignores_partial_files_and_recovers(tmp_path: Path) -> None:
     (directory / "dir.txt").mkdir()
     inbox.scan()
     inbox.scan()
-    assert inbox.status()["invalid"] == 5 and inbox.status()["retrying"] == 1
+    # private.json теперь проверяется как карьерный фид ({} -> invalid).
+    assert inbox.status()["invalid"] == 6 and inbox.status()["retrying"] == 1
     inbox.scan()
     inbox.scan()
     assert attempts == 2 and inbox.status()["processed"] == 1

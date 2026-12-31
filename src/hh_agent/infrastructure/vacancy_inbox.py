@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
+import json
 import os
 import stat
 import threading
@@ -12,11 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from hh_agent.application.radar_tools import TelegramVacancyParser, parse_hh_jobposting_html
-from hh_agent.domain.models import Vacancy
+from hh_agent.domain.models import Vacancy, utc_now
+
+from .career_page_import import _normalize_row
 
 _MAX_BYTES = 4 * 1024 * 1024
+_MAX_FEED_VACANCIES = 64
 _BATCH = 8
-_EXTENSIONS = {".html", ".htm", ".txt", ".md"}
+_EXTENSIONS = {".html", ".htm", ".txt", ".md", ".json", ".csv"}
 _Stamp = tuple[int, int, int]
 
 
@@ -27,19 +33,45 @@ def _stamp(info: os.stat_result) -> _Stamp:
     return info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def _parse(path: Path, stamp: _Stamp) -> Vacancy:
-    # Сверяем открытый дескриптор с записью каталога до и после чтения.
-    if path.is_symlink() or path.is_junction():
-        raise ValueError("Ссылки не поддерживаются")
-    with path.open("rb") as stream:
-        if _stamp(os.fstat(stream.fileno())) != stamp:
-            raise OSError("Файл заменён")
-        data = stream.read(_MAX_BYTES + 1)
-        if len(data) != stamp[1] or _stamp(os.fstat(stream.fileno())) != stamp:
-            raise OSError("Файл изменился")
-    text = data.decode("utf-8-sig").strip()
-    if not text or "\x00" in text:
-        raise ValueError("Пустой или двоичный файл")
+def _parse_feed_text(text: str, ext: str, *, max_age_days: int = 30) -> list[Vacancy]:
+    rows: list[dict[str, Any]]
+    if ext == ".csv":
+        reader = csv.DictReader(io.StringIO(text))
+        if reader.fieldnames is None:
+            raise ValueError("Пустой CSV-фид")
+        rows = [dict(row) for row in reader]
+    else:
+        data = json.loads(text)
+        if isinstance(data, list):
+            raw_rows = data
+        elif isinstance(data, dict):
+            candidate = data.get("jobs") if isinstance(data.get("jobs"), list) else data.get("vacancies")
+            if not isinstance(candidate, list):
+                raise ValueError("JSON-фид должен быть массивом или содержать ключ jobs/vacancies")
+            raw_rows = candidate
+        else:
+            raise ValueError("Некорректный корневой формат JSON-фида")
+        rows = [r for r in raw_rows if isinstance(r, dict)]
+
+    ref_now = utc_now()
+    parsed: list[Vacancy] = []
+    for row in rows:
+        try:
+            vac, is_closed, is_stale, _url = _normalize_row(row, ref_now=ref_now, max_age_days=max_age_days)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if is_closed or is_stale:
+            continue
+        if len(parsed) >= _MAX_FEED_VACANCIES:
+            break
+        key = hashlib.sha256(f"feed:{vac.vacancy_id}".encode()).hexdigest()[:32]
+        parsed.append(replace(vac, vacancy_id="inbox_" + key))
+    if not parsed:
+        raise ValueError("В фиде нет открытых актуальных вакансий")
+    return parsed
+
+
+def _parse_single_text(path: Path, text: str) -> Vacancy:
     if path.suffix.lower() in {".html", ".htm"} or "<script" in text.lower():
         result = parse_hh_jobposting_html(text)
         if result["status"] not in {"OPEN", "CLOSED_EXPIRED"}:
@@ -58,6 +90,29 @@ def _parse(path: Path, stamp: _Stamp) -> Vacancy:
     return replace(vacancy, vacancy_id="inbox_" + key)
 
 
+def _parse_entries(path: Path, stamp: _Stamp) -> list[Vacancy]:
+    # Сверяем открытый дескриптор с записью каталога до и после чтения.
+    if path.is_symlink() or path.is_junction():
+        raise ValueError("Ссылки не поддерживаются")
+    with path.open("rb") as stream:
+        if _stamp(os.fstat(stream.fileno())) != stamp:
+            raise OSError("Файл заменён")
+        data = stream.read(_MAX_BYTES + 1)
+        if len(data) != stamp[1] or _stamp(os.fstat(stream.fileno())) != stamp:
+            raise OSError("Файл изменился")
+    text = data.decode("utf-8-sig").strip()
+    if not text or "\x00" in text:
+        raise ValueError("Пустой или двоичный файл")
+    ext = path.suffix.lower()
+    if ext in {".json", ".csv"}:
+        return _parse_feed_text(text, ext)
+    return [_parse_single_text(path, text)]
+
+
+def _parse(path: Path, stamp: _Stamp) -> Vacancy:
+    return _parse_entries(path, stamp)[0]
+
+
 class VacancyInbox:
     """Один читатель. Два одинаковых снимка файла перед разбором, повторы обрабатывает SQLite."""
 
@@ -70,7 +125,7 @@ class VacancyInbox:
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._run, name="hh-inbox", daemon=True)
         self._pending: dict[Path, _Stamp] = {}
-        self._done: dict[Path, tuple[_Stamp, str]] = {}
+        self._done: dict[Path, tuple[_Stamp, tuple[str, ...]]] = {}
         self._status: dict[str, Any] = {"state": "starting"}
 
     def start(self) -> None:
@@ -107,7 +162,7 @@ class VacancyInbox:
             return
 
         pending: dict[Path, _Stamp] = {}
-        done: dict[Path, tuple[_Stamp, str]] = {}
+        done: dict[Path, tuple[_Stamp, tuple[str, ...]]] = {}
         invalid = retries = attempts = 0
         for path in sorted(self.directory.iterdir()):
             if self._stop.is_set():
@@ -132,23 +187,28 @@ class VacancyInbox:
 
             attempts += 1
             try:
-                vacancy = _parse(path, stamp)
+                vacancies = _parse_entries(path, stamp)
             except (ValueError, OverflowError, TypeError, RecursionError):
-                done[path] = (stamp, "invalid")
+                done[path] = (stamp, ("invalid",))
                 continue
             except OSError:
                 retries += 1
                 continue
-            try:
-                outcome = self._ingest(vacancy)
-            except Exception:
-                # Временный сбой хранилища не должен помечать файл обработанным.
-                retries += 1
-                continue
-            done[path] = (stamp, outcome)
+            item_outcomes: list[str] = []
+            failed = False
+            for vacancy in vacancies:
+                try:
+                    item_outcomes.append(self._ingest(vacancy))
+                except Exception:
+                    # Временный сбой хранилища не должен помечать файл обработанным.
+                    retries += 1
+                    failed = True
+                    break
+            if not failed:
+                done[path] = (stamp, tuple(item_outcomes))
 
         self._pending, self._done = pending, done
-        outcomes = [item[1] for item in done.values()]
+        outcomes = [item for entry in done.values() for item in entry[1]]
         self._status = {
             "state": "watching",
             "pending": len(pending),
