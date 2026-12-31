@@ -1,5 +1,11 @@
 # История изменений
 
+## До следующего релиза
+
+- **Ускорение RFC 8785 JCS и однопроходная проверка Merkle (`jcs_merkle.py`, `storage_sqlite.py`, `web_dashboard.py`, `C-228`):** `_encode_jcs_string` переведён на C-реализацию `json.encoder.encode_basestring` с проверкой одиночных суррогатов, целые числа `|n| <= 2**53 - 1` сериализуются через `str(value)`, ASCII-ключи сортируются без кодирования UTF-16 (с сохранением `_utf16_key` для non-BMP). Добавлен однопроходный метод `SQLiteStateRepository.verify_audit_and_merkle()`, заменивший двойное чтение `state_events` в `get_state()`: на учебном замере (`2 000` карточек, `10 000` событий) медиана `Сборка данных панели` снизилась с `500,9` до **`138,2 мс`**.
+- **Web Control Center: готовность 2027, журнал Art. 14 и загрузка фидов (`web_dashboard.py`, `C-229`):** добавлены `GET /api/readiness-2027` (МРОТ, пивот API `hh.ru` `2027-02-08`, происхождение модели 243-ФЗ, отраслевой арбитраж выборки, сводка Art. 14 и пробелы скрининга), `GET /api/export/oversight-log` (экспорт обезличенного журнала с `log_sha256` и `merkle_root_sha256`) и `POST /api/ingest/career-feed` (прямая загрузка `.json`/`.csv`/`.html`/`.htm` с лимитом `4 МиБ`, запретом NUL-байтов, строгим CSRF/CSP и сохранением двухшагового HITL).
+- **Гигиена логов 152-ФЗ, телеметрия цикла и `32/32` мутаций (`notifiers.py`, `cli.py`, `scripts/auto_cycle.py`, `scripts/check_mutations.py`, `C-230`):** `ConsoleNotifier._format_card` маскирует ПДн в заголовке и имени компании через `PIIRedactor`, `hh-agent agent-card` пропускает ответ через `redact_public_fields()`, `scripts/auto_cycle.py` добавляет Zero-PII секцию `readiness_2027` (с мягким fallback для старых серверов), а `scripts/check_mutations.py` расширен с `29/29` до **`32/32`** граничных мутаций.
+
 ## [1.19.0] — 2026-12-31
 
 - `VacancyInbox` автоматически принимает локальные карьерные фиды `.json` и `.csv` (наряду с `.html`/`.htm`/`.txt`/`.md`, `C-226`) с проверкой TOCTOU/ссылок/NUL, пропуском закрытых и устаревших записей и лимитом `_MAX_FEED_VACANCIES = 64`.

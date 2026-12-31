@@ -10,19 +10,11 @@ import hashlib
 import math
 from collections.abc import Sequence
 from decimal import Context, Decimal
+from json.encoder import encode_basestring as _json_encode_str
 from typing import Any
 
 MAX_SAFE_INT = 2**53 - 1  # IEEE 754 Number.MAX_SAFE_INTEGER (RFC 7493 §2.2)
 
-_ESCAPES: dict[str, str] = {
-    '"': '\\"',
-    "\\": "\\\\",
-    "\b": "\\b",
-    "\t": "\\t",
-    "\n": "\\n",
-    "\f": "\\f",
-    "\r": "\\r",
-}
 _EXACT = Context(prec=40)
 
 
@@ -35,19 +27,12 @@ def _utf16_key(text: str) -> bytes:
 
 
 def _encode_jcs_string(text: str) -> str:
-    out = ['"']
-    for char in text:
-        code = ord(char)
-        if 0xD800 <= code <= 0xDFFF:
-            raise JcsError("одиночный суррогат в строке недопустим по RFC 8785")
-        if char in _ESCAPES:
-            out.append(_ESCAPES[char])
-        elif code < 0x20:
-            out.append(f"\\u{code:04x}")
-        else:
-            out.append(char)
-    out.append('"')
-    return "".join(out)
+    if not text.isascii():
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise JcsError("одиночный суррогат в строке недопустим по RFC 8785") from exc
+    return _json_encode_str(text)
 
 
 def _encode_jcs_number(value: float) -> str:
@@ -89,7 +74,7 @@ def canonicalize_jcs(value: Any) -> str:
     if isinstance(value, int):
         if abs(value) > MAX_SAFE_INT:
             raise JcsError(f"целое {value} выходит за пределы ±(2**53 - 1)")
-        return _encode_jcs_number(float(value))
+        return str(value)
     if isinstance(value, float):
         return _encode_jcs_number(value)
     if isinstance(value, str):
@@ -99,7 +84,7 @@ def canonicalize_jcs(value: Any) -> str:
     if isinstance(value, dict):
         if not all(isinstance(k, str) for k in value):
             raise JcsError("ключ объекта JSON должен быть строкой")
-        keys = sorted(value, key=_utf16_key)
+        keys = sorted(value) if all(k.isascii() for k in value) else sorted(value, key=_utf16_key)
         return "{" + ",".join(_encode_jcs_string(k) + ":" + canonicalize_jcs(value[k]) for k in keys) + "}"
     raise JcsError(f"тип {type(value).__name__} не поддерживается в JCS")
 

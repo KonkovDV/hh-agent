@@ -100,6 +100,18 @@ CASES = (
      "_MAX_FEED_VACANCIES = 64",
      "_MAX_FEED_VACANCIES = 0",
      "test_vacancy_inbox_ingests_json_csv_feed_and_skips_closed_rows"),
+    ("safety/jcs_merkle.py",
+     "if not text.isascii():",
+     "if False:",
+     "test_jcs_fast_string_rejects_lone_surrogate"),
+    ("interfaces/web_dashboard.py",
+     'if not raw_bytes or len(raw_bytes) > _MAX_FEED_UPLOAD_BYTES or b"\\x00" in raw_bytes:',
+     "if False:",
+     "test_web_career_feed_upload_rejects_nul_and_oversized"),
+    ("infrastructure/notifiers.py",
+     "safe_title = redactor.redact(vacancy.title).text",
+     "safe_title = vacancy.title",
+     "test_console_notifier_redacts_embedded_pii"),
 )
 
 

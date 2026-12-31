@@ -1040,14 +1040,11 @@ def _cmd_rank_rrf(args: argparse.Namespace) -> int:
 def _cmd_agent_card(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy) if args.policy and Path(args.policy).exists() else ApplicationPolicy()
     profile = load_candidate_profile(args.profile)
-    print(json.dumps(
-        {
-            "agentCard": build_a2a_agent_card(profile, policy),
-            "verifiableCredentials": build_vc_claim_bundle(profile),
-        },
-        ensure_ascii=False,
-        indent=2,
-    ))
+    payload = {
+        "agentCard": build_a2a_agent_card(profile, policy),
+        "verifiableCredentials": build_vc_claim_bundle(profile),
+    }
+    print(json.dumps(redact_public_fields(payload, profile), ensure_ascii=False, indent=2))
     return 0
 
 
