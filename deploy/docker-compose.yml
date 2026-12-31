@@ -8,6 +8,8 @@ services:
         required: false
     ports:
       - "127.0.0.1:8787:8787"
+    environment:
+      HH_AGENT_DAILY_BACKUP_DIR: "${HH_AGENT_DAILY_BACKUP_DIR-/home/hhagent/backups}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command:
@@ -32,6 +34,7 @@ services:
     volumes:
       - ${HH_AGENT_CONFIG_FILE:-../config/config.example.toml}:/home/hhagent/.config/hh-agent/config.toml:ro
       - hh-agent-state:/home/hhagent/outputs
+      - hh-agent-backups:/home/hhagent/backups
       - ../data/private/vacancies:/app/data/private/vacancies:ro
     restart: unless-stopped
 
@@ -80,3 +83,4 @@ services:
 
 volumes:
   hh-agent-state:
+  hh-agent-backups:

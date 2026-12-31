@@ -144,6 +144,18 @@ def _exercise() -> dict[str, Any]:
             "action": "save", "vacancy_id": vid, "stage": "manager", "minutes": 30, "start": start,
         })["meetings"]
         require("DTSTART:" in meeting["calendar"], "Missing calendar event")
+        require(request("/api/backup/status")["state"] == "disabled", "Unexpected backup job")
+        runtime.start_daily_backups(Path("daily"))
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            daily = request("/api/backup/status")
+            if daily["state"] not in ("starting", "checking"):
+                break
+            time.sleep(0.1)
+        require(daily["state"] == "verified", "Daily backup not verified")
+        daily_zip, = Path("daily").glob("hh-agent-daily-v1/day-*.zip")
+        restore_workspace_backup(daily_zip, "daily.db", profile_path="daily.json")
+        require(load_candidate_profile("daily.json") == load_candidate_profile(profile_file), "Daily profile mismatch")
         backup = Path("backup.zip")
         backup.write_bytes(request("/api/workspace/backup"))
         restore_workspace_backup(backup, "restored.db", profile_path="restored.json")
@@ -155,14 +167,18 @@ def _exercise() -> dict[str, Any]:
             require(restored.verify_state_event_consistency()[0], "State log mismatch")
             count = restored.assert_audit_chain_intact()
             require(restored.get_audit_merkle_root() == original.get_audit_merkle_root(), "Audit root mismatch")
+            with SQLiteStateRepository("daily.db") as scheduled:
+                require(scheduled.get_audit_merkle_root() == original.get_audit_merkle_root(), "Daily log mismatch")
         return {"synthetic": True, "external_submissions": 0, "facts": imported["facts_count"],
                 "duplicates": status["duplicates"], "bundle_files": len(manifest["files"]),
                 "ats_passed": True, "simulated_outcome": "INVITED", "interview_feedback": True,
-                "calendar": True, "restored_audit_events": count}
+                "calendar": True, "daily_backup_verified": True, "restored_audit_events": count}
     finally:
         client.close()
         if runtime.inbox is not None:
             runtime.inbox.stop()
+        if runtime.backups is not None:
+            runtime.backups.stop()
         runtime.autopilot.stop()
         server.shutdown()
         server.server_close()

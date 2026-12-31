@@ -2,6 +2,7 @@ import json
 import runpy
 import subprocess
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -183,6 +184,7 @@ def test_runtime_checks_both_clients_and_keeps_local_status_private(tmp_path: Pa
         "/health": {"server": "hh-agent-web", "status": "ok", "version": scope["__version__"],
                     "auth_required": True, "read_only_mcp": True, "mcp_enabled": True},
         "/api/inbox/status": {"state": "watching", "directory": secret},
+        "/api/backup/status": {"state": "disabled"},
         "/api/autopilot/status": {"running": False, "cycle_active": False, "submit_mode": "hitl_review",
                                   "last_error": secret},
         "/api/hh/oauth/status": {"oauth_configured": False, "connected": False, "redirect_uri": secret},
@@ -198,6 +200,14 @@ def test_runtime_checks_both_clients_and_keeps_local_status_private(tmp_path: Pa
     assert report["ok"] and report["codex"]["ok"] and report["antigravity"]["ok"]
     assert report["inbox_watching"] and not report["hh_token_present"]
     assert secret not in json.dumps(report) and config.read_bytes() == original
+    assert not diagnose(8787, "codex", env, require_backup=True)["ok"]
+    data["/api/backup/status"] = {"state": "verified", "verified_day_utc": datetime.now(UTC).date().isoformat(), "path": secret}
+    assert diagnose(8787, "codex", env, require_backup=True)["ok"]
+    data["/api/backup/status"]["verified_day_utc"] = "2020-01-01"
+    assert not diagnose(8787, "codex", env, require_backup=True)["ok"]
+    data["/api/backup/status"] = {"state": "retrying"}
+    assert not diagnose(8787, "all", env)["ok"]
+    data["/api/backup/status"] = {"state": "disabled"}
     config.write_text(json.dumps({"mcpServers": {"hh-agent": {"command": secret}}}), encoding="utf-8")
     monkeypatch.setattr(checker, "check_bridge", lambda *a: pytest.fail("Unexpected client command"))
     report = diagnose(8787, "all", env)

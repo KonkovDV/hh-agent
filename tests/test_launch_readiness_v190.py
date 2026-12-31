@@ -53,7 +53,9 @@ def test_workspace_backup_and_restore_verifies_sha256_merkle_and_blocks_zip_slip
     assert bk_meta["integrity"]["state_event_consistency_ok"] is True
     assert bk_meta["restore_verified"] is True
     assert cli_main(["verify-backup", "--file", str(backup_zip)]) == 0
-    assert json.loads(capsys.readouterr().out) == {
+    checked = json.loads(capsys.readouterr().out)
+    assert datetime.fromisoformat(checked.pop("created_day_utc"))
+    assert checked == {
         "restore_verified": True, "profile_included": True, "audit_events": bk_meta["integrity"]["audit_events"],
     }
 
