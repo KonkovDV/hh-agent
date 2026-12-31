@@ -37,7 +37,7 @@ python -m hh_agent attest-bundle --dir outputs/review_queue --db outputs/hh_agen
 python -m hh_agent purge --db outputs/hh_agent.db --retention-days 14
 ```
 
-Поверх ручных проверок в CI выполняется детерминированный security-fuzzing (`510+` входов для парсеров, JCS/Merkle, MCP framing и HTTP/URL-гвардов, `tests/test_sota_v180_and_fuzz.py`, `C-139`) и проверка `5/5` граничных мутаций безопасности (`scripts/check_mutations.py`).
+Поверх ручных проверок в CI выполняется детерминированный security-fuzzing (`510+` входов для парсеров, JCS/Merkle, MCP framing и HTTP/URL-гвардов, `tests/test_sota_v180_and_fuzz.py`, `C-139`) и проверка `19/19` граничных мутаций безопасности (`scripts/check_mutations.py`).
 
 `PIIRedactor` редактирует ФИО, email, телефон и ссылки до обращения к внешним LLM и до записи в Merkle-лог; `purge_expired_data` поддерживает crypto-shredding ключа `retention_hmac_key` без нарушения хэш-цепочки.
 

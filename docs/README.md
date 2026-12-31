@@ -16,7 +16,8 @@
 
 - [План работ на 12 недель](roadmap.md), [стратегия SOTA 2026–2028 (7 ролей и горизонты v1.8–v2.0)](20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md), [OSINT публикаций hh.ru и Habr 2025–2026 (v1.10)](21_HH_OSINT_2025_2026_PUBLICATIONS_AND_SOTA.md), [оркестрация Gemini 4 и экономия квоты (v1.11)](22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md), [упрощение, 3-уровневый запуск и Express-ускорение (v1.12)](23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md), [Master Fact Ledger, слияние резюме, CAR/STAR-коуч и ATS round-trip (v1.13)](24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md), [Personal Career OS, облачные агенты (Claude Duet, Dots, Muse, Grok Bot) и протокол A2A (2027–2028)](25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md) и [контрольные примеры отбора и тренировки](quality-cases.md).
 - [Устройство приложения](../ARCHITECTURE.md) и [архитектурные решения (ADR-001–ADR-005)](adr/README.md).
-- [Подключение MCP](12_MCP_AGENT_INTEGRATION.md) и [примеры конфигураций](../examples/mcp/).
+- [Подключение MCP](12_MCP_AGENT_INTEGRATION.md), [декларативные Zero-Secret манифесты плагинов](../deploy/plugin-manifests/antigravity-plugin.json) ([Codex](../deploy/plugin-manifests/codex-mcp-manifest.json)) и [примеры конфигураций](../examples/mcp/).
+- [Post-Application Completeness (`v1.16.0`)](26_POST_APPLICATION_COMPLETENESS.md) и [формальная модель угроз Dolev-Yao](threat_model.md).
 - [Реестр проверок](../CLAIMS_REGISTRY.md), [безопасность](../SECURITY.md) и [порядок внесения изменений](../CONTRIBUTING.md).
 - [Сборка и проверка релиза](release.md) и проверка чувствительности тестов к ошибкам.
 - [Оценка рынка и план пилота](market.md) с [перечнем источников](sources.csv).

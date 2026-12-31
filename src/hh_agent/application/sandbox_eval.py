@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
+from typing import Final
 
 from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, FitBucket, Vacancy, utc_now
 from hh_agent.domain.ports import LLMProviderPort
+from hh_agent.safety.jcs_merkle import canonicalize_jcs
 
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
@@ -25,6 +29,8 @@ from .scoring import (
 
 __all__ = [
     "DEFAULT_TECH_TAXONOMY",
+    "HOLDOUT_DATASET_JCS_SHA256",
+    "HOLDOUT_DATASET_SHA256",
     "HOLDOUT_PREREGISTERED_CONFIG",
     "HOLDOUT_PREREGISTERED_PARAMS",
     "OUTCOME_GAIN",
@@ -39,9 +45,11 @@ __all__ = [
     "ThresholdMeasurement",
     "TostEquivalenceResult",
     "compute_batch_mixed_domain_flag",
+    "compute_holdout_jcs_sha256",
     "compute_paired_power_sample_size",
     "compute_tost_equivalence",
     "reorder_allowed",
+    "verify_holdout_bytes",
 ]
 
 OUTCOME_UTILITY: dict[str, float] = {
@@ -93,6 +101,28 @@ class SandboxConfig:
             raise ValueError("dominant_share_threshold must be in (0.0, 1.0]")
         if self.min_active_domains_for_mixed < 2:
             raise ValueError("min_active_domains_for_mixed must be >= 2")
+
+
+HOLDOUT_DATASET_SHA256: Final[str] = "059a4eae95565ad11b99c87570fb3874e0b28a5a4be74876b97e2213857de412"
+HOLDOUT_DATASET_JCS_SHA256: Final[str] = "b52eef44ec2ddb902d33e6a35dbc8a0313314e415a2a1548a278b72457efb429"
+
+
+def verify_holdout_bytes(
+    raw_bytes: bytes,
+    *,
+    expected_sha256: str | None = HOLDOUT_DATASET_SHA256,
+) -> str:
+    """Сверяет канонический LF SHA-256 файла holdout с закреплённым якорем пре-регистрации."""
+    digest = hashlib.sha256(raw_bytes.replace(b"\r\n", b"\n")).hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError(f"HOLDOUT_SHA256_MISMATCH: expected={expected_sha256}, actual={digest}")
+    return digest
+
+
+def compute_holdout_jcs_sha256(raw_bytes: bytes) -> str:
+    """Возвращает канонический RFC 8785 (JCS) SHA-256 JSON-набора holdout."""
+    parsed = json.loads(raw_bytes.decode("utf-8"))
+    return hashlib.sha256(canonicalize_jcs(parsed).encode("utf-8")).hexdigest()
 
 
 HOLDOUT_PREREGISTERED_PARAMS: dict[str, int | float] = {

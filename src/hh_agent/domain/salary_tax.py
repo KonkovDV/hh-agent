@@ -8,8 +8,37 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, date, datetime
 from fractions import Fraction
-from typing import Any
+from typing import Any, Final
+
+MROT_2026_GROSS_RUB: Final[int] = 27_093
+MROT_2027_GROSS_RUB: Final[int] = 28_935
+MROT_2027_EFFECTIVE_DATE: Final[date] = date(2027, 1, 1)
+
+_MROT_SCHEDULE: Final[tuple[tuple[date, int, int], ...]] = (
+    (MROT_2027_EFFECTIVE_DATE, MROT_2027_GROSS_RUB, 2027),
+    (date(2026, 1, 1), MROT_2026_GROSS_RUB, 2026),
+)
+
+
+def mrot_info_for_date(as_of: date | datetime | None = None) -> tuple[int, int]:
+    """Возвращает `(mrot_gross_rub, year)` по дате действия (2026: 27 093 ₽, с 2027-01-01: 28 935 ₽)."""
+    if as_of is None:
+        ref = datetime.now(UTC).date()
+    elif isinstance(as_of, datetime):
+        ref = as_of.date()
+    else:
+        ref = as_of
+    for eff_date, amount, year in _MROT_SCHEDULE:
+        if ref >= eff_date:
+            return amount, year
+    return MROT_2026_GROSS_RUB, 2026
+
+
+def mrot_for_date(as_of: date | datetime | None = None) -> int:
+    """Возвращает действующий федеральный МРОТ (gross RUB) на дату `as_of`."""
+    return mrot_info_for_date(as_of)[0]
 
 DEFAULT_FX_TO_RUB: dict[str, float] = {
     "RUR": 1.0,

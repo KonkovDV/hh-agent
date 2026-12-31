@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -142,13 +143,24 @@ def check_claims_registry_range() -> list[str]:
 
 def check_mcp_tool_count_sync() -> list[str]:
     hits: list[str] = []
-    stale_rx = re.compile(r"\b(?:21|24)\s+(?:read-only\s+)?(?:MCP|инструмент)", re.IGNORECASE)
+    stale_rx = re.compile(
+        r"(?:\b(?:21|24)\s+(?:\S+\s+){0,2}(?:MCP|инструмент|tools?)\b|\bread_only_tools:\s*(?:21|24)\b)",
+        re.IGNORECASE,
+    )
     for rel in (
         "README.md",
         "README.en.md",
         "CITATION.cff",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "docs/12_MCP_AGENT_INTEGRATION.md",
         "docs/adr/ADR-004-read-only-mcp-and-zero-pii-boundaries.md",
         "docs/13_LIVE_OPERATIONS_AND_COMPETITOR_SOTA_2026.md",
+        "docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md",
+        "docs/GLOSSARY.md",
+        "docs/roadmap.md",
+        "site/copy.json",
+        "site/index.html",
         "src/hh_agent/interfaces/mcp_server.py",
     ):
         path = ROOT / rel
@@ -159,6 +171,31 @@ def check_mcp_tool_count_sync() -> list[str]:
             if stale_rx.search(line):
                 hits.append(f"{rel}:{line_no}: устаревшее число MCP-инструментов (ожидается 28)")
     return hits
+
+
+def check_holdout_sha_sync() -> list[str]:
+    """Проверяет криптографическую привязку holdout-набора: файл == sandbox_eval.py == prereg/datasheet."""
+    holdout_path = ROOT / "data" / "fixtures" / "holdout_multidomain.json"
+    if not holdout_path.is_file():
+        return ["data/fixtures/holdout_multidomain.json не найден"]
+    actual_sha = hashlib.sha256(holdout_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    errors: list[str] = []
+    sandbox_py = (ROOT / "src" / "hh_agent" / "application" / "sandbox_eval.py").read_text(encoding="utf-8")
+    m_code = re.search(r'^HOLDOUT_DATASET_SHA256(?:\s*:\s*[^=]+)?\s*=\s*"([0-9a-f]{64})"', sandbox_py, re.MULTILINE)
+    if not m_code:
+        errors.append("src/hh_agent/application/sandbox_eval.py: отсутствует закреплённая константа HOLDOUT_DATASET_SHA256")
+    elif m_code.group(1) != actual_sha:
+        errors.append(
+            f"src/hh_agent/application/sandbox_eval.py: рассинхрон HOLDOUT_DATASET_SHA256 ({m_code.group(1)}) с файлом ({actual_sha})"
+        )
+    for rel in ("docs/preregistration.md", "datasheets/holdout.md"):
+        doc_path = ROOT / rel
+        if not doc_path.is_file():
+            errors.append(f"{rel}: файл не найден для сверки SHA-256 holdout")
+            continue
+        if actual_sha not in doc_path.read_text(encoding="utf-8"):
+            errors.append(f"{rel}: не найден актуальный LF SHA-256 файла holdout ({actual_sha})")
+    return errors
 
 
 def check_evidence_tag_sync(evidence_path: Path, tag: str | None = None) -> list[str]:
@@ -239,11 +276,12 @@ def main(argv: list[str] | None = None) -> int:
     skip_hits = check_no_skipped_tests()
     range_hits = check_claims_registry_range()
     mcp_hits = check_mcp_tool_count_sync()
-    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits, *mcp_hits]
+    holdout_hits = check_holdout_sha_sync()
+    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits, *mcp_hits, *holdout_hits]
     if errors:
         sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in errors) + "\n")
         return 1
-    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, реестр C-01..C-NN актуален, MCP=28, пропущенных тестов=0")
+    print(f"LINT_CLAIMS OK: шаблонов={n_phrases}, версии синхронны, реестр C-01..C-NN актуален, MCP=28, holdout SHA-256 подтверждён, пропущенных тестов=0")
     return 0
 
 

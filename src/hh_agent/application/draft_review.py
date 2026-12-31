@@ -14,13 +14,19 @@ from hh_agent.domain.models import (
     ApplicationDraft,
     ApplicationPolicy,
     ApplicationRecord,
+    ApplicationState,
     CandidateProfile,
     ExecutionMode,
     JudgeReport,
+    ResumeSlot,
     Vacancy,
     Verdict,
 )
 from hh_agent.safety import PalermoVetoGate, verify_application_package
+
+from .local_heuristics import LocalHeuristicLLMProvider
+from .mirror_judge import MirrorHHJudge
+from .scoring import ResumeSlotSelector
 
 
 def draft_rejection_reason(
@@ -188,4 +194,176 @@ def _review(
             {key: ev[key] for key in ("criterion_text", "verdict", "is_mandatory")}
             for ev in report["evaluations"] if ev["verdict"] != "yes"
         ],
+    }
+
+
+def build_screening_gap_report(
+    vacancy: Vacancy,
+    profile: CandidateProfile,
+    *,
+    slot: ResumeSlot | None = None,
+    judge_report: JudgeReport | None = None,
+    policy: ApplicationPolicy | None = None,
+) -> dict[str, Any]:
+    """Read-only отчёт: на какие требования/скрининг-вопросы в профиле нет фактической опоры."""
+    chosen_slot = slot if slot is not None else ResumeSlotSelector().select(vacancy, profile).selected_slot
+    eff_policy = policy if policy is not None else ApplicationPolicy()
+    report = (
+        judge_report
+        if judge_report is not None
+        else MirrorHHJudge(LocalHeuristicLLMProvider(), eff_policy).evaluate(vacancy, chosen_slot, profile)
+    )
+    backed: list[dict[str, Any]] = []
+    partial: list[dict[str, Any]] = []
+    unanswerable: list[dict[str, Any]] = []
+    prompts: list[str] = []
+
+    for ev in report.evaluations:
+        entry = {
+            "criterion_id": ev.criterion_id,
+            "criterion_text": ev.criterion_text,
+            "is_mandatory": ev.is_mandatory,
+            "verdict": ev.verdict.value,
+            "cited_fact_ids": list(ev.cited_fact_ids),
+        }
+        if ev.verdict is Verdict.YES and ev.cited_fact_ids:
+            backed.append(entry)
+        elif ev.verdict is Verdict.PARTIALLY:
+            partial.append(entry)
+        else:
+            unanswerable.append(entry)
+            prompts.append(
+                f"На требование «{ev.criterion_text}» в выбранном резюме нет подтверждающего факта — уточните опыт или откажитесь от автоответа."
+            )
+
+    return {
+        "vacancy_id": vacancy.vacancy_id,
+        "resume_id": chosen_slot.resume_id,
+        "fabricates_answers": False,
+        "total_requirements": len(report.evaluations),
+        "backed_count": len(backed),
+        "partial_count": len(partial),
+        "unanswerable_count": len(unanswerable),
+        "backed": backed,
+        "partial": partial,
+        "unanswerable_no_fact": unanswerable,
+        "unanswerable_prompts": prompts,
+    }
+
+
+def describe_card_funnel_stage(
+    record: ApplicationRecord,
+    *,
+    vacancy: Vacancy | None = None,
+) -> dict[str, Any]:
+    """Единый словарь стадий воронки, нужного действия владельца и точной причины SKIP на карточке."""
+    total_req = 0
+    confirmed = 0
+    missing_criteria: list[str] = []
+    if record.report_json:
+        try:
+            parsed = json.loads(record.report_json)
+            evals = parsed.get("evaluations") if isinstance(parsed, dict) else None
+            if isinstance(evals, list):
+                for ev in evals:
+                    if not isinstance(ev, dict):
+                        continue
+                    total_req += 1
+                    verdict_val = str(ev.get("verdict", "")).lower()
+                    if verdict_val == "yes":
+                        confirmed += 1
+                    else:
+                        crit = str(ev.get("criterion_text") or "").strip()
+                        if crit:
+                            missing_criteria.append(crit)
+        except json.JSONDecodeError:
+            pass
+
+    is_archived = bool(vacancy.archived) if vacancy is not None else False
+    st = record.state
+    if is_archived and st not in {
+        ApplicationState.SUBMITTED,
+        ApplicationState.VIEWED,
+        ApplicationState.CHAT_AI_FOLLOWUP,
+        ApplicationState.INVITED,
+        ApplicationState.REJECTED,
+        ApplicationState.WITHDRAWN,
+    }:
+        stage_code, action_code, action_label = (
+            "closed_outcome",
+            "closed_remove",
+            "Вакансия закрыта — уберите из очереди",
+        )
+    elif st in {ApplicationState.HARD_FILTERED, ApplicationState.TIER1_REJECTED, ApplicationState.JUDGE_REJECTED}:
+        stage_code, action_code, action_label = (
+            "filtered_out",
+            "rejected_by_filter",
+            "Отсеяно фильтрами или нехваткой подтверждённых фактов",
+        )
+    elif st is ApplicationState.DISCOVERED or st is ApplicationState.COOLDOWN_DEFERRED:
+        stage_code, action_code, action_label = (
+            "imported",
+            "none",
+            "Импортировано и ожидает разбора",
+        )
+    elif st is ApplicationState.DRAFTED:
+        stage_code, action_code, action_label = (
+            "awaiting_facts",
+            "needs_resume_facts",
+            "Черновик собран — проверьте подтверждающие факты",
+        )
+    elif st is ApplicationState.AWAITING_APPROVAL:
+        stage_code, action_code, action_label = (
+            "ready_for_approval",
+            "needs_approval",
+            "Нужно одобрение черновика человеком",
+        )
+    elif st is ApplicationState.APPROVED:
+        stage_code, action_code, action_label = (
+            "approved_manual_send",
+            "needs_manual_send",
+            "Одобрено — отправьте вручную на сайте и подтвердите",
+        )
+    elif st is ApplicationState.PAUSED_HUMAN_ACTION:
+        if record.pause_reason in {"NO_CRITERIA", "QUALIFICATION_UNKNOWN"}:
+            stage_code, action_code, action_label = (
+                "awaiting_facts",
+                "needs_resume_facts",
+                "Уточните недостающие факты или критерии",
+            )
+        else:
+            stage_code, action_code, action_label = (
+                "paused_human_action",
+                "needs_human_unpause",
+                "Нужно ручное действие (тест, внешняя форма, CAPTCHA или 403)",
+            )
+    elif st in {ApplicationState.SUBMITTED, ApplicationState.UNCERTAIN}:
+        stage_code, action_code, action_label = (
+            "submitted",
+            "ready_after_apply",
+            "Отправлено — отслеживайте ответ и напоминания",
+        )
+    elif st in {ApplicationState.VIEWED, ApplicationState.CHAT_AI_FOLLOWUP}:
+        stage_code, action_code, action_label = (
+            "employer_active",
+            "ready_after_apply",
+            "Работодатель активен — подготовьтесь к ответу",
+        )
+    else:
+        stage_code, action_code, action_label = (
+            "closed_outcome",
+            "none",
+            "Итог зафиксирован",
+        )
+
+    return {
+        "stage_code": stage_code,
+        "needs_action_code": action_code,
+        "needs_action_label": action_label,
+        "skip_missing_facts": {
+            "total_requirements": total_req,
+            "confirmed_count": confirmed,
+            "missing_count": len(missing_criteria),
+            "missing_criteria": missing_criteria,
+        },
     }

@@ -39,7 +39,7 @@ hh-agent career-os --mode selective_upgrade --current-net-rub 240000
 - **`claude-duet`** (Anthropic Claude Duet): периодический опрос со сравнением состояния (`scheduled_polling_baseline_state_diff`), утренняя сводка `Morning Brief` (`build_agent_morning_brief`, пропускающая неизменившиеся карточки по SHA-256 дайджесту) и привязка нативных HITL-ворот Duet к `MandateAuthority`;
 - **`openai-dots`** (OpenAI Dots): асинхронная Linux-VM с атомарным сбросом `.part` → `.html`/`.md` в `VacancyInbox`, локальным отсевом просроченных `validThrough` без расхода токенов и сжатым триажем `express --compact`;
 - **`meta-muse`** (Meta Muse Secure VM + Sentinel): эскалация в мессенджер строго по исключениям (`PAUSED_HUMAN_ACTION`, `PAUSED_CANDIDATE_ACTION`, `A2A_CONSENT_MANDATE_REQUIRED`, `UNCERTAIN`);
-- **`xai-grok-bot`** (xAI Grok Bot): ролевое разделение 24 read-only инструментов MCP между тремя напарниками (`scout`, `analyst`, `prep_and_audit`) с `Privacy Mode (ZDR)` и авточтением `SKILL.md`.
+- **`xai-grok-bot`** (xAI Grok Bot): ролевое разделение 28 read-only инструментов MCP между тремя напарниками (`scout`, `analyst`, `prep_and_audit`) с `Privacy Mode (ZDR)` и авточтением `SKILL.md`.
 
 ## 3. Делегированные бюджетные мандаты-конверты (`PolicyEnvelopeMandate`)
 
@@ -95,3 +95,21 @@ sequenceDiagram
 **Оставляйте расчёт у себя.** Команда `a2a-handshake` не проводит переговоры и не включает сумму в презентацию. Поле `candidateFloorDisclosed: false` означает лишь, что минимум не записан отдельным полем. По середине и известному потолку его можно оценить. Метка `localOnly` указывает назначение результата. Она не запрещает другому коду его скопировать.
 
 Если передан `A2ASalaryProbeGuard`, нужен непустой идентификатор работодателя. Счётчик хранится в памяти одного экземпляра и учитывает отказы из-за низкого потолка. Он не удостоверяет работодателя и не ограничивает независимые вызовы `a2a-handshake`.
+
+## 7. Единый класс инвариантов `Fail-Closed`
+
+Независимость нотариуса `OFF == ON`, отказ при `mandate_authority=None`, `ENVELOPE_ABSTAIN_UNKNOWN` при трёхзначном `UNKNOWN`, блокировка раскрытия контактов на приблизительном FX-пересчёте и сравнение зарплаты в целых рублях до округления (`179 999 < 180 000`) — это одно и то же свойство: **любой побочный эффект, который невозможно достоверно наблюдать и подтвердить, закрывается отказом, а не округлением или догадкой**.
+
+## 8. Позиция на спектре HITL (3 бюджетных конверта)
+
+Между слепым авто-откликом и полностью пассивным чтением `hh-agent` занимает середину с явным согласием на каждый побочный эффект:
+
+1. **Отправка отклика** — поштучное одобрение (`AWAITING_APPROVAL → APPROVED → confirm-sent`) либо ограниченный по сроку/квоте `PolicyEnvelopeMandate`.
+2. **Раскрытие контактов** — эскроу в `a2a_protocol.py` до `INTERVIEW_INVITE` и одноразового мандата владельца.
+3. **Принятие зарплатного порога** — проверка в целых рублях на руки до округления показа; приватный расчёт Нэша остаётся локально (`localOnly: true`).
+
+## 9. Каденс управления облачными вендорами (Quarterly Bake-Off & 90-Day Sunset)
+
+- **Квартальный bake-off:** раз в квартал прогон на 5 реальных вакансиях с ручным подтверждением для каждого подключённого облачного профиля (`claude-duet`, `openai-dots`, `meta-muse`, `xai-grok-bot`).
+- **Критерии провала вендора:** повторный обход `OFF == ON`/Zero-PII контракта, рост числа `ungrounded_quotes_rejected` выше базового уровня или деградация задержек/квоты на одном и том же наборе.
+- **90-дневный план отключения:** отзыв `PolicyEnvelopeMandate`, перевод задач на `LocalHeuristicLLMProvider` / локальную `Ollama` и ротация `HH_AGENT_MCP_TOKEN` (`mcp-bridge --prefer-env`).

@@ -11,7 +11,22 @@ Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT lic
 - **Job seekers:** checks job requirements against concrete résumé records, flags conflicting dates before replacing a profile, compares offers (including progressive tax net pay), tracks interviews without leaking private notes, and lets you rehearse tough questions beforehand.
 - **People searching under pressure or between jobs:** runs fully offline on Python 3.12+ standard library with zero subscriptions, API keys, or hh.ru API dependency; includes a burnout-safe `calm_pace` regime (`<= 5` vacancies and `<= 45` min/day, blocking sub-minimum-wage and payment-scam listings); asks for clarification instead of showing a misleading `0/10`.
 - **Recruiters and employers:** discourages spray-and-pray spam and generic AI filler, separates personal leadership from team participation, and respects employer-group cooldowns.
-- **Career coaches, local and cloud AI agents (`MCP` / `A2A`):** exposes evidence-linked review cards, 24 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources, bounded `PolicyEnvelopeMandate` envelopes for always-on cloud agent VMs (`Claude Duet`, `OpenAI Dots`, `Meta Muse`, `xAI Grok Bot`), and a 4-phase `Zero-PII` `Agent-to-Agent (A2A)` handshake.
+- **Career coaches, local and cloud AI agents (`MCP` / `A2A`):** exposes evidence-linked review cards, 28 strictly read-only MCP (`2025-11-25`) tools with Zero-PII resources, bounded `PolicyEnvelopeMandate` envelopes for always-on cloud agent VMs (`Claude Duet`, `OpenAI Dots`, `Meta Muse`, `xAI Grok Bot`), and a 4-phase `Zero-PII` `Agent-to-Agent (A2A)` handshake.
+
+## Three deliberate positions
+
+- **Extreme HITL (3 consent envelopes):** by default `hh-agent` never submits applications without explicit confirmation (the dual opt-in guard `enable_real_apply` + `auto_apply_enabled` is off by default); submission, A2A contact release, and whole-ruble salary acceptance each require explicit approval and a cryptographic mandate.
+- **Local-first (`0 bytes` outbound during analysis):** `try.html` enforces CSP `connect-src 'none'`, and the core runs offline with zero accounts, keys, or subscriptions.
+- **Two-stage evidence-grounded funnel:** `filtered_tier1` screens first and promotions require independent verification; every letter claim cites `EvidenceFact` instead of ungrounded keyword stuffing.
+
+## Academic rigor, post-application lifecycle & 2027 readiness
+
+Prepared on the `v1.16.0` branch (ahead of the latest published tag `v1.15.0`):
+
+- **Pre-registered holdout, TOST & blind evaluation (`C-182`–`C-185`, `C-199`, `C-208`, `C-210`):** independent 8-domain holdout (`n=48`) pinned fail-closed by canonical LF SHA-256 (`059a4eae…e412`) and JCS SHA-256 (`b52eef44…b429`) in `eval-sandbox --holdout`, stdlib paired TOST equivalence & power analysis, [`datasheets/holdout.md`](datasheets/holdout.md), [`model_cards/judge.md`](model_cards/judge.md), and `hh-agent blind-eval` (Cohen's κ, `C4` promotion gate, and 3 orthogonal intent axes).
+- **Formal security & regulatory hygiene (`C-202`–`C-204`, `C-211`):** [Dolev-Yao threat model](docs/threat_model.md) for `MandateAuthority` and `PolicyEnvelopeMandate`, exhaustive 16-state FSM BFS (`tests/test_fsm_model_check.py`), `spotlight_untrusted_text()` datamarking, **`19/19`** boundary mutations (`scripts/check_mutations.py`), and effective-date minimum-wage schedule (`mrot_for_date`: `27,093 RUB` in 2026 / `28,935 RUB` from `2027-01-01`).
+- **ESCO-RU ontology, FSRS-6 & Post-Application Completeness (`C-189`–`C-201`):** SHA-256-pinned offline ESCO-RU snapshot (CC BY 4.0, 101/101 taxonomy tokens, LCA metric), deterministic FSRS-6 spaced-repetition scheduler with Merkle root, and 5 post-apply modules ([Chapter 26, RU](docs/26_POST_APPLICATION_COMPLETENESS.md): `story-bank`, `followup`, `reply`, `ghost-jobs`, `offer`, Web UI **«After Apply»** tab, and 28 read-only MCP tools).
+- **Offline ingestion ahead of the `2027-02-08` `hh.ru` API pivot (`C-205`–`C-207`, `C-209`, `C-212`):** local JSON/CSV career-feed importer with zero OAuth or network calls (`hh-agent import-career-feed`), zero-fabrication screening-gap report (`hh-agent screening-gaps`), unified Web UI card stage dictionary, Zero-Secret plugin manifests ([Antigravity](deploy/plugin-manifests/antigravity-plugin.json), [Codex](deploy/plugin-manifests/codex-mcp-manifest.json)), and `sync-live` deprecation advisory in `hh-agent doctor`.
 
 ## Four career lifecycle modes & agentic architecture (2026–2028)
 

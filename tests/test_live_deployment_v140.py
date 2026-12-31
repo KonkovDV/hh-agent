@@ -300,6 +300,6 @@ def test_web_review_items_include_employer_name_and_cli_antigravity_live(
 
 
 def test_mcp_limits_fallback_and_docker_extra_hosts() -> None:
-    assert "Все 28 инструмента" in _LIMITS_FALLBACK_MD
+    assert "Все 28 инструментов" in _LIMITS_FALLBACK_MD
     compose = (ROOT / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
     assert "host.docker.internal:host-gateway" in compose

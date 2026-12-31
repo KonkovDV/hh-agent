@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0",
+  "pluginId": "hh-agent",
+  "name": "hh-agent Career OS (Read-Only MCP)",
+  "command": "hh-agent",
+  "args": [
+    "mcp-bridge",
+    "--url",
+    "http://127.0.0.1:8787/mcp",
+    "--env-file",
+    ".env"
+  ],
+  "capabilities": {
+    "readOnlyTools": 28,
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "zeroPiiResources": 6,
+    "prompts": 4
+  },
+  "secretsStoredInManifest": false,
+  "tokenEnvName": "HH_AGENT_MCP_TOKEN"
+}

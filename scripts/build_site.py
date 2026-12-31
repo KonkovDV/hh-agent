@@ -29,6 +29,7 @@ for source in (SRC, ROOT / "scripts"):
     if str(source) not in sys.path:
         sys.path.insert(0, str(source))
 
+from check_mutations import CASES as MUTATION_CASES  # noqa: E402
 from check_offline import check_examples  # noqa: E402
 
 from hh_agent import __version__  # noqa: E402
@@ -50,7 +51,19 @@ from hh_agent.application.pipeline import ApplicationPipeline  # noqa: E402
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine, StrategySimulator  # noqa: E402
 from hh_agent.application.radar_tools import KanbanTrackerEngine  # noqa: E402
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter  # noqa: E402
-from hh_agent.application.sandbox_eval import SandboxConfig, SandboxEvaluator, SandboxItem  # noqa: E402
+from hh_agent.application.sandbox_eval import (  # noqa: E402
+    HOLDOUT_DATASET_JCS_SHA256,
+    HOLDOUT_DATASET_SHA256,
+    HOLDOUT_PREREGISTERED_CONFIG,
+    HOLDOUT_PREREGISTERED_PARAMS,
+    SandboxConfig,
+    SandboxEvaluator,
+    SandboxItem,
+    compute_holdout_jcs_sha256,
+    compute_paired_power_sample_size,
+    compute_tost_equivalence,
+    verify_holdout_bytes,
+)
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer  # noqa: E402
 from hh_agent.application.search_lab import compare_search  # noqa: E402
 from hh_agent.domain.models import ApplicationPolicy, ExecutionMode  # noqa: E402
@@ -175,6 +188,67 @@ def _sandbox(name: str, profile: Any) -> dict[str, Any]:
         "baseline_ndcg_at_5": round(comparison.baseline.ndcg_at_k, 3),
         "tuned_ndcg_at_5": round(comparison.tuned.ndcg_at_k, 3),
         "token_savings_pct": round(comparison.tuned.token_savings_ratio * 100, 1),
+    }
+
+
+def _holdout_eval(profile: Any) -> dict[str, Any]:
+    path = ROOT / "data" / "fixtures" / "holdout_multidomain.json"
+    raw_bytes = path.read_bytes()
+    dataset_sha256 = verify_holdout_bytes(raw_bytes, expected_sha256=HOLDOUT_DATASET_SHA256)
+    dataset_jcs_sha256 = compute_holdout_jcs_sha256(raw_bytes)
+    if dataset_jcs_sha256 != HOLDOUT_DATASET_JCS_SHA256:
+        raise ValueError("HOLDOUT_JCS_SHA256_MISMATCH")
+    raw = json.loads(raw_bytes.decode("utf-8"))
+    items = [
+        SandboxItem(
+            vacancy=vacancy_from_dict(row["vacancy"]),
+            ground_truth_outcome=row["ground_truth_outcome"],
+            domain=str(row.get("domain", "")),
+            mixed_domain_flag=bool(row.get("mixed_domain_flag", False)),
+        )
+        for row in raw
+    ]
+    evaluator = SandboxEvaluator(llm_factory=LocalHeuristicLLMProvider)
+    filtered_cfg = SandboxConfig(
+        name="filtered_tier1",
+        policy=ApplicationPolicy(min_salary_rub=160_000, min_tier1_score=0.35),
+        use_tier1_gate=True,
+        use_mirror_judge=False,
+        reorder_by_requirements=False,
+    )
+    unguarded_cfg = SandboxConfig(
+        name="tuned_cascade_judge",
+        policy=ApplicationPolicy(min_salary_rub=160_000, min_tier1_score=0.35),
+        use_tier1_gate=True,
+        use_mirror_judge=True,
+        reorder_by_requirements=True,
+        min_criteria_for_reorder=0,
+    )
+    filt = evaluator.evaluate_config(filtered_cfg, items, profile, k=5, now=REF_NOW)
+    ung = evaluator.evaluate_config(unguarded_cfg, items, profile, k=5, now=REF_NOW)
+    sel = evaluator.evaluate_config(HOLDOUT_PREREGISTERED_CONFIG, items, profile, k=5, now=REF_NOW)
+    diffs = [s - f for s, f in zip(sel.per_item_gains, filt.per_item_gains, strict=True)]
+    tost = compute_tost_equivalence(diffs, margin=0.02, alpha=0.05)
+    filt_mean = sum(filt.per_item_gains) / max(1, len(filt.per_item_gains))
+    filt_var = sum((g - filt_mean) ** 2 for g in filt.per_item_gains) / max(1, len(filt.per_item_gains) - 1)
+    power = compute_paired_power_sample_size(max(1e-6, filt_var**0.5), 0.10, alpha=0.05, power=0.80)
+    return {
+        "data_origin": "synthetic_preregistered_holdout",
+        "n": len(items),
+        "k": 5,
+        "dataset_sha256": dataset_sha256,
+        "dataset_jcs_sha256": dataset_jcs_sha256,
+        "sha256_pinned_verified": True,
+        "preregistered_params": dict(HOLDOUT_PREREGISTERED_PARAMS),
+        "filtered_tier1_ndcg_at_5": round(filt.tie_averaged_ndcg, 4),
+        "unguarded_ndcg_at_5": round(ung.tie_averaged_ndcg, 4),
+        "selective_ndcg_at_5": round(sel.tie_averaged_ndcg, 4),
+        "abstained_count": sel.abstained_count,
+        "ranked_count": sel.ranked_count,
+        "abstention_pct": round(sel.abstention_ratio * 100, 1),
+        "batch_mixed_domain": sel.batch_mixed_domain,
+        "tost_equivalence": dataclasses.asdict(tost),
+        "power_analysis": dataclasses.asdict(power),
     }
 
 
@@ -323,6 +397,8 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
 
     sandbox = _sandbox("sandbox_dataset.json", profile)
     multidomain = _sandbox("sandbox_multidomain.json", profile)
+    holdout = _holdout_eval(profile)
+    _write_json(demo_dir / "holdout-eval.json", holdout)
     training = _training_examples()
     _write_json(demo_dir / "training.json", training)
     _write_json(demo_dir / "offers.json", check_examples())
@@ -336,6 +412,7 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     docs_count = len([p for p in (ROOT / "docs").rglob("*.md") if p.name != "README.md"])
     claims_text = (ROOT / "CLAIMS_REGISTRY.md").read_text(encoding="utf-8")
     claims_count = len(CLAIM_ROW_RE.findall(claims_text))
+    mutations_count = len(MUTATION_CASES)
 
     fin_top = fin_report.highest_leverage_actions[0]
     bio_top = bio_report.highest_leverage_actions[0]
@@ -353,8 +430,21 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
         "mcp_tools_count": mcp_tools_count,
         "docs_count": docs_count,
         "claims_count": claims_count,
+        "mutations_count": mutations_count,
         "sandbox": sandbox,
         "multidomain": multidomain,
+        "holdout": {
+            "n": holdout["n"],
+            "dataset_sha256": holdout["dataset_sha256"],
+            "dataset_jcs_sha256": holdout["dataset_jcs_sha256"],
+            "sha256_pinned_verified": holdout["sha256_pinned_verified"],
+            "filtered_tier1_ndcg_at_5": holdout["filtered_tier1_ndcg_at_5"],
+            "unguarded_ndcg_at_5": holdout["unguarded_ndcg_at_5"],
+            "selective_ndcg_at_5": holdout["selective_ndcg_at_5"],
+            "abstention_pct": holdout["abstention_pct"],
+            "tost_equivalent": holdout["tost_equivalence"]["equivalent"],
+            "power_required_n": holdout["power_analysis"]["required_n"],
+        },
         "ats_score_10": ats_pkg.ats_score.total_score_10,
         "kanban_cards": kanban_cards,
         "career_os": {
@@ -394,7 +484,12 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
     replacements = {
         "version": __version__, "repo": REPO_URL, "site": SITE_URL,
         "tests_count": str(tests_count), "mcp_tools_count": str(mcp_tools_count),
-        "claims_count": str(claims_count), "kanban_cards": str(kanban_cards),
+        "claims_count": str(claims_count), "mutations_count": str(mutations_count), "kanban_cards": str(kanban_cards),
+        "holdout_n": str(holdout["n"]),
+        "holdout_filtered": f"{holdout['filtered_tier1_ndcg_at_5']:.3f}",
+        "holdout_unguarded": f"{holdout['unguarded_ndcg_at_5']:.3f}",
+        "holdout_selective": f"{holdout['selective_ndcg_at_5']:.3f}",
+        "holdout_abstention": f"{holdout['abstention_pct']:.0f}%",
         "ats_score_10": f"{ats_pkg.ats_score.total_score_10:.2f}",
         "career_spence_index": f"{spence_val:.2f}",
         "zopa_settlement_net": f"{zopa_net_val:,}".replace(",", " "),

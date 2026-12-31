@@ -2,3 +2,4 @@
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 esco_ru_snapshot.csv text eol=lf
+data/fixtures/holdout_multidomain.json text eol=lf

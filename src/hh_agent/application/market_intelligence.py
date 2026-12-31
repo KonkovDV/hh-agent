@@ -18,7 +18,7 @@ import math
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from hh_agent.domain.models import (
@@ -29,6 +29,7 @@ from hh_agent.domain.models import (
     Vacancy,
     utc_now,
 )
+from hh_agent.domain.salary_tax import MROT_2026_GROSS_RUB, mrot_for_date
 
 from .hh_engine_twin import HH8ReaderDigitalTwin
 from .radar_tools import VacancyRedFlagDetector
@@ -38,7 +39,6 @@ from .skill_graph import (
     score_directed_skill_coverage,
 )
 
-MROT_2026_GROSS_RUB: Final[int] = 27_093
 WIDE_FORK_RATIO: Final[float] = 3.5
 RELOCATION_CITY_CREDIT: Final[float] = 0.70
 MIN_CELL: Final[int] = 5
@@ -123,11 +123,15 @@ def compute_salary_quartiles(
     vacancies: Sequence[Vacancy],
     *,
     candidate_target_rub: int | None = None,
+    as_of: date | datetime | None = None,
 ) -> dict[str, Any]:
     """Считает рыночные квартили net RUB (при `n >= 5`) и выявляет широкие/ниже-МРОТ вилки."""
     midpoints: list[int] = []
     wide_fork_ids: list[str] = []
     below_mrot_ids: list[str] = []
+    pub_dates = [v.published_at for v in vacancies if v.published_at is not None]
+    mrot_ref = as_of if as_of is not None else (max(pub_dates) if pub_dates else None)
+    effective_mrot = mrot_for_date(mrot_ref)
 
     for vac in vacancies:
         sal = vac.salary
@@ -135,8 +139,8 @@ def compute_salary_quartiles(
             continue
         gross_lo = sal.from_amount
         gross_hi = sal.to_amount
-        if (gross_lo is not None and 0 < gross_lo < MROT_2026_GROSS_RUB) or (
-            gross_hi is not None and 0 < gross_hi < MROT_2026_GROSS_RUB
+        if (gross_lo is not None and 0 < gross_lo < effective_mrot) or (
+            gross_hi is not None and 0 < gross_hi < effective_mrot
         ):
             below_mrot_ids.append(vac.vacancy_id)
         if gross_lo and gross_hi and gross_lo > 0 and gross_hi > gross_lo * WIDE_FORK_RATIO:
@@ -154,6 +158,7 @@ def compute_salary_quartiles(
     result: dict[str, Any] = {
         "n": len(midpoints),
         "mrot_2026_gross_rub": MROT_2026_GROSS_RUB,
+        "effective_mrot_gross_rub": effective_mrot,
         "wide_fork_ratio": WIDE_FORK_RATIO,
         "wide_fork_ids": sorted(wide_fork_ids),
         "below_mrot_ids": sorted(below_mrot_ids),
@@ -362,7 +367,7 @@ def score_vacancy_multidim(
     ref_salary = target or market_median_rub
     if net_mid is None:
         d_comp = 2.8
-    elif vacancy.salary and vacancy.salary.from_amount and 0 < vacancy.salary.from_amount < MROT_2026_GROSS_RUB:
+    elif vacancy.salary and vacancy.salary.from_amount and 0 < vacancy.salary.from_amount < mrot_for_date(now or vacancy.published_at):
         d_comp = 1.0
     elif ref_salary and ref_salary > 0:
         ratio = net_mid / ref_salary

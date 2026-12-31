@@ -83,7 +83,7 @@ SERVER_NAME: Final = "hh-agent"
 SERVER_VERSION: Final = __version__
 _LIMITS_FALLBACK_MD: Final = (
     "# Границы hh-agent MCP\n\n"
-    "- Все 28 инструмента работают в режиме чтения и подготовки черновиков (readOnlyHint=true).\n"
+    "- Все 28 инструментов работают в режиме чтения и подготовки черновиков (readOnlyHint=true).\n"
     "- Ресурсы `hh-agent://...` не содержат ФИО, email, телефон и Telegram-хэндлы.\n"
     "- Все выводы опираются на факты профиля CandidateProfile.evidence_facts.\n"
     "- Финальная отправка отклика требует явного подтверждения человека (HITL).\n"

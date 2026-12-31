@@ -76,3 +76,14 @@ id,publisher,title,url,accessed
 75,hhru/api,HeadHunter API — Справочник ошибок (docs/errors.md),https://github.com/hhru/api/blob/master/docs/errors.md,2026-12-29
 76,Talantix,Облачная CRM и ATS-система от hh.ru,https://talantix.ru/,2026-12-29
 77,Хабр,LLM-судья вместо косинусной близости: точность подбора кандидатов с 44 до 66% и четыре провалившихся приёма,https://habr.com/ru/articles/1074382/,2026-12-29
+78,CACM,Datasheets for Datasets (Gebru et al.),https://arxiv.org/abs/1803.09010,2026-12-31
+79,ACM FAT*,Model Cards for Model Reporting (Mitchell et al.),https://arxiv.org/abs/1810.03993,2026-12-31
+80,Social Psychological and Personality Science,Equivalence Tests: A Practical Primer for t Tests (Lakens 2017; Schuirmann 1987 TOST),https://doi.org/10.1177/1948550617697177,2026-12-31
+81,European Commission,ESCO — European Skills Competences Qualifications and Occupations (CC BY 4.0),https://esco.ec.europa.eu/,2026-12-31
+82,IEEE Trans. Inf. Theory,On the Security of Public Key Protocols (Dolev & Yao 1983),https://doi.org/10.1109/TIT.1983.1056650,2026-12-31
+83,Microsoft / arXiv,Defending Against Indirect Prompt Injection Attacks With Spotlighting (Hines et al. 2024),https://arxiv.org/abs/2403.14720,2026-12-31
+84,Open Spaced Repetition,FSRS — Free Spaced Repetition Scheduler (Ye et al.),https://github.com/open-spaced-repetition/fsrs4anki,2026-12-31
+85,OSWorld / arXiv,OSWorld: Benchmarking Multimodal Agents for Open Environments (Xie et al. 2024),https://arxiv.org/abs/2404.07972,2026-12-31
+86,Quarterly Journal of Economics,Job Market Signaling (Spence 1973),https://doi.org/10.2307/1882010,2026-12-31
+87,RFC Editor,RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA),https://www.rfc-editor.org/rfc/rfc8032,2026-12-31
+88,W3C,Data Integrity EdDSA Cryptosuites v1.0 (eddsa-jcs-2022),https://www.w3.org/TR/vc-di-eddsa/,2026-12-31

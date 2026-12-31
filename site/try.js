@@ -533,8 +533,11 @@
         msg: "Указан только потолок «до …» без нижней границы «от» — уточните гарантированный базовый оклад на старте."
       });
     }
-    if (ndfl.grossMonthly > 0 && ndfl.grossMonthly < 27093) {
-      flags.push({ level: "HIGH", msg: "Доход ниже МРОТ 2026 (27 093 ₽, 429-ФЗ)" });
+    const mrotNow = new Date() >= new Date("2027-01-01T00:00:00Z")
+      ? { year: 2027, rub: 28935, label: "28 935 ₽" }
+      : { year: 2026, rub: 27093, label: "27 093 ₽, 429-ФЗ" };
+    if (ndfl.grossMonthly > 0 && ndfl.grossMonthly < mrotNow.rub) {
+      flags.push({ level: "HIGH", msg: "Доход ниже МРОТ " + mrotNow.year + " (" + mrotNow.label + ")" });
     }
     if (aiInflated) {
       flags.push({
