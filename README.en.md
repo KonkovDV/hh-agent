@@ -167,6 +167,6 @@ Profile labels describe where claims came from. The software cannot establish wh
 
 The dashboard hosts 28 read-only MCP tools at `/mcp`. Only connect trusted clients. External language models and Telegram can transmit data outside your computer. Review the [configuration](config/config.example.toml) and [environment variables](.env.example) first.
 
-Releases starting from `v1.7.0` (latest: `v1.18.1`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
+Releases starting from `v1.7.0` (latest: `v1.18.2`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
 
 [Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 Quota Router (RU)](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Launch Architecture v1.12 (RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [Fact Ledger & ATS Round-Trip v1.13 (RU)](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Personal Career OS & A2A 2027 (RU)](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md) · [2027 Readiness (RU)](docs/27_2027_REGULATORY_AND_MARKET_READINESS.md) · [Architecture](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
