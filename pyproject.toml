@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hh-agent"
-version = "1.17.0"
+version = "1.18.0"
 description = "Локальный помощник для поиска работы на hh.ru, проверки резюме и подготовки к собеседованиям"
 readme = "README.md"
 requires-python = ">=3.12"

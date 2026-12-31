@@ -8,15 +8,22 @@ authors:
 license: MIT
 repository-code: "https://github.com/KonkovDV/hh-agent"
 url: "https://konkovdv.github.io/hh-agent/"
-version: "1.17.0"
+version: "1.18.0"
 date-released: "2026-12-31"
 keywords:
   - hh
   - headhunter
+  - career-os
   - ats
   - job-search
   - hitl
   - mcp
+  - a2a-protocol
+  - ed25519
+  - verifiable-credentials
+  - esco
+  - fsrs
+  - zero-pii
   - precision-first
   - digital-twin
   - merkle-tree
@@ -24,13 +31,17 @@ keywords:
   - in-toto
   - fail-closed
 abstract: >-
-  hh-agent is a zero-runtime-dependency Python 3.12+ stdlib HITL Assisted
-  Co-Pilot for hh.ru vacancies. It models the two-sided hh.ru engine (eight
-  resume readers, five-wave Reverse Deep Search, and 10-rubric LLM-judge
-  verification), plans precision-first daily portfolios, performs
-  zero-fabrication ATS resume adaptation, verifies packages with an isolated
-  OFF == ON notary, binds approvals with HMAC-SHA256 mandates and RFC 8785 /
-  6962 Merkle audit logs, runs a local CSRF/CSP-hardened Web Control Center and
-  Telegram HITL bot, and exposes 28 read-only MCP tools (MCP protocol 2025-11-25) over stdio
-  and Streamable HTTP. All benchmark and GitHub Pages metrics come from
-  synthetic fixtures and simulator runs, not live hiring measurements.
+  hh-agent is a zero-runtime-dependency Python 3.12+ stdlib Personal Career OS
+  and HITL co-pilot for hh.ru vacancies and AI agent ecosystems. It includes an
+  8-reader digital twin, precision-first daily portfolio planning,
+  zero-fabrication ATS resume adaptation, an isolated OFF == ON notary,
+  HMAC-SHA256 and PolicyEnvelopeMandate envelopes, RFC 8785 / 6962 Merkle audit
+  logs, RFC 8032 Ed25519 W3C VC 2.0 verification, a Zero-PII 4-phase A2A
+  handshake with local Nash salary calculation, ESCO-RU LCA ontology, FSRS-6
+  interview scheduling, post-application workflows (Story Bank, follow-up,
+  reply watch, ghost-job advisories, offer stage), effective-date MROT-2027
+  checks, EU Pay Transparency and Article 14-style Zero-PII oversight log
+  exports, offline career-feed and credential importers, a CSP/CSRF-hardened
+  Web Control Center, 28 read-only MCP tools (MCP protocol 2025-11-25), and 23
+  isolated boundary mutation tests. All benchmark and GitHub Pages metrics
+  come from synthetic fixtures and simulator runs, not live hiring data.
