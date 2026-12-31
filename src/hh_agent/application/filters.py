@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -9,12 +10,15 @@ from hh_agent.domain.models import ApplicationPolicy, ApplicationState, Candidat
 from hh_agent.domain.salary_tax import whole_net_rub
 from hh_agent.safety.prompt_guard import validate_safe_regex
 
+from .ghost_jobs import detect_repost
+
 
 @dataclass(frozen=True)
 class Tier0Decision:
     passed: bool
     target_state: ApplicationState | None
     reason: str
+    advisory_flags: tuple[str, ...] = ()
 
 
 class Tier0Filter:
@@ -32,6 +36,7 @@ class Tier0Filter:
         profile: CandidateProfile,
         employer_on_cooldown: bool = False,
         now: datetime | None = None,
+        existing_vacancies: Sequence[Vacancy] = (),
     ) -> Tier0Decision:
         _ = now  # оставлено для совместимости интерфейса и будущих временных правил
 
@@ -91,4 +96,17 @@ class Tier0Filter:
                 f"CITY_MISMATCH ({vacancy.area} != {profile.city})",
             )
 
-        return Tier0Decision(True, None, "PASSED_TIER0")
+        ghost = detect_repost(
+            vacancy,
+            existing_vacancies,
+            now=now,
+            stale_days=self.policy.ghost_job_max_age_days,
+        )
+        if ghost.hard_block:
+            return Tier0Decision(
+                False,
+                ApplicationState.HARD_FILTERED,
+                "GHOST_JOB_BLOCKED",
+                advisory_flags=ghost.advisory_flags,
+            )
+        return Tier0Decision(True, None, "PASSED_TIER0", advisory_flags=ghost.advisory_flags)

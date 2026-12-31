@@ -15,7 +15,7 @@ last_updated: "2026-12-29"
 
 ## Решение
 
-1. **Строго read-only MCP.** Все **24 инструмента** (с `v1.2.0`; изначально `21` в `v0.10.0`) в [`mcp_server.py`](../../src/hh_agent/interfaces/mcp_server.py) помечены `annotations.readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`. Ни один MCP-инструмент не отправляет отклики и не меняет внешнее состояние.
+1. **Строго read-only MCP.** Все **28 инструментов** (с `v1.16.0`; `24` в `v1.2.0`–`v1.15.0`, изначально `21` в `v0.10.0`) в [`mcp_server.py`](../../src/hh_agent/interfaces/mcp_server.py) помечены `annotations.readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`. Ни один MCP-инструмент не отправляет отклики и не меняет внешнее состояние.
 2. **Zero-PII ресурсы и A2A.** Все 6 статических ресурсов `hh-agent://...`, шаблон `hh-agent://slots/{resume_id}` и `GET /.well-known/agent.json` не содержат ФИО, email, телефонов или Telegram-хэндлов (`C-50`, `C-18`).
 3. **Защита HTTP/Web-поверхности и `mcp-bridge`.**
    - `mcp_http.py` и `web_dashboard.py` проверяют заголовок `Host` (`421 Misdirected Request` против DNS-rebinding), заголовок `Origin` (`403`), обязательный `Mcp-Session-Id` (`404` при отсутствии/невалидности, `GET /mcp -> 405`, запрет batch-массивов `400`), таймаут чтения `15.0s` и **fail-closed** отказываются запускаться на не-loopback адресах (включая Docker `--host 0.0.0.0`) без Bearer-токена (`C-52`, `C-57`, `C-74`, `C-76`, `C-84`).

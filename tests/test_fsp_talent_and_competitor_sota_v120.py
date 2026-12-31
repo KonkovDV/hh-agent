@@ -400,7 +400,7 @@ def test_v120_mcp_24_tools_and_web_career_os_endpoints(tmp_path: Path) -> None:
     )
     registry = MCPToolRegistry(policy=policy, profile=profile)
     tools = registry.list_tools()
-    assert len(tools) == 24
+    assert len(tools) == 28
     for tool in tools:
         assert tool["annotations"]["readOnlyHint"] is True
 

@@ -59,7 +59,9 @@ from hh_agent.application.employer_osint import (
 from hh_agent.application.express import analyze_vacancy_express
 from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.filters import Tier0Filter
+from hh_agent.application.followup import FollowupCadence
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
+from hh_agent.application.ghost_jobs import detect_repost
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.interview_prep import InterviewPrepEngine
 from hh_agent.application.market_intelligence import (
@@ -68,6 +70,7 @@ from hh_agent.application.market_intelligence import (
     compute_salary_quartiles,
 )
 from hh_agent.application.mirror_judge import MirrorHHJudge
+from hh_agent.application.offer_stage import ContractCompanion, SalaryGapAnalyzer, generate_negotiation_draft
 from hh_agent.application.online_quota import ActionableRecourseEngine, verify_tier1_monotonicity
 from hh_agent.application.pipeline import ApplicationPipeline
 from hh_agent.application.precision_strategy import (
@@ -85,6 +88,7 @@ from hh_agent.application.radar_tools import (
     VacancyRedFlagDetector,
     parse_hh_jobposting_html,
 )
+from hh_agent.application.reply_watch import ReplyClassifier
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.sandbox_eval import (
@@ -99,9 +103,11 @@ from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.search_lab import compare_search
 from hh_agent.application.skill_graph import analyze_career_gap
+from hh_agent.application.story_bank import StoryBank
 from hh_agent.domain.errors import ConfigValidationError, HHAgentError
 from hh_agent.domain.models import (
     ApplicationPolicy,
+    ApplicationRecord,
     ApplicationState,
     BanditArmStats,
     CandidateProfile,
@@ -2297,6 +2303,159 @@ def _cmd_blind_eval_evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_story_bank(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    bank = StoryBank()
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            records = repo.list_applications()
+        bank.extract_from_applications(records, profile, require_verified=not args.allow_self_declared)
+    elif profile.evidence_facts and args.story_action == "list":
+        for fact in profile.evidence_facts:
+            if not args.allow_self_declared and fact.verification_status.value == "self_declared":
+                continue
+            bank.add_story(profile, (fact.fact_id,), require_verified=not args.allow_self_declared)
+
+    if args.story_action == "list":
+        print(json.dumps({"stories": [s.to_dict() for s in bank.stories], "draft_only": True}, ensure_ascii=False, indent=2))
+        return 0
+    if args.story_action == "add":
+        fids = [x.strip() for x in (args.fact_ids or "").split(",") if x.strip()]
+        story = bank.add_story(
+            profile,
+            fids,
+            reflection=str(args.reflection or ""),
+            require_verified=not args.allow_self_declared,
+        )
+        print(json.dumps({"story": story.to_dict(), "draft_only": True}, ensure_ascii=False, indent=2))
+        return 0
+    question = str(args.question or "").strip()
+    if not question:
+        raise ValueError("Укажите вопрос для адаптации истории")
+    if args.fact_ids:
+        fids = [x.strip() for x in args.fact_ids.split(",") if x.strip()]
+        story = bank.add_story(profile, fids, require_verified=not args.allow_self_declared)
+    else:
+        if not bank.stories and profile.evidence_facts:
+            bank.add_story(profile, (profile.evidence_facts[0].fact_id,), require_verified=not args.allow_self_declared)
+        picked = bank.select_stories_for_question(question, n=1)
+        if not picked:
+            raise ValueError("NO_ELIGIBLE_STORIES")
+        story = picked[0]
+    print(json.dumps(bank.adapt_story(story, question, profile), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_followup(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    ref_now = parse_iso_dt(args.now) if args.now else utc_now()
+    with SQLiteStateRepository(args.db) as repo:
+        rec = repo.get_application(args.vacancy_id)
+    if rec is None:
+        raise KeyError(f"Отклик не найден: {args.vacancy_id}")
+    cadence = FollowupCadence()
+    actions = cadence.compute_followup_schedule(rec, now=ref_now, stage_override=args.stage_override)
+    if args.followup_action == "schedule":
+        print(
+            json.dumps(
+                {
+                    "vacancy_id": rec.vacancy_id,
+                    "state": rec.state.value,
+                    "actions": [a.to_dict() for a in actions],
+                    "draft_only": True,
+                    "auto_send": False,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+    if not actions:
+        raise ValueError("NO_FOLLOWUP_ACTION_AVAILABLE")
+    bank = StoryBank()
+    bank.extract_from_applications((rec,), profile, require_verified=False)
+    print(json.dumps(cadence.generate_followup_draft(rec, actions[0], profile, story_bank=bank), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_reply(args: argparse.Namespace) -> int:
+    clf = ReplyClassifier()
+    classification = clf.classify_reply(args.text, days_since_last_contact=args.days_silent)
+    suggestion = None
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            rec = repo.get_application(args.vacancy_id)
+        if rec is not None:
+            suggestion = clf.suggest_tracker_update(rec, classification).to_dict()
+    if suggestion is None:
+        ephemeral = ApplicationRecord(vacancy_id=args.vacancy_id, employer_id="emp_cli", state=ApplicationState.SUBMITTED)
+        suggestion = clf.suggest_tracker_update(ephemeral, classification).to_dict()
+    print(
+        json.dumps(
+            {
+                "classification": classification.to_dict(),
+                "suggestion": suggestion,
+                "auto_applied": False,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_ghost_jobs(args: argparse.Namespace) -> int:
+    ref_now = parse_iso_dt(args.now) if args.now else utc_now()
+    if args.db and Path(args.db).exists():
+        with SQLiteStateRepository(args.db) as repo:
+            vacs = repo.list_vacancies(limit=500)
+    else:
+        vacs = [vacancy_from_dict(v) for v in load_json(args.vacancies)]
+    reports = [
+        detect_repost(vac, vacs, now=ref_now).to_dict()
+        for vac in vacs
+    ]
+    flagged = [r for r in reports if r["advisory_flags"]]
+    print(
+        json.dumps(
+            {
+                "scanned": len(reports),
+                "flagged": len(flagged),
+                "advisory_only": True,
+                "reports": reports,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_offer(args: argparse.Namespace) -> int:
+    if args.offer_action == "read":
+        text = Path(args.file).read_text(encoding="utf-8")
+        companion = ContractCompanion()
+        clauses = companion.read_contract(text)
+        pack = companion.generate_lawyer_questions(clauses)
+        print(json.dumps({"clauses": [c.to_dict() for c in clauses], **pack}, ensure_ascii=False, indent=2))
+        return 0
+    report = SalaryGapAnalyzer().analyze(
+        desired=args.desired,
+        advertised=args.advertised,
+        offered=args.offered,
+        currency=args.currency,
+        gross=bool(args.gross),
+        same_market=not bool(args.different_market),
+        competing_offer=args.competing,
+    )
+    clauses = []
+    if args.contract_file:
+        clauses = ContractCompanion().read_contract(Path(args.contract_file).read_text(encoding="utf-8"))
+    draft = generate_negotiation_draft(report, clauses)
+    print(json.dumps({"gap": report.to_dict(), "negotiation_draft": draft}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hh-agent", description="Подбор вакансий, подготовка резюме и учёт откликов")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -2910,6 +3069,58 @@ def build_parser() -> argparse.ArgumentParser:
     p_be_eval.add_argument("--now", default=FIXTURE_TIME)
     p_be_eval.add_argument("--out")
     p_be_eval.set_defaults(func=_cmd_blind_eval_evaluate)
+
+    p_sb = sub.add_parser("story-bank", help="Накопительный STAR+R банк историй (Zero-Fabrication, draft-only)")
+    p_sb.add_argument("story_action", choices=("list", "add", "adapt"))
+    p_sb.add_argument("question", nargs="?")
+    p_sb.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_sb.add_argument("--db", default=DEFAULT_DEMO_DB_PATH)
+    p_sb.add_argument("--fact-ids", help="Список fact_id через запятую")
+    p_sb.add_argument("--reflection", default="")
+    p_sb.add_argument("--allow-self-declared", action="store_true")
+    p_sb.set_defaults(func=_cmd_story_bank)
+
+    p_fu = sub.add_parser("followup", help="График follow-up (3/7/14 дней) и черновики без отправки")
+    p_fu.add_argument("followup_action", choices=("schedule", "draft"))
+    p_fu.add_argument("--vacancy-id", required=True)
+    p_fu.add_argument("--db", default=DEFAULT_DEMO_DB_PATH)
+    p_fu.add_argument("--profile", default=DEFAULT_PROFILE_PATH)
+    p_fu.add_argument("--stage-override", choices=("OFFER_STAGE",))
+    p_fu.add_argument("--now", default=FIXTURE_TIME)
+    p_fu.set_defaults(func=_cmd_followup)
+
+    p_rep = sub.add_parser("reply", help="Детерминированная классификация ответа работодателя (HITL)")
+    p_rep_sub = p_rep.add_subparsers(dest="reply_action", required=True)
+    p_rep_cls = p_rep_sub.add_parser("classify")
+    p_rep_cls.add_argument("--vacancy-id", required=True)
+    p_rep_cls.add_argument("--text", required=True)
+    p_rep_cls.add_argument("--db", default=DEFAULT_DEMO_DB_PATH)
+    p_rep_cls.add_argument("--days-silent", type=int)
+    p_rep_cls.set_defaults(func=_cmd_reply)
+
+    p_gj = sub.add_parser("ghost-jobs", help="Поиск переопубликаций и зависших вакансий (advisory)")
+    p_gj_sub = p_gj.add_subparsers(dest="ghost_action", required=True)
+    p_gj_scan = p_gj_sub.add_parser("scan")
+    p_gj_scan.add_argument("--db")
+    p_gj_scan.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
+    p_gj_scan.add_argument("--now", default=FIXTURE_TIME)
+    p_gj_scan.set_defaults(func=_cmd_ghost_jobs)
+
+    p_off = sub.add_parser("offer", help="Разбор формулировок договора и расчёт Salary Gap (без юрсовета)")
+    p_off_sub = p_off.add_subparsers(dest="offer_action", required=True)
+    p_off_read = p_off_sub.add_parser("read")
+    p_off_read.add_argument("--file", required=True)
+    p_off_read.set_defaults(func=_cmd_offer)
+    p_off_gap = p_off_sub.add_parser("salary-gap")
+    p_off_gap.add_argument("--desired", type=int, required=True)
+    p_off_gap.add_argument("--offered", type=int, required=True)
+    p_off_gap.add_argument("--advertised", type=int)
+    p_off_gap.add_argument("--competing", type=int)
+    p_off_gap.add_argument("--currency", default="RUR")
+    p_off_gap.add_argument("--gross", action="store_true")
+    p_off_gap.add_argument("--different-market", action="store_true")
+    p_off_gap.add_argument("--contract-file")
+    p_off_gap.set_defaults(func=_cmd_offer)
 
     return parser
 

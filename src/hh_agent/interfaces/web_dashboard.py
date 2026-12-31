@@ -40,7 +40,9 @@ from hh_agent.application.draft_review import approval_revision, batch_reviewer
 from hh_agent.application.express import analyze_vacancy_express
 from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.filters import Tier0Filter
+from hh_agent.application.followup import FollowupCadence
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
+from hh_agent.application.ghost_jobs import detect_repost
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.interview_prep import InterviewPrepEngine, MockInterviewQuestion
 from hh_agent.application.market_intelligence import (
@@ -51,6 +53,7 @@ from hh_agent.application.market_intelligence import (
 )
 from hh_agent.application.mirror_judge import MirrorHHJudge
 from hh_agent.application.nlp_guard import extract_positive_tech_terms
+from hh_agent.application.offer_stage import ContractCompanion, SalaryGapAnalyzer, generate_negotiation_draft
 from hh_agent.application.online_quota import ActionableRecourseEngine
 from hh_agent.application.pipeline import ApplicationPipeline
 from hh_agent.application.precision_strategy import (
@@ -65,11 +68,13 @@ from hh_agent.application.radar_tools import (
     TelegramVacancyParser,
     VacancyRedFlagDetector,
 )
+from hh_agent.application.reply_watch import ReplyClassifier
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.search_lab import compare_search
 from hh_agent.application.search_review import calendar_entry, compare_stages, mark_overlaps, meeting_values
 from hh_agent.application.skill_graph import analyze_career_gap
+from hh_agent.application.story_bank import StoryBank
 from hh_agent.domain.errors import (
     AlreadyRunningError,
     DraftChangedError,
@@ -81,6 +86,7 @@ from hh_agent.domain.errors import (
 )
 from hh_agent.domain.models import (
     ApplicationPolicy,
+    ApplicationRecord,
     ApplicationState,
     CandidateProfile,
     ChatQuestion,
@@ -1407,6 +1413,59 @@ _DASHBOARD_JS: Final = """(() => {
     } finally { btnExpress.disabled = false; }
   });
 
+  const aaOut = document.getElementById("aa-out");
+  const bindClick = (id, fn) => {
+    const node = document.getElementById(id);
+    if (node) node.addEventListener("click", fn);
+  };
+  bindClick("btn-sb-load", async () => {
+    try { aaOut.textContent = JSON.stringify(await apiGet("/api/story-bank"), null, 2); }
+    catch (e) { setStatus(e.message, "err"); }
+  });
+  bindClick("btn-sb-adapt", async () => {
+    try {
+      const q = document.getElementById("aa-story-q").value.trim();
+      aaOut.textContent = JSON.stringify(await apiPost("/api/story-bank/adapt", { question: q }), null, 2);
+    } catch (e) { setStatus(e.message, "err"); }
+  });
+  bindClick("btn-fu-sched", async () => {
+    try {
+      const vid = document.getElementById("aa-vac-id").value.trim();
+      aaOut.textContent = JSON.stringify(await apiPost("/api/followup/schedule", { vacancy_id: vid }), null, 2);
+    } catch (e) { setStatus(e.message, "err"); }
+  });
+  bindClick("btn-fu-draft", async () => {
+    try {
+      const vid = document.getElementById("aa-vac-id").value.trim();
+      aaOut.textContent = JSON.stringify(await apiPost("/api/followup/draft", { vacancy_id: vid }), null, 2);
+    } catch (e) { setStatus(e.message, "err"); }
+  });
+  bindClick("btn-reply-cls", async () => {
+    try {
+      const vid = document.getElementById("aa-vac-id").value.trim();
+      const text = document.getElementById("aa-reply-text").value;
+      aaOut.textContent = JSON.stringify(await apiPost("/api/reply/classify", { vacancy_id: vid, text }), null, 2);
+    } catch (e) { setStatus(e.message, "err"); }
+  });
+  bindClick("btn-gj-scan", async () => {
+    try { aaOut.textContent = JSON.stringify(await apiGet("/api/ghost-jobs/scan"), null, 2); }
+    catch (e) { setStatus(e.message, "err"); }
+  });
+  bindClick("btn-offer-read", async () => {
+    try {
+      const text = document.getElementById("aa-contract-text").value;
+      aaOut.textContent = JSON.stringify(await apiPost("/api/offer/read", { contract_text: text }), null, 2);
+    } catch (e) { setStatus(e.message, "err"); }
+  });
+  bindClick("btn-offer-gap", async () => {
+    try {
+      const desired = Number(document.getElementById("aa-gap-desired").value);
+      const advertised = Number(document.getElementById("aa-gap-adv").value || 0) || null;
+      const offered = Number(document.getElementById("aa-gap-offered").value);
+      aaOut.textContent = JSON.stringify(await apiPost("/api/offer/salary-gap", { desired_net_rub: desired, advertised_amount: advertised, offered_amount: offered }), null, 2);
+    } catch (e) { setStatus(e.message, "err"); }
+  });
+
   refresh();
 })();
 """
@@ -1458,6 +1517,7 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<button type="button" class="tab" data-tab="twin">Резюме</button>'
         '<button type="button" class="tab" data-tab="prep">Собеседование</button>'
         '<button type="button" class="tab" data-tab="meetings">Встречи и сравнение</button>'
+        '<button type="button" class="tab" data-tab="after-apply">After Apply</button>'
         '<button type="button" class="tab" data-tab="profile">Профиль</button>'
         "</nav>"
         '<div class="row"><button type="button" id="refresh-btn">Обновить</button>'
@@ -1593,6 +1653,30 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<pre id="prep-out"></pre></details></section>'
         # Tab 6: Profile, Import & System
         + MEETINGS_HTML +
+        '<section id="panel-after-apply" class="panel"><h2>После отклика (draft-only / HITL)</h2>'
+        '<div class="grid">'
+        '<div class="card"><h3>Story Bank (STAR+R)</h3>'
+        '<label for="aa-story-q">Вопрос для адаптации истории</label>'
+        '<input id="aa-story-q" placeholder="Расскажите о сложном проекте на Python">'
+        '<div class="row"><button type="button" class="primary" id="btn-sb-load">Загрузить истории</button>'
+        '<button type="button" id="btn-sb-adapt">Адаптировать историю</button></div></div>'
+        '<div class="card"><h3>Follow-up и ответы работодателя</h3>'
+        '<label for="aa-vac-id">vacancy_id</label><input id="aa-vac-id" placeholder="id отклика">'
+        '<div class="row"><button type="button" class="primary" id="btn-fu-sched">График follow-up</button>'
+        '<button type="button" id="btn-fu-draft">Черновик follow-up</button>'
+        '<button type="button" id="btn-gj-scan">Проверить repost (advisory)</button></div>'
+        '<label for="aa-reply-text">Вставить ответ работодателя (без автообновления)</label>'
+        '<textarea id="aa-reply-text" placeholder="Вставьте текст письма или сообщения..."></textarea>'
+        '<div class="row"><button type="button" id="btn-reply-cls">Классифицировать ответ</button></div></div>'
+        '<div class="card"><h3>Offer Stage (без юрконсультации)</h3>'
+        '<label for="aa-gap-desired">Желаемо net ₽</label><input id="aa-gap-desired" type="number" value="250000">'
+        '<label for="aa-gap-adv">В объявлении net ₽</label><input id="aa-gap-adv" type="number" value="240000">'
+        '<label for="aa-gap-offered">Предложено net ₽</label><input id="aa-gap-offered" type="number" value="220000">'
+        '<div class="row"><button type="button" class="primary" id="btn-offer-gap">Рассчитать Salary Gap</button></div>'
+        '<label for="aa-contract-text">Текст пунктов договора</label>'
+        '<textarea id="aa-contract-text" placeholder="Вставьте пункты о компенсации, IP, неконкуренции..."></textarea>'
+        '<div class="row"><button type="button" id="btn-offer-read">Разобрать пункты договора</button></div></div>'
+        '</div><pre id="aa-out"></pre></section>'
         '<section id="panel-profile" class="panel"><h2>Профиль и настройки</h2>'
         '<div class="card mb"><h3>Импорт резюме</h3>'
         '<label for="imp-format">Формат</label>'
@@ -2418,6 +2502,38 @@ def _make_handler(
                     {"Cache-Control": "no-store"},
                 )
                 return
+            if path == "/api/story-bank":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    records = repo.list_applications()
+                    prof_snap = runtime.profile
+                bank = StoryBank()
+                bank.extract_from_applications(records, prof_snap, require_verified=False)
+                self._send_json(
+                    200,
+                    {"stories": [s.to_dict() for s in bank.stories], "draft_only": True},
+                    {"Cache-Control": "no-store"},
+                )
+                return
+            if path == "/api/ghost-jobs/scan":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    vacs = repo.list_vacancies(limit=500)
+                now = utc_now()
+                reports = [detect_repost(v, vacs, now=now).to_dict() for v in vacs]
+                self._send_json(
+                    200,
+                    {
+                        "scanned": len(reports),
+                        "flagged": sum(1 for r in reports if r["advisory_flags"]),
+                        "advisory_only": True,
+                        "reports": reports,
+                    },
+                    {"Cache-Control": "no-store"},
+                )
+                return
             if path == "/api/hh/oauth/status":
                 if not self._check_origin() or not self._check_auth():
                     return
@@ -3128,6 +3244,125 @@ def _make_handler(
 
                 if path == "/api/autopilot/stop":
                     self._send_json(200, runtime.autopilot.stop())
+                    return
+
+                if path == "/api/story-bank/adapt":
+                    question = str(body.get("question") or "").strip()
+                    if not question:
+                        raise ValueError("question is required")
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        sb_records = repo.list_applications()
+                        prof_snap = runtime.profile
+                    bank = StoryBank()
+                    bank.extract_from_applications(sb_records, prof_snap, require_verified=False)
+                    raw_ids = body.get("fact_ids")
+                    if isinstance(raw_ids, list) and raw_ids:
+                        story = bank.add_story(
+                            prof_snap,
+                            [str(x) for x in raw_ids if str(x).strip()],
+                            require_verified=bool(body.get("require_verified", False)),
+                        )
+                    else:
+                        if not bank.stories and prof_snap.evidence_facts:
+                            bank.add_story(prof_snap, (prof_snap.evidence_facts[0].fact_id,), require_verified=False)
+                        picked = bank.select_stories_for_question(question, n=1)
+                        if not picked:
+                            raise ValueError("NO_ELIGIBLE_STORIES")
+                        story = picked[0]
+                    self._send_json(200, bank.adapt_story(story, question, prof_snap))
+                    return
+
+                if path == "/api/followup/schedule":
+                    vid = str(body.get("vacancy_id") or "").strip()
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        rec = repo.get_application(vid)
+                    if rec is None:
+                        raise KeyError(vid)
+                    stage_override = str(body["stage_override"]) if body.get("stage_override") else None
+                    actions = FollowupCadence().compute_followup_schedule(rec, stage_override=stage_override)
+                    self._send_json(
+                        200,
+                        {
+                            "vacancy_id": rec.vacancy_id,
+                            "state": rec.state.value,
+                            "actions": [a.to_dict() for a in actions],
+                            "draft_only": True,
+                            "auto_send": False,
+                        },
+                    )
+                    return
+
+                if path == "/api/followup/draft":
+                    vid = str(body.get("vacancy_id") or "").strip()
+                    with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                        rec = repo.get_application(vid)
+                        prof_snap = runtime.profile
+                    if rec is None:
+                        raise KeyError(vid)
+                    stage_override = str(body["stage_override"]) if body.get("stage_override") else None
+                    cadence = FollowupCadence()
+                    actions = cadence.compute_followup_schedule(rec, stage_override=stage_override)
+                    if not actions:
+                        raise ValueError("NO_FOLLOWUP_ACTION_AVAILABLE")
+                    bank = StoryBank()
+                    bank.extract_from_applications((rec,), prof_snap, require_verified=False)
+                    self._send_json(200, cadence.generate_followup_draft(rec, actions[0], prof_snap, story_bank=bank))
+                    return
+
+                if path == "/api/reply/classify":
+                    vid = str(body.get("vacancy_id") or "").strip()
+                    text = str(body.get("text") or "")
+                    days_silent = int(body["days_silent"]) if body.get("days_silent") is not None else None
+                    clf = ReplyClassifier()
+                    classification = clf.classify_reply(text, days_since_last_contact=days_silent)
+                    rec = None
+                    if vid:
+                        with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                            rec = repo.get_application(vid)
+                    if rec is None:
+                        rec = ApplicationRecord(
+                            vacancy_id=vid or "vac_reply",
+                            employer_id="emp_ui",
+                            state=ApplicationState.SUBMITTED,
+                        )
+                    suggestion = clf.suggest_tracker_update(rec, classification)
+                    self._send_json(
+                        200,
+                        {
+                            "classification": classification.to_dict(),
+                            "suggestion": suggestion.to_dict(),
+                            "auto_applied": False,
+                        },
+                    )
+                    return
+
+                if path == "/api/offer/read":
+                    text = str(body.get("contract_text") or "").strip()
+                    if not text:
+                        raise ValueError("contract_text is required")
+                    companion = ContractCompanion()
+                    clauses = companion.read_contract(text)
+                    contract_pack = companion.generate_lawyer_questions(clauses)
+                    self._send_json(200, {"clauses": [c.to_dict() for c in clauses], **contract_pack})
+                    return
+
+                if path == "/api/offer/salary-gap":
+                    gap = SalaryGapAnalyzer().analyze(
+                        desired=body["desired_net_rub"],
+                        advertised=body.get("advertised_amount"),
+                        offered=body["offered_amount"],
+                        currency=str(body.get("currency") or "RUR"),
+                        gross=bool(body.get("gross", False)),
+                        same_market=bool(body.get("same_market", True)),
+                        competing_offer=body.get("competing_amount"),
+                    )
+                    clauses = []
+                    if body.get("contract_text"):
+                        clauses = ContractCompanion().read_contract(str(body["contract_text"]))
+                    self._send_json(
+                        200,
+                        {"gap": gap.to_dict(), "negotiation_draft": generate_negotiation_draft(gap, clauses)},
+                    )
                     return
 
                 if path == "/api/agents/connect":

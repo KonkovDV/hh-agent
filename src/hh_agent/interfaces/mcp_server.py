@@ -1,7 +1,7 @@
 """MCPToolRegistry: JSON-RPC 2.0 MCP-сервер (stdio NDJSON/Content-Length + Streamable HTTP, v1.15.0).
 
 Поддерживает версии спецификации MCP ``2025-11-25``, ``2025-06-18``, ``2025-03-26``, ``2024-11-05``:
-- 24 инструмента с ``annotations.readOnlyHint=True``, строгими ``inputSchema`` и ``structuredContent``;
+- 28 инструментов с ``annotations.readOnlyHint=True``, строгими ``inputSchema`` и ``structuredContent``;
 - 6 статических Zero-PII ресурсов и шаблон ``hh-agent://slots/{resume_id}``;
 - 4 готовых рабочих сценария (``prompts/list``, ``prompts/get``);
 - корректное игнорирование уведомлений (``notifications/initialized``, ``notifications/cancelled``);
@@ -28,6 +28,7 @@ from hh_agent.application.employer_osint import (
     EmployerOSINTEngine,
     detect_tk_rf_risk_signals,
 )
+from hh_agent.application.followup import FollowupCadence
 from hh_agent.application.freshness import UnifiedProfileAuditor
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.interview_prep import InterviewPrepEngine
@@ -37,6 +38,7 @@ from hh_agent.application.market_intelligence import (
     compute_salary_quartiles,
 )
 from hh_agent.application.mirror_judge import MirrorHHJudge
+from hh_agent.application.offer_stage import ContractCompanion, SalaryGapAnalyzer
 from hh_agent.application.online_quota import ActionableRecourseEngine, verify_tier1_monotonicity
 from hh_agent.application.precision_strategy import (
     FunnelDiagnosticsEngine,
@@ -52,7 +54,15 @@ from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter
 from hh_agent.application.rrf_ranker import ReciprocalRankFusionRanker
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
-from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, ChatQuestion
+from hh_agent.application.story_bank import StoryBank
+from hh_agent.domain.models import (
+    ApplicationPolicy,
+    ApplicationRecord,
+    ApplicationState,
+    CandidateProfile,
+    ChatQuestion,
+    parse_iso_dt,
+)
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_policy, vacancy_from_dict
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
@@ -73,7 +83,7 @@ SERVER_NAME: Final = "hh-agent"
 SERVER_VERSION: Final = __version__
 _LIMITS_FALLBACK_MD: Final = (
     "# Границы hh-agent MCP\n\n"
-    "- Все 24 инструмента работают в режиме чтения и подготовки черновиков (readOnlyHint=true).\n"
+    "- Все 28 инструмента работают в режиме чтения и подготовки черновиков (readOnlyHint=true).\n"
     "- Ресурсы `hh-agent://...` не содержат ФИО, email, телефон и Telegram-хэндлы.\n"
     "- Все выводы опираются на факты профиля CandidateProfile.evidence_facts.\n"
     "- Финальная отправка отклика требует явного подтверждения человека (HITL).\n"
@@ -272,6 +282,10 @@ class MCPToolRegistry:
             "analyze_career_gap": self._tool_analyze_career_gap,
             "get_market_pulse_and_quartiles": self._tool_get_market_pulse_and_quartiles,
             "compare_offers_and_scorecard": self._tool_compare_offers_and_scorecard,
+            "adapt_interview_story": self._tool_adapt_interview_story,
+            "plan_followup_schedule": self._tool_plan_followup_schedule,
+            "analyze_contract_clauses": self._tool_analyze_contract_clauses,
+            "compute_salary_gap": self._tool_compute_salary_gap,
         }
 
     def list_tools(self) -> list[dict[str, Any]]:
@@ -511,6 +525,61 @@ class MCPToolRegistry:
                     "required": ["vacancies"],
                 },
             },
+            {
+                "name": "adapt_interview_story",
+                "description": "Адаптирует STAR+R историю из Story Bank строго по fact_ids профиля (Zero-Fabrication, draft-only, Zero-PII).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "question": {"type": "string"},
+                        "fact_ids": {"type": "array", "items": {"type": "string"}},
+                        "reflection": {"type": "string"},
+                        "require_verified": {"type": "boolean"},
+                    },
+                    "required": ["question"],
+                },
+            },
+            {
+                "name": "plan_followup_schedule",
+                "description": "Рассчитывает график follow-up (3/7/14 дней) в режиме draft-only без отправки; блокируется на PAUSED_HUMAN_ACTION.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "vacancy_id": {"type": "string"},
+                        "state": {"type": "string"},
+                        "submitted_at": {"type": "string"},
+                        "updated_at": {"type": "string"},
+                        "stage_override": {"type": "string"},
+                        "now": {"type": "string"},
+                    },
+                },
+            },
+            {
+                "name": "analyze_contract_clauses",
+                "description": "Классифицирует формулировки договора (comp, benefits, IP, non-compete, termination, equity) и формирует вопросы юристу (без юрсовета).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"contract_text": {"type": "string"}},
+                    "required": ["contract_text"],
+                },
+            },
+            {
+                "name": "compute_salary_gap",
+                "description": "Рассчитывает разрыв между желаемым, заявленным и предложенным доходом в целых рублях net без округления.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "desired_net_rub": {"type": "integer", "minimum": 1},
+                        "offered_amount": {"type": "integer", "minimum": 1},
+                        "advertised_amount": {"type": ["integer", "null"]},
+                        "competing_amount": {"type": ["integer", "null"]},
+                        "currency": {"type": "string"},
+                        "gross": {"type": "boolean"},
+                        "same_market": {"type": "boolean"},
+                    },
+                    "required": ["desired_net_rub", "offered_amount"],
+                },
+            },
         ]
         for tool in tools:
             tool["annotations"] = dict(_READ_ONLY_ANNOTATIONS)
@@ -564,7 +633,7 @@ class MCPToolRegistry:
                     },
                     "serverInfo": {"name": "hh-agent", "version": "1.15.0"},
                     "instructions": (
-                        "Read-only & advisory hh-agent MCP server. All 24 tools analyze vacancies, "
+                        "Read-only & advisory hh-agent MCP server. All 28 tools analyze vacancies, "
                         "simulate hh.ru readers, and draft zero-fabrication artifacts without mutating "
                         "hh.ru state or submitting applications. Final submission requires explicit human HITL approval."
                     ),
@@ -1227,6 +1296,90 @@ class MCPToolRegistry:
         vacs = [vacancy_from_dict(v) for v in args.get("vacancies", [])]
         relocation_ready = bool(args.get("relocation_ready", False))
         return compare_offers(vacs, profile, relocation_ready=relocation_ready)
+
+    def _tool_adapt_interview_story(self, args: dict[str, Any]) -> dict[str, Any]:
+        profile = self._require_profile()
+        question = str(args["question"]).strip()
+        if not question:
+            raise ValueError("question is required")
+        raw_ids = args.get("fact_ids")
+        fact_ids = (
+            [str(x) for x in raw_ids if str(x).strip()]
+            if isinstance(raw_ids, list)
+            else []
+        )
+        require_verified = bool(args.get("require_verified", False))
+        bank = StoryBank()
+        if not fact_ids:
+            if not profile.evidence_facts:
+                raise ValueError("NO_EVIDENCE_FACTS")
+            fact_ids = [profile.evidence_facts[0].fact_id]
+        story = bank.add_story(
+            profile,
+            fact_ids,
+            reflection=str(args.get("reflection") or ""),
+            require_verified=require_verified,
+        )
+        return bank.adapt_story(story, question, profile)
+
+    def _tool_plan_followup_schedule(self, args: dict[str, Any]) -> dict[str, Any]:
+        vid = str(args.get("vacancy_id") or "vac_followup").strip()
+        rec: ApplicationRecord | None = None
+        if self.db_path and Path(self.db_path).exists() and args.get("vacancy_id"):
+            with SQLiteStateRepository(self.db_path) as repo:
+                rec = repo.get_application(vid)
+        if rec is None:
+            state = ApplicationState(str(args.get("state") or ApplicationState.SUBMITTED.value))
+            sub_dt = parse_iso_dt(args.get("submitted_at"))
+            upd_dt = parse_iso_dt(args.get("updated_at"))
+            if upd_dt is not None:
+                rec = ApplicationRecord(
+                    vacancy_id=vid,
+                    employer_id="emp_mcp",
+                    state=state,
+                    submitted_at=sub_dt,
+                    updated_at=upd_dt,
+                )
+            else:
+                rec = ApplicationRecord(
+                    vacancy_id=vid,
+                    employer_id="emp_mcp",
+                    state=state,
+                    submitted_at=sub_dt,
+                )
+        ref_now = parse_iso_dt(args.get("now"))
+        stage_override = str(args["stage_override"]) if args.get("stage_override") else None
+        actions = FollowupCadence().compute_followup_schedule(rec, now=ref_now, stage_override=stage_override)
+        return {
+            "vacancy_id": rec.vacancy_id,
+            "state": rec.state.value,
+            "actions": [a.to_dict() for a in actions],
+            "draft_only": True,
+            "auto_send": False,
+        }
+
+    def _tool_analyze_contract_clauses(self, args: dict[str, Any]) -> dict[str, Any]:
+        text = str(args.get("contract_text") or "").strip()
+        if not text:
+            raise ValueError("contract_text is required")
+        companion = ContractCompanion()
+        clauses = companion.read_contract(text)
+        pack = companion.generate_lawyer_questions(clauses)
+        return {"clauses": [c.to_dict() for c in clauses], **pack}
+
+    def _tool_compute_salary_gap(self, args: dict[str, Any]) -> dict[str, Any]:
+        adv_raw = args.get("advertised_amount")
+        comp_raw = args.get("competing_amount")
+        report = SalaryGapAnalyzer().analyze(
+            desired=args["desired_net_rub"],
+            advertised=adv_raw,
+            offered=args["offered_amount"],
+            currency=str(args.get("currency") or "RUR"),
+            gross=bool(args.get("gross", False)),
+            same_market=bool(args.get("same_market", True)),
+            competing_offer=comp_raw,
+        )
+        return report.to_dict()
 
 
 def read_jsonrpc_message(stream: BinaryIO) -> tuple[dict[str, Any], bool] | None:

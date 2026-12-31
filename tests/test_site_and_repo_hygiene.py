@@ -33,7 +33,7 @@ def test_offline_source_archive_examples() -> None:
     assert summary["ranking"][0]["vacancy_id"] == "osint_fintech_fresh"
     assert summary["other_city_office"] == {"default": 1.5, "relocation_ready": 3.8}
     assert summary["relocation_changes_sample"] is False
-    assert summary["read_only_tools"] == 24
+    assert summary["read_only_tools"] == 28
 
 
 def test_version_sync_three_way() -> None:

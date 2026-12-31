@@ -91,9 +91,9 @@ def test_mcp_protocol_negotiation_notifications_and_structured_content() -> None
     )
     assert out.getvalue() == ""
 
-    # 3. Все 24 инструмента имеют readOnlyHint=True и строгие схемы (каждый array имеет items)
+    # 3. Все 28 инструмента имеют readOnlyHint=True и строгие схемы (каждый array имеет items)
     tools = registry.list_tools()
-    assert len(tools) == 24
+    assert len(tools) == 28
     for tool in tools:
         assert tool["annotations"]["readOnlyHint"] is True
         assert tool["annotations"]["destructiveHint"] is False
@@ -243,7 +243,7 @@ def test_mcp_streamable_http_server_e2e_and_a2a_discovery() -> None:
         assert st_h == 200
         health = json.loads(body_h)
         assert health["version"] == hh_agent.__version__
-        assert health["tools_count"] == 24
+        assert health["tools_count"] == 28
         assert health["read_only"] is True
 
         st_a, _, body_a = _http_request(f"{base}/.well-known/agent.json")

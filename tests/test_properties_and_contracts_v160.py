@@ -306,14 +306,14 @@ def test_hh_api_client_403_captcha_429_and_hydration(monkeypatch: pytest.MonkeyP
     assert "<b>API</b>" in vacs[0].description
 
 
-# --- 3. Full MCP 24-tool contract + Zero-PII resources/prompts ---
+# --- 3. Full MCP 28-tool contract + Zero-PII resources/prompts ---
 
 
 def test_mcp_24_tools_full_contract_and_zero_pii() -> None:
     profile = load_candidate_profile(ROOT / "data" / "fixtures" / "candidate_profile.example.json")
     reg = MCPToolRegistry(policy=ApplicationPolicy(), profile=profile)
     tools = reg.list_tools()
-    assert len(tools) == 24
+    assert len(tools) == 28
     for tool in tools:
         ann = tool["annotations"]
         assert ann["readOnlyHint"] is True

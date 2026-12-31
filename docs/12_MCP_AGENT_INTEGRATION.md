@@ -55,7 +55,7 @@ sequenceDiagram
 
 ## 2. Граница безопасности
 
-- Все **24 инструмента** (с `v1.2.0`, изначально `21` в `v0.10.0`) помечены `annotations`: `{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}` — ни один инструмент не отправляет реальные отклики на `hh.ru` и не модифицирует внешнее состояние.
+- Все **28 инструментов** (с `v1.16.0`; `24` в `v1.2.0`–`v1.15.0`, изначально `21` в `v0.10.0`) помечены `annotations`: `{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}` — ни один инструмент не отправляет реальные отклики на `hh.ru` и не модифицирует внешнее состояние.
 - Все поля `"type": "array"` во входных схемах строго содержат `"items"` (`_VACANCY_SCHEMA`), чтобы строгие валидаторы OpenAI, Gemini, Anthropic и Cursor принимали манифест без отказов.
 - Успешные вызовы возвращают одновременно `content[0].text` и `structuredContent`; ошибки выполнения инструмента возвращают `isError: true` (агент может скорректировать аргументы), а неизвестный инструмент — JSON-RPC `-32602`.
 - Ресурсы `hh-agent://...` не содержат ФИО, `email`, телефон и Telegram-хэндлы (`Zero-PII`).
@@ -189,7 +189,7 @@ hh-agent career-os --mode passive_radar --current-net-rub 240000
 hh-agent a2a-handshake --morning-brief
 ```
 
-Облачные агенты используют те же 24 read-only инструмента MCP (разделённые по ролям `scout`, `analyst`, `prep_and_audit`), компактный триаж `hh-agent express --compact` и атомарную очередь `VacancyInbox`, а выпуск одноразовых мандатов одобрения и раскрытие контактов на шаге 4 протокола `a2a-hiring-handshake/2027-v1` контролируются `MandateAuthority` и отпечатком SHA-256 `Master Fact Ledger`.
+Облачные агенты используют те же 28 read-only инструментов MCP (разделённые по ролям `scout`, `analyst`, `prep_and_audit`), компактный триаж `hh-agent express --compact` и атомарную очередь `VacancyInbox`, а выпуск одноразовых мандатов одобрения и раскрытие контактов на шаге 4 протокола `a2a-hiring-handshake/2027-v1` контролируются `MandateAuthority` и отпечатком SHA-256 `Master Fact Ledger`.
 
 ## 7. Тестирование
 
