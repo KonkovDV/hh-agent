@@ -15,15 +15,25 @@ from .backup import verify_workspace_backup
 class DailyBackups:
     """One verified snapshot per UTC day, seven weekday slots in a dedicated directory."""
 
-    def __init__(self, directory: Path, create: Callable[[Path], bool]) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        create: Callable[[Path], bool],
+        *,
+        offhost_hook: Callable[[Path, date], bool] | None = None,
+    ) -> None:
         self.directory = directory / "hh-agent-daily-v1"
         self._create = create
+        self._offhost_hook = offhost_hook
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._worker = threading.Thread(target=self._run, name="hh-daily-backups", daemon=True)
         self._state = "starting"
         self._last_day: date | None = None
         self._stamp: tuple[int, int, int] | None = None
+        self._offhost_state = "disabled" if offhost_hook is None else "pending"
+        self._offhost_day: date | None = None
+        self._offhost_stamp: tuple[int, int, int] | None = None
 
     def start(self) -> None:
         self._worker.start()
@@ -35,6 +45,14 @@ class DailyBackups:
     def status(self) -> dict[str, str | None]:
         with self._lock:
             return {"state": self._state, "verified_day_utc": self._last_day.isoformat() if self._last_day else None}
+
+    def offhost_status(self) -> dict[str, bool | str | None]:
+        with self._lock:
+            return {
+                "enabled": self._offhost_hook is not None,
+                "state": self._offhost_state,
+                "synced_day_utc": self._offhost_day.isoformat() if self._offhost_day else None,
+            }
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -82,3 +100,27 @@ class DailyBackups:
             if state == "verified":
                 self._last_day = day
                 self._stamp = stamp
+            should_sync = (
+                state == "verified"
+                and stamp is not None
+                and self._offhost_hook is not None
+                and (
+                    self._offhost_day != day
+                    or self._offhost_stamp != stamp
+                    or self._offhost_state != "synced"
+                )
+            )
+            hook = self._offhost_hook if should_sync else None
+
+        if hook is not None and stamp is not None:
+            try:
+                synced = bool(hook(target, day))
+            except Exception:
+                synced = False
+            with self._lock:
+                if synced:
+                    self._offhost_state = "synced"
+                    self._offhost_day = day
+                    self._offhost_stamp = stamp
+                else:
+                    self._offhost_state = "retrying"

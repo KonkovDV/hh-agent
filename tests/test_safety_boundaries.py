@@ -5,6 +5,11 @@ from io import BytesIO
 
 import pytest
 
+from hh_agent.application.a2a_protocol import A2ASalaryProbeGuard
+from hh_agent.domain.salary_tax import whole_net_rub
+from hh_agent.infrastructure.backup import export_workspace_backup, restore_workspace_backup
+from hh_agent.infrastructure.daily_backups import DailyBackups
+from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.interfaces import mcp_framing
 from hh_agent.safety.jcs_merkle import JcsError, canonicalize_jcs
 from hh_agent.safety.mandate_outbox import MandateAuthority
@@ -44,3 +49,48 @@ def test_frame_limit_is_inclusive(monkeypatch):
     assert mcp_framing.read_frame(BytesIO(b"Content-Length: 64\r\n\r\n" + body)) == ({}, True)
     with pytest.raises(mcp_framing.FramingError):
         mcp_framing.read_frame(BytesIO(b"Content-Length: 65\r\n\r\n" + body + b" "))
+
+
+def test_daily_backup_verifies_existing_slot_on_restart(tmp_path):
+    today = datetime.now(UTC).date()
+    slot = tmp_path / "hh-agent-daily-v1" / f"day-{today.isoweekday()}.zip"
+    slot.parent.mkdir(parents=True, exist_ok=True)
+    slot.write_bytes(b"corrupted zip contents")
+    calls = 0
+
+    def create(target):
+        nonlocal calls
+        calls += 1
+        return False
+
+    service = DailyBackups(tmp_path, create)
+    service.check_day(today)
+    assert calls == 1
+    assert service.status()["state"] == "waiting_for_workspace"
+
+
+def test_restore_refuses_live_wal_sidecar(tmp_path):
+    src_db = tmp_path / "src.db"
+    backup_zip = tmp_path / "backup.zip"
+    with SQLiteStateRepository(src_db):
+        pass
+    export_workspace_backup(src_db, backup_zip)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / "live.db-wal").write_bytes(b"wal")
+    with pytest.raises(FileExistsError):
+        restore_workspace_backup(backup_zip, dest / "live.db")
+
+
+def test_whole_net_rub_does_not_round_before_comparison():
+    net = whole_net_rub(199_943, "RUR", gross=True)
+    assert net == 173_950
+    assert net < 174_000
+
+
+def test_probe_guard_locks_after_max_failed_probes():
+    guard = A2ASalaryProbeGuard(max_failed_probes=2)
+    guard.record_outcome("emp_x", zopa_exists=False)
+    assert not guard.is_locked("emp_x")
+    guard.record_outcome("emp_x", zopa_exists=False)
+    assert guard.is_locked("emp_x")

@@ -372,6 +372,22 @@ curl --fail --show-error https://hh.your-domain.example/health
 Временные файлы удаляются при завершении. Доступ к hh.ru, действительность OAuth
 и доставку реальных откликов эта команда не проверяет.
 
+## Шифрованная внешняя копия и учения по восстановлению
+
+Ежедневные локальные снимки `DailyBackups` хранятся в томе Docker `hh-agent-backups` (`hh-agent-daily-v1/day-1.zip`..`day-7.zip`). Для проверки восстановления без обращения к рабочей базе запустите:
+
+```bash
+python scripts/restore_drill.py --backup-dir /path/to/backups
+```
+
+Скрипт восстанавливает последний архив в новый временный каталог, сверяет хэш-цепочку, согласованность состояний, корень Меркла и схему профиля и выводит Zero-PII JSON (`touched_live_workspace: false`).
+
+Для шифрования at-rest и опциональной отправки на внешний хост используйте [`deploy/backup-offhost.sh`](../deploy/backup-offhost.sh). Скрипт сначала вызывает `hh-agent verify-backup --file`, проверяет, что ключ или файл получателя находится **вне** рабочего тома и каталога копий, шифрует через `age` (или `openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt`) с правами `600` и создаёт `.sha256`. Сетевая отправка по умолчанию выключена (`OFFHOST_UPLOAD_MODE=none`) и включается только явно (`OFFHOST_UPLOAD_MODE=scp` или `restic`):
+
+```bash
+AGE_RECIPIENT="age1..." bash deploy/backup-offhost.sh --backup-dir /path/to/backups --out-dir /secure/encrypted
+```
+
 ## Если запуск не удался
 
 - **Порт занят.** Уточните, не запущен ли контейнер. Для второго экземпляра выберите другой порт и отдельную базу.
