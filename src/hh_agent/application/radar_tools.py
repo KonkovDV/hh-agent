@@ -17,6 +17,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from html.parser import HTMLParser
 from typing import Any
 
 from hh_agent.domain.models import (
@@ -78,18 +79,106 @@ _NON_MONTHLY = re.compile(
 _OTHER_CURRENCY = re.compile(r"\b(?:kzt|byn|тенге|белорусских рублей)\b|₸")
 
 _CITIES: tuple[str, ...] = ("Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Иннополис", "Нижний Новгород")
-_LD_JSON_SCRIPT_RE = re.compile(
-    r"<script\b[^>]*type\s*=\s*[\"']application/ld\+json[\"'][^>]*>(.*?)</script>",
-    re.IGNORECASE | re.DOTALL,
-)
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
 _HH_VAC_ID_RE = re.compile(r"hh\.(?:ru|kz)/vacancy/(\d{5,12})", re.IGNORECASE)
 _TEST_TASK = re.compile(r"тестов\w*\s+задан|нужно\s+выполнить\s+тест", re.IGNORECASE)
+_REMOTE_FORMAT_RE = re.compile(r"\b(?:удаленн[а-я]*|удаленк[а-я]*|remote|telecommute)\b")
+_HYBRID_FORMAT_RE = re.compile(r"\b(?:гибрид[а-я]*|hybrid)\b")
+_HTML_OPEN_TAG_RE = re.compile(r"<html(?:\s|>|/)")
+
+
+class _HtmlTextStripper(HTMLParser):
+    """Линейный разбор HTML в текст без полиномиального backtracking."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        self.parts.append(" ")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if data:
+            self.parts.append(data)
+
+
+class _JobPostingHtmlParser(HTMLParser):
+    """Извлекает блоки JSON-LD и первый `<title>` за один линейный проход."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._in_ld = False
+        self._in_title = False
+        self._buf: list[str] = []
+        self.ld_blocks: list[str] = []
+        self.title: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t == "script":
+            for k, v in attrs:
+                if k.lower() == "type" and v is not None and v.split(";", 1)[0].strip().lower() == "application/ld+json":
+                    self._in_ld = True
+                    self._buf = []
+                    break
+        elif t == "title" and self.title is None:
+            self._in_title = True
+            self._buf = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_ld or self._in_title:
+            self._buf.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if self._in_ld or self._in_title:
+            self._buf.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if self._in_ld or self._in_title:
+            self._buf.append(f"&#{name};")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "script" and self._in_ld:
+            self.ld_blocks.append("".join(self._buf))
+            self._in_ld = False
+            self._buf = []
+        elif t == "title" and self._in_title:
+            self.title = "".join(self._buf)
+            self._in_title = False
+            self._buf = []
 
 
 def _strip_html_clean(raw: str) -> str:
-    no_tags = _HTML_TAG_RE.sub(" ", raw or "")
-    return " ".join(html.unescape(no_tags).split())
+    parser = _HtmlTextStripper()
+    parser.feed(raw or "")
+    parser.close()
+    return " ".join(html.unescape("".join(parser.parts)).split())
+
+
+def _looks_like_html_document(text: str) -> bool:
+    low = text.lower()
+    return (
+        "<!doctype html" in low
+        or _HTML_OPEN_TAG_RE.search(low) is not None
+        or ("<script" in low and "application/ld+json" in low)
+    )
+
+
+def _detect_work_format(text: str, *, job_location_type: str = "") -> str:
+    if "TELECOMMUTE" in job_location_type.upper():
+        return "remote"
+    norm = text.lower().replace("ё", "е")
+    if _REMOTE_FORMAT_RE.search(norm):
+        return "remote"
+    if _HYBRID_FORMAT_RE.search(norm):
+        return "hybrid"
+    return "office"
 
 
 def _find_job_posting_node(node: Any) -> dict[str, Any] | None:
@@ -167,8 +256,12 @@ def parse_hh_jobposting_html(
     ref_now = parse_iso_dt(now) or utc_now()
     template_trap_present = "вакансия в архиве" in raw_html.lower()
     posting: dict[str, Any] | None = None
-    for match in _LD_JSON_SCRIPT_RE.finditer(raw_html):
-        block = match.group(1).strip()
+    html_parser = _JobPostingHtmlParser()
+    if "<" in raw_html and ">" in raw_html:
+        html_parser.feed(raw_html)
+        html_parser.close()
+    for raw_block in html_parser.ld_blocks:
+        block = raw_block.strip()
         if not block:
             continue
         try:
@@ -183,8 +276,11 @@ def parse_hh_jobposting_html(
     fallback_vid = vid_match.group(1) if vid_match else f"html_{hashlib.sha256(raw_html.encode('utf-8')).hexdigest()[:8]}"
 
     if posting is None:
-        title_m = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.IGNORECASE | re.DOTALL)
-        fallback_title = _strip_html_clean(title_m.group(1))[:120] if title_m else "Закрытая или нераспознанная страница вакансии"
+        fallback_title = (
+            _strip_html_clean(html_parser.title)[:120]
+            if html_parser.title is not None
+            else "Закрытая или нераспознанная страница вакансии"
+        )
         vac_closed = Vacancy(
             vacancy_id=fallback_vid,
             employer_id="emp_html_closed",
@@ -238,12 +334,7 @@ def parse_hh_jobposting_html(
 
     loc_type = str(posting.get("jobLocationType") or "").upper()
     low_all = f"{title} {desc}".lower()
-    if "TELECOMMUTE" in loc_type or any(w in low_all for w in ("удален", "удалён", "remote")):
-        work_format = "remote"
-    elif any(w in low_all for w in ("гибрид", "hybrid")):
-        work_format = "hybrid"
-    else:
-        work_format = "office"
+    work_format = _detect_work_format(low_all, job_location_type=loc_type)
 
     salary = _monthly_salary(posting.get("baseSalary"), low_all)
     valid_raw = posting.get("validThrough")
@@ -377,7 +468,7 @@ class TelegramVacancyParser:
         warnings: list[str] = []
         pub_dt = published_at or utc_now()
 
-        if re.search(r"<(?:!doctype\s+html|html\b|script\b[^>]*application/ld\+json)", text, re.IGNORECASE):
+        if _looks_like_html_document(text):
             ld = parse_hh_jobposting_html(text, now=pub_dt)
             if not ld["is_open"]:
                 warnings.append(f"VACANCY_CLOSED:{ld['status']}")
@@ -411,12 +502,7 @@ class TelegramVacancyParser:
 
         # Формат и город
         low = text.lower()
-        if any(w in low for w in ("удаленк", "удалёнк", "remote", "удаленный", "удалённый")):
-            work_format = "remote"
-        elif any(w in low for w in ("гибрид", "hybrid")):
-            work_format = "hybrid"
-        else:
-            work_format = "office"
+        work_format = _detect_work_format(text)
 
         area = "Москва"
         found_city = False

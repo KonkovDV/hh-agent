@@ -84,6 +84,18 @@ CASES = (
      "elif m_single:",
      "elif False:",
      "test_telegram_parser_extracts_single_rub_salary"),
+    ("application/radar_tools.py",
+     '_REMOTE_FORMAT_RE = re.compile(r"\\b(?:удаленн[а-я]*|удаленк[а-я]*|remote|telecommute)\\b")',
+     '_REMOTE_FORMAT_RE = re.compile(r"\\b(?:удаленк[а-я]*|remote|telecommute)\\b")',
+     "test_work_format_detects_udalenno_without_false_positive_on_deleted"),
+    ("application/radar_tools.py",
+     'v.split(";", 1)[0].strip().lower() == "application/ld+json"',
+     'v.strip().lower() == "application/ld+json"',
+     "test_html_jobposting_parser_handles_ld_json_charset_and_strips_tags"),
+    ("application/offer_stage.py",
+     "if newlines >= 2:",
+     "if newlines >= 3:",
+     "test_contract_splitter_splits_paragraphs_and_sentences_linearly"),
 )
 
 

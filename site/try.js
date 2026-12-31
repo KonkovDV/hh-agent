@@ -131,8 +131,8 @@
 
   const RED_FLAGS = [
     { code: "PAYMENT_FROM_CANDIDATE", level: "HIGH", rx: /(оплат(?:ить|ите)\s+(?:рассмотрение|обучение|стажировку|медосмотр|форму)|предоплата\s+от\s+кандидата|переведите\s+на\s+карту|вступительный\s+взнос)/i, msg: "Запрос оплаты от кандидата — высокий риск мошенничества" },
-    { code: "GREY_SALARY_RISK", level: "HIGH", rx: /(зп\s+в\s+конверт|сер\w+\s+зарплат|неофициальн\w*\s+оформлен|без\s+оформления)/i, msg: "Признак серой зарплаты или неофициального оформления" },
-    { code: "UNPAID_OVERTIME", level: "HIGH", rx: /(переработк\w*|24\/7|ненормирован\w*\s+граф|горящ\w*\s+дедлайн|быть\s+на\s+связи\s+в\s+выходные)/i, msg: "Риск регулярных неоплачиваемых переработок и выгорания" },
+    { code: "GREY_SALARY_RISK", level: "HIGH", rx: /(зп\s+в\s+конверт|сер[а-яё]+\s+зарплат|неофициальн[а-яё]*\s+оформлен|без\s+оформления)/i, msg: "Признак серой зарплаты или неофициального оформления" },
+    { code: "UNPAID_OVERTIME", level: "HIGH", rx: /(переработк[а-яё]*|24\/7|ненормирован[а-яё]*\s+граф|горящ[а-яё]*\s+дедлайн|быть\s+на\s+связи\s+в\s+выходные)/i, msg: "Риск регулярных неоплачиваемых переработок и выгорания" },
     { code: "GHOST_RESERVE", level: "WARN", rx: /(кадровый\s+резерв|в\s+базу\s+резюме|набор\s+в\s+пул)/i, msg: "Похоже на набор в кадровый резерв, а не на открытую позицию" },
     { code: "SALARY_HISTORY_QUESTION", level: "WARN", rx: /(предыдущ[а-яё]*\s+(?:зарплат[а-яё]*|оклад[а-яё]*|доход[а-яё]*)|текущ[а-яё]*\s+(?:зарплат[а-яё]*|оклад[а-яё]*)|справк[а-яё]*\s+2-?ндфл\s+(?:до|для)\s+оффер|salary\s+history|current\s+(?:salary|compensation))/i, msg: "Запрос прошлого оклада / 2-НДФЛ до оффера — ориентируйтесь на бюджет роли (практика Pay Transparency)" }
   ];
@@ -278,15 +278,62 @@
     return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
   }
 
+  function stripHtmlLinear(raw) {
+    const s = String(raw || "");
+    let out = "";
+    let inTag = false;
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s[i];
+      if (ch === "<") {
+        inTag = true;
+        out += " ";
+      } else if (ch === ">" && inTag) {
+        inTag = false;
+        out += " ";
+      } else if (!inTag) {
+        out += ch;
+      }
+    }
+    return out.replace(/\s+/g, " ").trim();
+  }
+
+  function extractLdJsonBlocks(src) {
+    const blocks = [];
+    const low = src.toLowerCase();
+    let pos = 0;
+    while (pos < src.length) {
+      const openIdx = low.indexOf("<script", pos);
+      if (openIdx === -1) break;
+      const tagEnd = low.indexOf(">", openIdx + 7);
+      if (tagEnd === -1) break;
+      const nextChar = low[openIdx + 7];
+      const isScriptTag = nextChar === " " || nextChar === "\t" || nextChar === "\n" || nextChar === "\r" || nextChar === ">";
+      if (!isScriptTag) {
+        pos = tagEnd + 1;
+        continue;
+      }
+      const attrs = low.slice(openIdx + 7, tagEnd);
+      const closeIdx = low.indexOf("</script", tagEnd + 1);
+      if (closeIdx === -1) break;
+      const closeEnd = low.indexOf(">", closeIdx + 8);
+      if (closeEnd === -1) break;
+      if (/type\s*=\s*["']application\/ld\+json(?:;[^"']*)?["']/.test(attrs)) {
+        blocks.push(src.slice(tagEnd + 1, closeIdx));
+      }
+      pos = closeEnd + 1;
+    }
+    return blocks;
+  }
+
   function tryExtractJobPostingHtml(rawInput) {
     const src = String(rawInput || "");
-    if (!/<!doctype\s+html|<html\b|<script[^>]+application\/ld\+json/i.test(src)) return null;
-    const rx = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    const low = src.toLowerCase();
+    const looksHtml = low.includes("<!doctype html") || /<html(?:\s|>|\/)/.test(low) || (low.includes("<script") && low.includes("application/ld+json"));
+    if (!looksHtml) return null;
     let posting = null;
-    let m;
-    while ((m = rx.exec(src)) !== null) {
+    for (const block of extractLdJsonBlocks(src)) {
       try {
-        const obj = JSON.parse(m[1].trim());
+        const obj = JSON.parse(block.trim());
         const stack = Array.isArray(obj) ? obj.slice() : [obj];
         while (stack.length) {
           const cur = stack.shift();
@@ -310,8 +357,8 @@
     const isExpired = deadline !== null && deadline < Date.now();
     const invalid = Number.isNaN(deadline) || Number.isNaN(posted) ||
       (!isExpired && deadline !== null && posted !== null && posted > deadline);
-    const title = String(posting.title || "").replace(/<[^>]+>/g, " ").trim();
-    const desc = String(posting.description || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const title = stripHtmlLinear(posting.title || "");
+    const desc = stripHtmlLinear(posting.description || "");
     let salVal = null;
     let salFrom = null;
     let salTo = null;
@@ -340,10 +387,10 @@
 
   // Deterministic Zero-Fabrication STAR / CAR bullet coach in browser
   const STRONG_ACTION_RX = /(?:разработал|спроектировал|внедрил|запустил|автоматизировал|сократил|ускорил|построил|выстроил|заключил|согласовал|подготовил|реализовал|оптимизировал|пров[её]л|выполнил)/i;
-  const BLURRED_ROLE_RX = /(?:^|\s)(?:участвовал\w*|принимал\w*\s+участие|мы\s+\w+|в\s+составе\s+команды|занималс[яь]|осуществлял\w*|отвечал\w*\s+за)(?:\s|$|[.,;])/i;
+  const BLURRED_ROLE_RX = /(?:^|\s)(?:участвовал[а-яё]*|принимал[а-яё]*\s+участие|мы\s+[а-яёa-z]+|в\s+составе\s+команды|занималс[яь]|осуществлял[а-яё]*|отвечал[а-яё]*\s+за)(?:\s|$|[.,;])/i;
   const GROUNDED_OUTCOME_RX = /(?:\b\d+(?:[.,]\d+)?\s*(?:мс|ms|сек|мин|ч|дн|раз|rps|чел|клиент|заяв|квартал|млн|тыс|₽|руб)|с\s+\d+\s*до\s+\d+|на\s+\d{1,2}(?:[.,]\d+)?%\s*(?:за\s+сч[её]т|благодаря|после))/i;
   const NAKED_PCT_RX = /\b\d{1,3}(?:[.,]\d+)?\s*%/;
-  const METHOD_RX = /(?:за\s+сч[её]т|с\s+помощью|через|используя|на\s+базе|в\s+jira|в\s+power\s*bi|в\s+bitrix24|в\s+amocrm|индекс\w*|кэш\w*|пайплайн\w*)/i;
+  const METHOD_RX = /(?:за\s+сч[её]т|с\s+помощью|через|используя|на\s+базе|в\s+jira|в\s+power\s*bi|в\s+bitrix24|в\s+amocrm|индекс[а-яё]*|кэш[а-яё]*|пайплайн[а-яё]*)/i;
 
   function auditResumeBullets(resumeText) {
     const bullets = String(resumeText || "")
@@ -535,8 +582,15 @@
     for (const rule of RED_FLAGS) {
       if (rule.rx.test(effectiveVacText)) flags.push({ level: rule.level, msg: rule.msg });
     }
-    const ceilingTextHit = /(?:^|\s)до\s+\d{2,3}(?:[\s_]?\d{3})?\s*(?:к|k)?\s*(?:₽|руб|на\s+руки|gross|net)/i.test(effectiveVacText) &&
-      !/(?:^|\s)от\s+\d{2,3}/i.test(effectiveVacText);
+    const payClauses = effectiveVacText
+      .toLowerCase()
+      .split(/[;\n,!?]+|\s+\+\s+|\s+и\s+/);
+    const nonPayClauseRx = /(?:преми[а-яё]*|бонус[а-яё]*|дмс|обучени[а-яё]*|питани[а-яё]*|в\s+год|\/year|за\s+год|годов[а-яё]*|за\s+час|за\s+смену)/i;
+    const baseOrLowerRx = /(?:^|\s)от\s+\d{2,3}|(?:^|[^a-zа-яё0-9_])(?:оклад|зарплат[а-яё]*|з\/п)\s*[:—-]?\s*(?:от\s+)?\d{2,3}|(?:^|\s)\d{2,3}(?:[\s_\u00a0\u202f]?\d{3})?\s*(?:к|k|тыс\.?)?\s*[-–—]\s*\d{2,3}/i;
+    const ceilingClauseRx = /(?:^|\s)до\s+\d{2,3}(?:[\s_\u00a0\u202f]?\d{3})?\s*(?:к|k|тыс\.?)?\s*(?:₽|руб|р\.|rub|rur|на\s+руки|gross|net)/i;
+    const relevantPayClauses = payClauses.filter((c) => !nonPayClauseRx.test(c));
+    const ceilingTextHit = relevantPayClauses.some((c) => ceilingClauseRx.test(c)) &&
+      !relevantPayClauses.some((c) => baseOrLowerRx.test(c));
     if ((htmlParsed && htmlParsed.ceilingOnly) || ceilingTextHit) {
       flags.push({
         level: "WARN",
