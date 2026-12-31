@@ -29,7 +29,7 @@ python -m build --outdir outputs/dist_check
 python scripts/verify_dist.py outputs/dist_check
 ```
 
-[Проверка мутаций](../scripts/check_mutations.py) сначала запускает [граничные тесты](../tests/test_safety_boundaries.py) без изменений. Затем во временной копии пакета по одному меняет двадцать пять правил (исходные пять, четыре проверки бэкапов/рублей/зонд-защиты, шесть инвариантов post-application: `StoryBank`, `FollowupCadence`, `ReplyClassifier`, `ghost_jobs`, `SalaryGapAnalyzer`, `ContractCompanion`, проверку SHA-256 снимка ESCO-RU, нейтрализацию разделителей в `spotlight_untrusted_text`, fail-closed пин holdout SHA-256, границу календарного МРОТ-2027, запрет `self_declared` в `credentials_import.py`, включительную границу `2027-02-08` в `hh_api_access_advisory`, allowlist метаданных `build_human_oversight_log`, порог `min_cell` в `compute_sector_arbitrage`, защиту hex-ID от ложной маскировки телефона в `pii.py` и разбор одиночной рублёвой суммы в `TelegramVacancyParser`). Для каждого изменения должен упасть предусмотренный тест с ошибкой утверждения. Ошибка импорта, пропуск, таймаут или потеря места замены останавливают проверку. Это фиксированный набор дефектов. Доля в нём не характеризует все возможные мутации программы.
+[Проверка мутаций](../scripts/check_mutations.py) сначала запускает [граничные тесты](../tests/test_safety_boundaries.py) без изменений. Затем во временной копии пакета по одному меняет двадцать восемь правил (исходные пять, четыре проверки бэкапов/рублей/зонд-защиты, шесть инвариантов post-application: `StoryBank`, `FollowupCadence`, `ReplyClassifier`, `ghost_jobs`, `SalaryGapAnalyzer`, `ContractCompanion`, проверку SHA-256 снимка ESCO-RU, нейтрализацию разделителей в `spotlight_untrusted_text`, fail-closed пин holdout SHA-256, границу календарного МРОТ-2027, запрет `self_declared` в `credentials_import.py`, включительную границу `2027-02-08` в `hh_api_access_advisory`, allowlist метаданных `build_human_oversight_log`, порог `min_cell` в `compute_sector_arbitrage`, защиту hex-ID от ложной маскировки телефона в `pii.py`, разбор одиночной рублёвой суммы и `_detect_work_format` в `TelegramVacancyParser`, разбор `application/ld+json; charset=...` в `parse_hh_jobposting_html` и разбиение абзацев `_split_contract_blocks` в `offer_stage.py`). Для каждого изменения должен упасть предусмотренный тест с ошибкой утверждения. Ошибка импорта, пропуск, таймаут или потеря места замены останавливают проверку. Это фиксированный набор дефектов. Доля в нём не характеризует все возможные мутации программы.
 
 [Проверка архивов](../scripts/verify_dist.py) сверяет имена и состав wheel и sdist, наличие типизации и таксономии. Скрипт создаёт `SHA256SUMS.txt` или сравнивает с существующим файлом. Для проверки скачанных файлов положите оба архива и исходный манифест в один каталог и запустите скрипт из исходников соответствующего тега с параметром `--tag`. Совпадение хешей удостоверяет соответствие манифесту. Происхождение проверяется отдельно.
 
@@ -43,13 +43,13 @@ python scripts/verify_dist.py outputs/dist_check
 
 ### Чек-лист настроек репозитория (выполняет владелец)
 
-Эти пункты требуют прав администратора GitHub и **не изменяются автоматически** из workflow (на 2026-12-31 **не включены** — выполняются владельцем):
+Эти пункты требуют прав администратора GitHub и **не изменяются автоматически** из workflow (актуальный статус проверен через GitHub API на `2026-12-31`):
 
-- [ ] **Immutable Releases:** в `Settings → General → Releases` включить неизменяемые релизы (защита опубликованных `.whl`/`.tar.gz`/`SHA256SUMS.txt` от перезаписи):
+- [x] **Immutable Releases (включено 2026-12-31, `enabled=true`):** в `Settings → General → Releases` включены неизменяемые релизы (защита опубликованных `.whl`/`.tar.gz`/`SHA256SUMS.txt` от перезаписи):
   ```bash
   gh api -X PUT repos/KonkovDV/hh-agent/immutable-releases
   ```
-- [ ] **Tag Protection Ruleset (`refs/tags/v*`):** в `Settings → Rules → Rulesets` создать правило для `refs/tags/v*` с запретом удаления и перезаписи (force-push):
+- [x] **Tag Protection Ruleset (`protect-release-tags`, id `30977553`, активно с 2026-12-31):** правило для `refs/tags/v*` с запретом удаления и перезаписи (force-push):
   ```bash
   gh api -X POST repos/KonkovDV/hh-agent/rulesets --input - <<'JSON'
   {
@@ -61,12 +61,13 @@ python scripts/verify_dist.py outputs/dist_check
   }
   JSON
   ```
+- [x] **Branch Protection Ruleset (`protect-main`, id `30977554`, активно с 2026-12-31) + автоматизация репозитория:** для `main` включены запрет удаления и force-push, обязательный PR и 4 проверки CI (`lint-and-typecheck`, `test (3.12)`, `test (3.13)`, `cli-and-site-smoke`); включены `allow_auto_merge=true`, `delete_branch_on_merge=true`, Dependabot vulnerability alerts и automated security fixes.
 - [ ] **Подпись тегов (`git tag -s` через SSH/GPG или `gitsign`):** добавить публичный ключ (например `~/.ssh/id_ed25519.pub`) в `GitHub → Settings → SSH and GPG keys` с типом **Signing Key**, настроить локальный git и проверять каждый релизный тег до отправки:
   ```bash
   git config gpg.format ssh
   git config user.signingkey ~/.ssh/id_ed25519.pub
-  git tag -s v1.16.0 -m "hh-agent v1.16.0"
-  git verify-tag v1.16.0
+  git tag -s v1.18.4 -m "hh-agent v1.18.4"
+  git verify-tag v1.18.4
   ```
 - [ ] **Жёсткая проверка подписи в `release.yml` (fail-closed):** включить переменную репозитория **после** настройки подписи тегов выше (без неё проверка в `release.yml` остаётся в информационном режиме):
   ```bash
