@@ -11,7 +11,12 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED = {"hh_agent/py.typed", "hh_agent/data/tech_taxonomy.json", "hh_agent/__init__.py"}
+REQUIRED = {
+    "hh_agent/py.typed",
+    "hh_agent/data/tech_taxonomy.json",
+    "hh_agent/data/esco_ru_snapshot.csv",
+    "hh_agent/__init__.py",
+}
 
 
 def check_names(names: list[str], prefix: str) -> None:

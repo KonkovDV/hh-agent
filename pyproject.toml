@@ -41,7 +41,7 @@ hh-agent-web = "hh_agent.interfaces.web_dashboard:main_cli"
 where = ["src"]
 
 [tool.setuptools.package-data]
-hh_agent = ["py.typed", "data/*.json"]
+hh_agent = ["py.typed", "data/*.json", "data/*.csv"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

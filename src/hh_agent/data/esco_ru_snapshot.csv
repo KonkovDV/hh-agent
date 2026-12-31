@@ -1,0 +1,130 @@
+uri,preferred_label_ru,preferred_label_en,isco_group,parent_uri,depth,taxonomy_tokens
+http://data.europa.eu/esco/skill/root,Цифровые и инженерные навыки (корень ESCO-RU),Digital and Engineering Skills (ESCO-RU Root),25,,0,
+http://data.europa.eu/esco/skill/domain/backend,Разработка программного обеспечения и API,Software and API Development,2512,http://data.europa.eu/esco/skill/root,1,
+http://data.europa.eu/esco/skill/domain/robotics_embedded,Робототехника и встраиваемые системы,Robotics and Embedded Systems,2152,http://data.europa.eu/esco/skill/root,1,
+http://data.europa.eu/esco/skill/domain/data_ml,Анализ данных и машинное обучение,Data Science and Machine Learning,2511,http://data.europa.eu/esco/skill/root,1,
+http://data.europa.eu/esco/skill/domain/devops_sre,Эксплуатация инфраструктуры и DevOps,Infrastructure Operations and DevOps,2522,http://data.europa.eu/esco/skill/root,1,
+http://data.europa.eu/esco/skill/domain/qa,Тестирование и обеспечение качества ПО,Software Testing and Quality Assurance,2519,http://data.europa.eu/esco/skill/root,1,
+http://data.europa.eu/esco/skill/domain/bioinformatics,Биоинформатика и вычислительная биология,Bioinformatics and Computational Biology,2131,http://data.europa.eu/esco/skill/root,1,
+http://data.europa.eu/esco/skill/domain/product_erp,Проектное управление и бизнес-моделирование,Project Management and Business Modelling,2511,http://data.europa.eu/esco/skill/root,1,
+http://data.europa.eu/esco/skill/sub/be_languages,Языки программирования backend/frontend,Programming languages,2512,http://data.europa.eu/esco/skill/domain/backend,2,
+http://data.europa.eu/esco/skill/sub/be_frameworks,Веб- и прикладные фреймворки,Web and application frameworks,2512,http://data.europa.eu/esco/skill/domain/backend,2,
+http://data.europa.eu/esco/skill/sub/be_data_stores,Базы данных и кэши,Databases and caches,2521,http://data.europa.eu/esco/skill/domain/backend,2,
+http://data.europa.eu/esco/skill/sub/be_messaging_api,Брокеры сообщений и протоколы API,Message brokers and API protocols,2512,http://data.europa.eu/esco/skill/domain/backend,2,
+http://data.europa.eu/esco/skill/sub/be_frontend_erp,Frontend-стек и корпоративные платформы,Frontend stack and ERP platforms,2513,http://data.europa.eu/esco/skill/domain/backend,2,
+http://data.europa.eu/esco/skill/sub/rob_middleware,Фреймворки робототехники и симуляции,Robotics middleware and simulation,2144,http://data.europa.eu/esco/skill/domain/robotics_embedded,2,
+http://data.europa.eu/esco/skill/sub/rob_perception,"Восприятие, навигация и компьютерное зрение","Perception, navigation and computer vision",2144,http://data.europa.eu/esco/skill/domain/robotics_embedded,2,
+http://data.europa.eu/esco/skill/sub/rob_mcu_bus,"Микроконтроллеры, ОСРВ и промышленные шины","Microcontrollers, RTOS and industrial buses",2152,http://data.europa.eu/esco/skill/domain/robotics_embedded,2,
+http://data.europa.eu/esco/skill/sub/ml_frameworks,Фреймворки машинного обучения,Machine learning frameworks,2511,http://data.europa.eu/esco/skill/domain/data_ml,2,
+http://data.europa.eu/esco/skill/sub/ml_scientific,Научные и аналитические библиотеки,Scientific and analytical libraries,2511,http://data.europa.eu/esco/skill/domain/data_ml,2,
+http://data.europa.eu/esco/skill/sub/ml_pipelines,Инженерия данных и MLOps,Data engineering and MLOps,2521,http://data.europa.eu/esco/skill/domain/data_ml,2,
+http://data.europa.eu/esco/skill/sub/ops_containers,Контейнеризация и оркестрация,Containers and orchestration,2522,http://data.europa.eu/esco/skill/domain/devops_sre,2,
+http://data.europa.eu/esco/skill/sub/ops_iac_os,"IaC, ОС и автоматизация","IaC, OS and automation",2522,http://data.europa.eu/esco/skill/domain/devops_sre,2,
+http://data.europa.eu/esco/skill/sub/ops_cicd_obs,"CI/CD, наблюдаемость и сети","CI/CD, observability and networking",2522,http://data.europa.eu/esco/skill/domain/devops_sre,2,
+http://data.europa.eu/esco/skill/sub/qa_auto,Автоматизация тестирования и отчётность,Test automation and reporting,2519,http://data.europa.eu/esco/skill/domain/qa,2,
+http://data.europa.eu/esco/skill/sub/qa_load,Нагрузочное и API-тестирование,Load and API testing,2519,http://data.europa.eu/esco/skill/domain/qa,2,
+http://data.europa.eu/esco/skill/sub/bio_pipelines,Геномные пайплайны и HPC-кластеры,Genomic pipelines and HPC clusters,2131,http://data.europa.eu/esco/skill/domain/bioinformatics,2,
+http://data.europa.eu/esco/skill/sub/bio_tools,Инструменты обработки NGS-данных,NGS data processing tools,2131,http://data.europa.eu/esco/skill/domain/bioinformatics,2,
+http://data.europa.eu/esco/skill/sub/prod_tracking,Трекеры задач и базы знаний,Issue trackers and knowledge bases,2511,http://data.europa.eu/esco/skill/domain/product_erp,2,
+http://data.europa.eu/esco/skill/sub/prod_modeling,Нотации моделирования процессов и систем,Process and system modelling notations,2511,http://data.europa.eu/esco/skill/domain/product_erp,2,
+http://data.europa.eu/esco/skill/skill/python,Python,Python,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,python
+http://data.europa.eu/esco/skill/skill/go,Go (Golang),Go,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,go
+http://data.europa.eu/esco/skill/skill/rust,Rust,Rust,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,rust
+http://data.europa.eu/esco/skill/skill/java,Java,Java,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,java
+http://data.europa.eu/esco/skill/skill/kotlin,Kotlin,Kotlin,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,kotlin
+http://data.europa.eu/esco/skill/skill/php,PHP,PHP,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,php
+http://data.europa.eu/esco/skill/skill/cpp,C++,C++,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,c++
+http://data.europa.eu/esco/skill/skill/csharp,C#,C#,2512,http://data.europa.eu/esco/skill/sub/be_languages,3,c#
+http://data.europa.eu/esco/skill/skill/javascript,JavaScript,JavaScript,2513,http://data.europa.eu/esco/skill/sub/be_languages,3,javascript
+http://data.europa.eu/esco/skill/skill/typescript,TypeScript,TypeScript,2513,http://data.europa.eu/esco/skill/sub/be_languages,3,typescript
+http://data.europa.eu/esco/skill/skill/fastapi,FastAPI,FastAPI,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,fastapi
+http://data.europa.eu/esco/skill/skill/django,Django,Django,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,django
+http://data.europa.eu/esco/skill/skill/flask,Flask,Flask,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,flask
+http://data.europa.eu/esco/skill/skill/asyncio,Асинхронное программирование (asyncio),asyncio,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,asyncio
+http://data.europa.eu/esco/skill/skill/pydantic,Pydantic,Pydantic,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,pydantic
+http://data.europa.eu/esco/skill/skill/sqlalchemy,SQLAlchemy,SQLAlchemy,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,sqlalchemy
+http://data.europa.eu/esco/skill/skill/alembic,Alembic,Alembic,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,alembic
+http://data.europa.eu/esco/skill/skill/celery,Celery,Celery,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,celery
+http://data.europa.eu/esco/skill/skill/spring,Spring,Spring,2512,http://data.europa.eu/esco/skill/sub/be_frameworks,3,spring
+http://data.europa.eu/esco/skill/skill/sql,SQL,SQL,2521,http://data.europa.eu/esco/skill/sub/be_data_stores,3,sql
+http://data.europa.eu/esco/skill/skill/postgresql,PostgreSQL,PostgreSQL,2521,http://data.europa.eu/esco/skill/sub/be_data_stores,3,postgresql
+http://data.europa.eu/esco/skill/skill/mysql,MySQL,MySQL,2521,http://data.europa.eu/esco/skill/sub/be_data_stores,3,mysql
+http://data.europa.eu/esco/skill/skill/oracle,Oracle DB,Oracle Database,2521,http://data.europa.eu/esco/skill/sub/be_data_stores,3,oracle
+http://data.europa.eu/esco/skill/skill/redis,Redis,Redis,2521,http://data.europa.eu/esco/skill/sub/be_data_stores,3,redis
+http://data.europa.eu/esco/skill/skill/clickhouse,ClickHouse,ClickHouse,2521,http://data.europa.eu/esco/skill/sub/be_data_stores,3,clickhouse
+http://data.europa.eu/esco/skill/skill/kafka,Apache Kafka,Apache Kafka,2512,http://data.europa.eu/esco/skill/sub/be_messaging_api,3,kafka
+http://data.europa.eu/esco/skill/skill/rabbitmq,RabbitMQ,RabbitMQ,2512,http://data.europa.eu/esco/skill/sub/be_messaging_api,3,rabbitmq
+http://data.europa.eu/esco/skill/skill/graphql,GraphQL,GraphQL,2512,http://data.europa.eu/esco/skill/sub/be_messaging_api,3,graphql
+http://data.europa.eu/esco/skill/skill/grpc,gRPC,gRPC,2512,http://data.europa.eu/esco/skill/sub/be_messaging_api,3,grpc
+http://data.europa.eu/esco/skill/skill/rest,REST API,REST API,2512,http://data.europa.eu/esco/skill/sub/be_messaging_api,3,rest
+http://data.europa.eu/esco/skill/skill/react,React,React,2513,http://data.europa.eu/esco/skill/sub/be_frontend_erp,3,react
+http://data.europa.eu/esco/skill/skill/vuejs,Vue.js,Vue.js,2513,http://data.europa.eu/esco/skill/sub/be_frontend_erp,3,vue.js
+http://data.europa.eu/esco/skill/skill/nodejs,Node.js,Node.js,2513,http://data.europa.eu/esco/skill/sub/be_frontend_erp,3,node.js
+http://data.europa.eu/esco/skill/skill/nextjs,Next.js,Next.js,2513,http://data.europa.eu/esco/skill/sub/be_frontend_erp,3,next.js
+http://data.europa.eu/esco/skill/skill/bitrix,1С-Битрикс,Bitrix,2513,http://data.europa.eu/esco/skill/sub/be_frontend_erp,3,bitrix
+http://data.europa.eu/esco/skill/skill/1c,1С:Предприятие,1C:Enterprise,2512,http://data.europa.eu/esco/skill/sub/be_frontend_erp,3,1c
+http://data.europa.eu/esco/skill/skill/ros,ROS,ROS,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,ros
+http://data.europa.eu/esco/skill/skill/ros2,ROS 2,ROS 2,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,ros2
+http://data.europa.eu/esco/skill/skill/moveit,MoveIt,MoveIt,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,moveit
+http://data.europa.eu/esco/skill/skill/urdf,URDF,URDF,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,urdf
+http://data.europa.eu/esco/skill/skill/gazebo,Gazebo,Gazebo,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,gazebo
+http://data.europa.eu/esco/skill/skill/cmake,CMake,CMake,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,cmake
+http://data.europa.eu/esco/skill/skill/matlab,MATLAB,MATLAB,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,matlab
+http://data.europa.eu/esco/skill/skill/simulink,Simulink,Simulink,2144,http://data.europa.eu/esco/skill/sub/rob_middleware,3,simulink
+http://data.europa.eu/esco/skill/skill/slam,SLAM,SLAM,2144,http://data.europa.eu/esco/skill/sub/rob_perception,3,slam
+http://data.europa.eu/esco/skill/skill/lidar,Лидарные датчики (LiDAR),LiDAR,2144,http://data.europa.eu/esco/skill/sub/rob_perception,3,lidar
+http://data.europa.eu/esco/skill/skill/kalman,Фильтр Калмана,Kalman filter,2144,http://data.europa.eu/esco/skill/sub/rob_perception,3,kalman
+http://data.europa.eu/esco/skill/skill/opencv,OpenCV,OpenCV,2144,http://data.europa.eu/esco/skill/sub/rob_perception,3,opencv
+http://data.europa.eu/esco/skill/skill/stm32,STM32,STM32,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,stm32
+http://data.europa.eu/esco/skill/skill/esp32,ESP32,ESP32,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,esp32
+http://data.europa.eu/esco/skill/skill/freertos,FreeRTOS,FreeRTOS,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,freertos
+http://data.europa.eu/esco/skill/skill/arm,Архитектура ARM,ARM architecture,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,arm
+http://data.europa.eu/esco/skill/skill/can,Шина CAN,CAN bus,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,can
+http://data.europa.eu/esco/skill/skill/lin,Шина LIN,LIN bus,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,lin
+http://data.europa.eu/esco/skill/skill/modbus,Modbus,Modbus,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,modbus
+http://data.europa.eu/esco/skill/skill/opcua,OPC UA,OPC UA,2152,http://data.europa.eu/esco/skill/sub/rob_mcu_bus,3,opc ua
+http://data.europa.eu/esco/skill/skill/pytorch,PyTorch,PyTorch,2511,http://data.europa.eu/esco/skill/sub/ml_frameworks,3,pytorch
+http://data.europa.eu/esco/skill/skill/tensorflow,TensorFlow,TensorFlow,2511,http://data.europa.eu/esco/skill/sub/ml_frameworks,3,tensorflow
+http://data.europa.eu/esco/skill/skill/lightgbm,LightGBM,LightGBM,2511,http://data.europa.eu/esco/skill/sub/ml_frameworks,3,lightgbm
+http://data.europa.eu/esco/skill/skill/xgboost,XGBoost,XGBoost,2511,http://data.europa.eu/esco/skill/sub/ml_frameworks,3,xgboost
+http://data.europa.eu/esco/skill/skill/catboost,CatBoost,CatBoost,2511,http://data.europa.eu/esco/skill/sub/ml_frameworks,3,catboost
+http://data.europa.eu/esco/skill/skill/scikit-learn,scikit-learn,scikit-learn,2511,http://data.europa.eu/esco/skill/sub/ml_frameworks,3,scikit-learn
+http://data.europa.eu/esco/skill/skill/numpy,NumPy,NumPy,2511,http://data.europa.eu/esco/skill/sub/ml_scientific,3,numpy
+http://data.europa.eu/esco/skill/skill/scipy,SciPy,SciPy,2511,http://data.europa.eu/esco/skill/sub/ml_scientific,3,scipy
+http://data.europa.eu/esco/skill/skill/pandas,pandas,pandas,2511,http://data.europa.eu/esco/skill/sub/ml_scientific,3,pandas
+http://data.europa.eu/esco/skill/skill/gdal,GDAL,GDAL,2165,http://data.europa.eu/esco/skill/sub/ml_scientific,3,gdal
+http://data.europa.eu/esco/skill/skill/airflow,Apache Airflow,Apache Airflow,2521,http://data.europa.eu/esco/skill/sub/ml_pipelines,3,airflow
+http://data.europa.eu/esco/skill/skill/spark,Apache Spark,Apache Spark,2521,http://data.europa.eu/esco/skill/sub/ml_pipelines,3,spark
+http://data.europa.eu/esco/skill/skill/hadoop,Apache Hadoop,Apache Hadoop,2521,http://data.europa.eu/esco/skill/sub/ml_pipelines,3,hadoop
+http://data.europa.eu/esco/skill/skill/mlops,MLOps,MLOps,2511,http://data.europa.eu/esco/skill/sub/ml_pipelines,3,mlops
+http://data.europa.eu/esco/skill/skill/docker,Docker,Docker,2522,http://data.europa.eu/esco/skill/sub/ops_containers,3,docker
+http://data.europa.eu/esco/skill/skill/kubernetes,Kubernetes,Kubernetes,2522,http://data.europa.eu/esco/skill/sub/ops_containers,3,kubernetes
+http://data.europa.eu/esco/skill/skill/terraform,Terraform,Terraform,2522,http://data.europa.eu/esco/skill/sub/ops_iac_os,3,terraform
+http://data.europa.eu/esco/skill/skill/ansible,Ansible,Ansible,2522,http://data.europa.eu/esco/skill/sub/ops_iac_os,3,ansible
+http://data.europa.eu/esco/skill/skill/linux,Linux,Linux,2522,http://data.europa.eu/esco/skill/sub/ops_iac_os,3,linux
+http://data.europa.eu/esco/skill/skill/bash,Bash,Bash,2522,http://data.europa.eu/esco/skill/sub/ops_iac_os,3,bash
+http://data.europa.eu/esco/skill/skill/git,Git,Git,2512,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,git
+http://data.europa.eu/esco/skill/skill/gitlab,GitLab,GitLab,2512,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,gitlab
+http://data.europa.eu/esco/skill/skill/github,GitHub,GitHub,2512,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,github
+http://data.europa.eu/esco/skill/skill/cicd,CI/CD,CI/CD,2522,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,ci/cd
+http://data.europa.eu/esco/skill/skill/prometheus,Prometheus,Prometheus,2522,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,prometheus
+http://data.europa.eu/esco/skill/skill/grafana,Grafana,Grafana,2522,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,grafana
+http://data.europa.eu/esco/skill/skill/s3,Объектное хранилище S3,S3 object storage,2522,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,s3
+http://data.europa.eu/esco/skill/skill/nginx,Nginx,Nginx,2522,http://data.europa.eu/esco/skill/sub/ops_cicd_obs,3,nginx
+http://data.europa.eu/esco/skill/skill/pytest,pytest,pytest,2519,http://data.europa.eu/esco/skill/sub/qa_auto,3,pytest
+http://data.europa.eu/esco/skill/skill/allure,Allure,Allure,2519,http://data.europa.eu/esco/skill/sub/qa_auto,3,allure
+http://data.europa.eu/esco/skill/skill/rest-assured,REST Assured,REST Assured,2519,http://data.europa.eu/esco/skill/sub/qa_auto,3,rest-assured
+http://data.europa.eu/esco/skill/skill/postman,Postman,Postman,2519,http://data.europa.eu/esco/skill/sub/qa_load,3,postman
+http://data.europa.eu/esco/skill/skill/jmeter,Apache JMeter,Apache JMeter,2519,http://data.europa.eu/esco/skill/sub/qa_load,3,jmeter
+http://data.europa.eu/esco/skill/skill/k6,Grafana k6,k6,2519,http://data.europa.eu/esco/skill/sub/qa_load,3,k6
+http://data.europa.eu/esco/skill/skill/cwl,Common Workflow Language (CWL),CWL,2131,http://data.europa.eu/esco/skill/sub/bio_pipelines,3,cwl
+http://data.europa.eu/esco/skill/skill/wgs,Полногеномное секвенирование (WGS),WGS,2131,http://data.europa.eu/esco/skill/sub/bio_pipelines,3,wgs
+http://data.europa.eu/esco/skill/skill/rna-seq,RNA-seq,RNA-seq,2131,http://data.europa.eu/esco/skill/sub/bio_pipelines,3,rna-seq
+http://data.europa.eu/esco/skill/skill/slurm,Slurm,Slurm,2131,http://data.europa.eu/esco/skill/sub/bio_pipelines,3,slurm
+http://data.europa.eu/esco/skill/skill/htslib,htslib,htslib,2131,http://data.europa.eu/esco/skill/sub/bio_tools,3,htslib
+http://data.europa.eu/esco/skill/skill/samtools,SAMtools,SAMtools,2131,http://data.europa.eu/esco/skill/sub/bio_tools,3,samtools
+http://data.europa.eu/esco/skill/skill/bcftools,BCFtools,BCFtools,2131,http://data.europa.eu/esco/skill/sub/bio_tools,3,bcftools
+http://data.europa.eu/esco/skill/skill/jira,Jira,Jira,2511,http://data.europa.eu/esco/skill/sub/prod_tracking,3,jira
+http://data.europa.eu/esco/skill/skill/confluence,Confluence,Confluence,2511,http://data.europa.eu/esco/skill/sub/prod_tracking,3,confluence
+http://data.europa.eu/esco/skill/skill/bpmn,BPMN,BPMN,2511,http://data.europa.eu/esco/skill/sub/prod_modeling,3,bpmn
+http://data.europa.eu/esco/skill/skill/uml,UML,UML,2511,http://data.europa.eu/esco/skill/sub/prod_modeling,3,uml
