@@ -46,6 +46,12 @@ CASES = (
      "test_salary_gap_uses_exact_whole_rubles"),
     ("application/offer_stage.py", "contract_disclaimer = LEGAL_DISCLAIMER", 'contract_disclaimer = ""',
      "test_contract_companion_includes_disclaimer"),
+    ("application/skill_graph.py", "if expected_sha256 is not None and digest != expected_sha256:", "if False:",
+     "test_esco_snapshot_verifies_sha256"),
+    ("safety/prompt_guard.py",
+     'cleaned, sanitized_count = _SPOTLIGHT_DELIMITER_RE.subn(" [DELIM_ESCAPED] ", cleaned)',
+     "sanitized_count = 0",
+     "test_spotlight_neutralizes_delimiters"),
 )
 
 

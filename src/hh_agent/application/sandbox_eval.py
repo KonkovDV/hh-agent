@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
@@ -29,6 +29,7 @@ __all__ = [
     "HOLDOUT_PREREGISTERED_PARAMS",
     "OUTCOME_GAIN",
     "OUTCOME_UTILITY",
+    "PowerAnalysisResult",
     "SandboxComparison",
     "SandboxConfig",
     "SandboxEvaluator",
@@ -36,7 +37,10 @@ __all__ = [
     "SandboxMetrics",
     "TechTaxonomy",
     "ThresholdMeasurement",
+    "TostEquivalenceResult",
     "compute_batch_mixed_domain_flag",
+    "compute_paired_power_sample_size",
+    "compute_tost_equivalence",
     "reorder_allowed",
 ]
 
@@ -193,6 +197,216 @@ def _expected_dcg(scored: list[tuple[float, SandboxItem]], k: int) -> float:
         if len(gains) == k:
             break
     return _dcg(gains)
+
+
+@dataclass(frozen=True)
+class TostEquivalenceResult:
+    """Результат парного TOST-теста эквивалентности в пределах заданного допуска `margin`."""
+
+    n: int
+    mean_diff: float
+    std_diff: float
+    margin: float
+    alpha: float
+    t_lower: float | None
+    p_lower: float
+    t_upper: float | None
+    p_upper: float
+    tost_p_value: float
+    equivalent: bool
+    zero_variance: bool = False
+
+
+@dataclass(frozen=True)
+class PowerAnalysisResult:
+    """Оценка минимального размера выборки для парного эксперимента."""
+
+    sigma: float
+    delta: float
+    alpha: float
+    power: float
+    paired_diff_sd: bool
+    z_alpha: float
+    z_beta: float
+    required_n: int
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Модифицированный метод Ленца для цепной дроби неполной бета-функции (Numerical Recipes)."""
+    max_iter = 200
+    eps = 3.0e-12
+    fpmin = 1.0e-300
+    qab = a + b
+    qap = a + 1.0
+    qam = a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fpmin:
+        d = fpmin
+    d = 1.0 / d
+    h = d
+    for m in range(1, max_iter + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < eps:
+            break
+    return h
+
+
+def _regularized_incomplete_beta(x: float, a: float, b: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    bt = math.exp(
+        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1.0 - x)
+    )
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+def _student_t_sf(t_stat: float, df: int) -> float:
+    """Хвостовая вероятность P(T_df > t_stat) для распределения Стьюдента на чистом stdlib."""
+    if df <= 0:
+        raise ValueError("df must be positive")
+    if t_stat == 0.0:
+        return 0.5
+    x = df / (df + t_stat * t_stat)
+    tail = 0.5 * _regularized_incomplete_beta(x, df / 2.0, 0.5)
+    return tail if t_stat > 0.0 else 1.0 - tail
+
+
+def _norm_cdf(z: float) -> float:
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def _norm_ppf(p: float) -> float:
+    """Квантиль стандартного нормального распределения бисекцией с точностью 1e-12."""
+    if not 0.0 < p < 1.0:
+        raise ValueError("p must be strictly between 0 and 1")
+    lo, hi = -10.0, 10.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if _norm_cdf(mid) < p:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-12:
+            break
+    return 0.5 * (lo + hi)
+
+
+def compute_tost_equivalence(
+    diffs: Sequence[float],
+    *,
+    margin: float = 0.02,
+    alpha: float = 0.05,
+) -> TostEquivalenceResult:
+    """Двусторонний парный тест эквивалентности TOST (H0: |mu| >= margin против H1: |mu| < margin)."""
+    n = len(diffs)
+    if n < 2:
+        raise ValueError("TOST requires at least 2 paired differences")
+    if margin <= 0.0 or not math.isfinite(margin):
+        raise ValueError("margin must be positive and finite")
+    if not 0.0 < alpha < 0.5:
+        raise ValueError("alpha must be in (0, 0.5)")
+    mean_d = sum(diffs) / n
+    var_d = sum((d - mean_d) ** 2 for d in diffs) / (n - 1)
+    std_d = math.sqrt(max(0.0, var_d))
+    if std_d <= 1e-15:
+        inside = abs(mean_d) < margin
+        p_val = 0.0 if inside else 1.0
+        return TostEquivalenceResult(
+            n=n,
+            mean_diff=round(mean_d, 6),
+            std_diff=0.0,
+            margin=float(margin),
+            alpha=float(alpha),
+            t_lower=None,
+            p_lower=p_val,
+            t_upper=None,
+            p_upper=p_val,
+            tost_p_value=p_val,
+            equivalent=inside,
+            zero_variance=True,
+        )
+    se = std_d / math.sqrt(n)
+    df = n - 1
+    t_lower = (mean_d + margin) / se
+    t_upper = (mean_d - margin) / se
+    p_lower = _student_t_sf(t_lower, df)
+    p_upper = 1.0 - _student_t_sf(t_upper, df)
+    p_tost = max(p_lower, p_upper)
+    return TostEquivalenceResult(
+        n=n,
+        mean_diff=round(mean_d, 6),
+        std_diff=round(std_d, 6),
+        margin=float(margin),
+        alpha=float(alpha),
+        t_lower=round(t_lower, 6),
+        p_lower=round(p_lower, 6),
+        t_upper=round(t_upper, 6),
+        p_upper=round(p_upper, 6),
+        tost_p_value=round(p_tost, 6),
+        equivalent=p_tost < alpha,
+        zero_variance=False,
+    )
+
+
+def compute_paired_power_sample_size(
+    sigma: float,
+    delta: float,
+    *,
+    alpha: float = 0.05,
+    power: float = 0.80,
+    paired_diff_sd: bool = False,
+) -> PowerAnalysisResult:
+    """Минимальный размер выборки: n = ceil((z_{1-alpha/2} + z_{1-beta})^2 * c * sigma^2 / delta^2).
+
+    При `paired_diff_sd=False` используется консервативный коэффициент `c = 2` (для общего SD наблюдений);
+    при `paired_diff_sd=True` передаётся SD парных разностей (`c = 1`).
+    """
+    if sigma <= 0.0 or not math.isfinite(sigma):
+        raise ValueError("sigma must be positive and finite")
+    if delta <= 0.0 or not math.isfinite(delta):
+        raise ValueError("delta must be positive and finite")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must be in (0, 1)")
+    if not 0.0 < power < 1.0:
+        raise ValueError("power must be in (0, 1)")
+    z_alpha = _norm_ppf(1.0 - alpha / 2.0)
+    z_beta = _norm_ppf(power)
+    factor = 1.0 if paired_diff_sd else 2.0
+    raw_n = ((z_alpha + z_beta) ** 2) * factor * (sigma * sigma) / (delta * delta)
+    return PowerAnalysisResult(
+        sigma=round(sigma, 6),
+        delta=round(delta, 6),
+        alpha=float(alpha),
+        power=float(power),
+        paired_diff_sd=paired_diff_sd,
+        z_alpha=round(z_alpha, 6),
+        z_beta=round(z_beta, 6),
+        required_n=max(2, math.ceil(raw_n - 1e-12)),
+    )
 
 
 def _bootstrap_ci95(diffs: list[float], n_boot: int = 2000, seed: int = 2026) -> tuple[float, float]:

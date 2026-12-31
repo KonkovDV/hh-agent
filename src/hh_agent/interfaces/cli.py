@@ -98,6 +98,8 @@ from hh_agent.application.sandbox_eval import (
     SandboxEvaluator,
     SandboxItem,
     SandboxMetrics,
+    compute_paired_power_sample_size,
+    compute_tost_equivalence,
 )
 from hh_agent.application.scheduler import CycleRunner
 from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
@@ -520,6 +522,12 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
         sel = results[selective_cfg.name]
         filt = results[filtered_cfg.name]
         ung = results[unguarded_cfg.name]
+        gain_diffs = [s - f for s, f in zip(sel.per_item_gains, filt.per_item_gains, strict=True)]
+        tost = compute_tost_equivalence(gain_diffs, margin=0.02, alpha=0.05)
+        filt_mean = sum(filt.per_item_gains) / max(1, len(filt.per_item_gains))
+        filt_var = sum((g - filt_mean) ** 2 for g in filt.per_item_gains) / max(1, len(filt.per_item_gains) - 1)
+        filt_sd = max(1e-6, filt_var**0.5)
+        power_res = compute_paired_power_sample_size(filt_sd, 0.10, alpha=0.05, power=0.80)
         delta_filt = round(sel.tie_averaged_ndcg - filt.tie_averaged_ndcg, 4)
         delta_ung = round(sel.tie_averaged_ndcg - ung.tie_averaged_ndcg, 4)
         non_inf = sel.tie_averaged_ndcg >= filt.tie_averaged_ndcg
@@ -543,6 +551,8 @@ def _cmd_eval_sandbox(args: argparse.Namespace) -> int:
                     "domain_counts": dict(sorted(domain_counts.items())),
                     "preregistered_params": dict(HOLDOUT_PREREGISTERED_PARAMS),
                     "metrics": {name: holdout_row(m) for name, m in results.items()},
+                    "tost_equivalence": dataclasses.asdict(tost),
+                    "power_analysis": dataclasses.asdict(power_res),
                     "hypothesis_check": {
                         "non_inferior_to_filtered_tier1": non_inf,
                         "beats_unguarded_tuned": beats_ung,

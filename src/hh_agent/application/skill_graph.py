@@ -7,17 +7,27 @@
 - веса доверия по силе доказательства (`verified_badge=1.0`, `fact_quoted=0.80`, `self_declared=0.55`);
 - `analyze_career_gap()` — единственный недостающий навык, открывающий максимум вакансий;
 - `explain_neighbor_edge()` — первый фактор в опубликованном порядке, отличающий позицию #i от #(i+1).
+
+This service uses the ESCO classification of the European Commission (CC BY 4.0).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import csv
+import hashlib
+import io
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
 from typing import Any, Final
 
 from hh_agent.domain.models import CandidateProfile, Vacancy
 
 from .scoring import canonicalize_skill_phrase, tokenize_tech
+
+ESCO_RU_SNAPSHOT_SHA256: Final[str] = "2874bf029ac89a2f809ae6f3e4985aace0c309b688014f7eef4f4f485221c0fb"
+ESCO_ATTRIBUTION: Final[str] = "This service uses the ESCO classification of the European Commission (CC BY 4.0)."
 
 SKILL_TRUST: Final[dict[str, float]] = {
     "verified_badge": 1.00,
@@ -261,3 +271,152 @@ def explain_neighbor_edge(
                 "text": f"Выше следующей позиции по фактору «{label}» (+{gap:.3f})",
             }
     return None
+
+
+@dataclass(frozen=True)
+class EscoSkillNode:
+    """Узел локального снимка иерархии навыков ESCO-RU (CC BY 4.0)."""
+
+    uri: str
+    preferred_label_ru: str
+    preferred_label_en: str
+    isco_group: str
+    parent_uri: str
+    depth: int
+    taxonomy_tokens: tuple[str, ...]
+
+
+class EscoOntology:
+    """Оффлайн-онтология ESCO-RU с проверкой SHA-256 и иерархическим расстоянием LCA.
+
+    Формула расстояния: `d(u, v) = depth(u) + depth(v) - 2 * depth(LCA(u, v))`.
+    """
+
+    def __init__(self, nodes: Sequence[EscoSkillNode], *, sha256: str) -> None:
+        by_uri: dict[str, EscoSkillNode] = {}
+        token_index: dict[str, EscoSkillNode] = {}
+        for node in nodes:
+            if node.uri in by_uri:
+                raise ValueError(f"ESCO_DUPLICATE_URI: {node.uri}")
+            by_uri[node.uri] = node
+        roots = [n for n in nodes if not n.parent_uri]
+        if len(roots) != 1:
+            raise ValueError(f"ESCO_INVALID_ROOT_COUNT: {len(roots)}")
+        for node in nodes:
+            if node.parent_uri and node.parent_uri not in by_uri:
+                raise ValueError(f"ESCO_MISSING_PARENT: {node.parent_uri}")
+            seen: set[str] = set()
+            cur: EscoSkillNode | None = node
+            steps = 0
+            while cur is not None and cur.parent_uri:
+                if cur.uri in seen:
+                    raise ValueError(f"ESCO_CYCLE_DETECTED: {node.uri}")
+                seen.add(cur.uri)
+                cur = by_uri.get(cur.parent_uri)
+                steps += 1
+            if steps != node.depth:
+                raise ValueError(f"ESCO_DEPTH_MISMATCH: {node.uri}")
+            for tok in node.taxonomy_tokens:
+                norm = tok.strip().casefold()
+                if norm:
+                    token_index[norm] = node
+        self.nodes_by_uri = by_uri
+        self._token_index = token_index
+        self.sha256 = sha256
+
+    @classmethod
+    def from_bytes(cls, raw: bytes, *, expected_sha256: str | None = ESCO_RU_SNAPSHOT_SHA256) -> EscoOntology:
+        digest = hashlib.sha256(raw).hexdigest()
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ValueError(f"ESCO_SNAPSHOT_SHA256_MISMATCH: expected={expected_sha256}, actual={digest}")
+        text = raw.decode("utf-8")
+        reader = csv.DictReader(io.StringIO(text))
+        required_cols = (
+            "uri",
+            "preferred_label_ru",
+            "preferred_label_en",
+            "isco_group",
+            "parent_uri",
+            "depth",
+            "taxonomy_tokens",
+        )
+        if reader.fieldnames is None or any(col not in reader.fieldnames for col in required_cols):
+            raise ValueError("ESCO_INVALID_CSV_HEADER")
+        nodes: list[EscoSkillNode] = []
+        for row in reader:
+            raw_tokens = (row.get("taxonomy_tokens") or "").strip()
+            toks = tuple(t.strip().casefold() for t in raw_tokens.split("|") if t.strip())
+            nodes.append(
+                EscoSkillNode(
+                    uri=(row.get("uri") or "").strip(),
+                    preferred_label_ru=(row.get("preferred_label_ru") or "").strip(),
+                    preferred_label_en=(row.get("preferred_label_en") or "").strip(),
+                    isco_group=(row.get("isco_group") or "").strip(),
+                    parent_uri=(row.get("parent_uri") or "").strip(),
+                    depth=int((row.get("depth") or "0").strip()),
+                    taxonomy_tokens=toks,
+                )
+            )
+        return cls(nodes, sha256=digest)
+
+    @classmethod
+    def from_csv(cls, path: Path, *, expected_sha256: str | None = ESCO_RU_SNAPSHOT_SHA256) -> EscoOntology:
+        return cls.from_bytes(path.read_bytes(), expected_sha256=expected_sha256)
+
+    @classmethod
+    def load_default(cls) -> EscoOntology:
+        raw = resources.files("hh_agent.data").joinpath("esco_ru_snapshot.csv").read_bytes()
+        return cls.from_bytes(raw, expected_sha256=ESCO_RU_SNAPSHOT_SHA256)
+
+    def resolve_token(self, skill_or_uri: str) -> EscoSkillNode | None:
+        key = skill_or_uri.strip()
+        if not key:
+            return None
+        if key in self.nodes_by_uri:
+            return self.nodes_by_uri[key]
+        low = key.casefold()
+        if low in self._token_index:
+            return self._token_index[low]
+        canon = _canon(key)
+        return self._token_index.get(canon)
+
+    def _ancestors(self, node: EscoSkillNode) -> list[EscoSkillNode]:
+        chain: list[EscoSkillNode] = []
+        cur: EscoSkillNode | None = node
+        while cur is not None:
+            chain.append(cur)
+            cur = self.nodes_by_uri.get(cur.parent_uri) if cur.parent_uri else None
+        return chain
+
+    def lca(self, skill_or_uri_a: str, skill_or_uri_b: str) -> EscoSkillNode:
+        node_a = self.resolve_token(skill_or_uri_a)
+        node_b = self.resolve_token(skill_or_uri_b)
+        if node_a is None or node_b is None:
+            raise KeyError(f"ESCO_SKILL_NOT_FOUND: ({skill_or_uri_a!r}, {skill_or_uri_b!r})")
+        ancestors_a = {n.uri for n in self._ancestors(node_a)}
+        for anc in self._ancestors(node_b):
+            if anc.uri in ancestors_a:
+                return anc
+        raise ValueError("ESCO_DISCONNECTED_TREE")
+
+    def lca_distance(self, skill_or_uri_a: str, skill_or_uri_b: str) -> int:
+        node_a = self.resolve_token(skill_or_uri_a)
+        node_b = self.resolve_token(skill_or_uri_b)
+        if node_a is None or node_b is None:
+            raise KeyError(f"ESCO_SKILL_NOT_FOUND: ({skill_or_uri_a!r}, {skill_or_uri_b!r})")
+        common = self.lca(node_a.uri, node_b.uri)
+        return node_a.depth + node_b.depth - 2 * common.depth
+
+    def taxonomy_coverage(self, taxonomy_tokens: Iterable[str]) -> dict[str, Any]:
+        unique = sorted({t.strip().casefold() for t in taxonomy_tokens if t.strip()})
+        mapped = [t for t in unique if self.resolve_token(t) is not None]
+        unmapped = [t for t in unique if self.resolve_token(t) is None]
+        total = len(unique)
+        return {
+            "total": total,
+            "mapped": len(mapped),
+            "unmapped": unmapped,
+            "coverage_ratio": round(len(mapped) / total, 4) if total else 1.0,
+            "sha256": self.sha256,
+            "attribution": ESCO_ATTRIBUTION,
+        }

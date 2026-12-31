@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import random
 import re
-from dataclasses import asdict, dataclass
-from typing import Any
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any, Final
 
 from hh_agent.domain.models import (
     ApplicationPolicy,
@@ -21,8 +25,10 @@ from hh_agent.domain.models import (
     ResumeSlot,
     Vacancy,
     Verdict,
+    utc_now,
 )
 from hh_agent.domain.ports import LLMProviderPort
+from hh_agent.safety.jcs_merkle import canonicalize_jcs, leaf_hash, merkle_root
 
 from .interview_brief import ENGINEERING_CASES, InterviewBrief, build_brief, role_focus
 from .local_heuristics import LocalHeuristicLLMProvider
@@ -431,3 +437,271 @@ class InterviewPrepEngine:
             "follow_up": gaps[0] if gaps else "Как изменится решение, если изменится главное ограничение?",
             "next_step": "retry" if gaps else "next",
         }
+
+
+# Стандартные параметры FSRS-6 (21 вес; w[20] — показатель затухания кривой забывания).
+FSRS6_DEFAULT_WEIGHTS: Final[tuple[float, ...]] = (
+    0.212,
+    1.2931,
+    2.3065,
+    8.2956,
+    6.4133,
+    0.8334,
+    3.0194,
+    0.001,
+    1.8722,
+    0.1666,
+    0.796,
+    1.4835,
+    0.0614,
+    0.2629,
+    1.6483,
+    0.6014,
+    1.8729,
+    0.5425,
+    0.0912,
+    0.0658,
+    0.1542,
+)
+
+
+@dataclass(frozen=True)
+class FSRSCard:
+    """Карточка интервального повторения FSRS-6, привязанная к реальному `EvidenceFact`."""
+
+    card_id: str
+    fact_id: str
+    topic: str
+    stability: float
+    difficulty: float
+    reps: int
+    lapses: int
+    last_review_at: datetime | None
+    due_at: datetime
+
+
+@dataclass(frozen=True)
+class FSRSReviewEvent:
+    """Детерминированная запись повторения с листом дерева Меркла."""
+
+    event_id: str
+    card_id: str
+    fact_id: str
+    rating: int
+    elapsed_days: float
+    retrievability: float
+    stability_before: float
+    stability_after: float
+    difficulty_before: float
+    difficulty_after: float
+    scheduled_days: float
+    reviewed_at: datetime
+    leaf_sha256: str
+
+
+def _clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, val))
+
+
+class FSRS6Scheduler:
+    """Детерминированный планировщик FSRS-6 без вызовов LLM.
+
+    - R(t, S) = (1 + factor * t / S)^(-w[20]), factor = 0.9^(-1 / w[20]) - 1
+    - I(r, S) = (S / factor) * (r^(-1 / w[20]) - 1)
+    - D'' = w[7] * D_0(4) + (1 - w[7]) * D'
+    """
+
+    def __init__(
+        self,
+        *,
+        weights: Sequence[float] = FSRS6_DEFAULT_WEIGHTS,
+        requested_retention: float = 0.9,
+        seed: int = 2026,
+    ) -> None:
+        w = tuple(float(x) for x in weights)
+        if len(w) != 21:
+            raise ValueError("FSRS6_WEIGHTS_LENGTH_MUST_BE_21")
+        if w[20] <= 0.0:
+            raise ValueError("FSRS6_DECAY_MUST_BE_POSITIVE")
+        if not 0.5 <= requested_retention < 1.0:
+            raise ValueError("FSRS6_INVALID_RETENTION")
+        self.weights = w
+        self.requested_retention = float(requested_retention)
+        self.seed = int(seed)
+        self.factor = (0.9 ** (-1.0 / w[20])) - 1.0
+        self._events: list[FSRSReviewEvent] = []
+        self._leaves: list[bytes] = []
+
+    @property
+    def events(self) -> tuple[FSRSReviewEvent, ...]:
+        return tuple(self._events)
+
+    def retrievability(self, elapsed_days: float, stability: float) -> float:
+        if elapsed_days <= 0.0:
+            return 1.0
+        if stability <= 0.0:
+            return 0.0
+        return float((1.0 + self.factor * elapsed_days / stability) ** (-self.weights[20]))
+
+    def next_interval(self, stability: float, *, retention: float | None = None) -> float:
+        r = self.requested_retention if retention is None else float(retention)
+        if not 0.5 <= r < 1.0:
+            raise ValueError("FSRS6_INVALID_RETENTION")
+        if stability <= 0.0:
+            return 0.0
+        return float((stability / self.factor) * ((r ** (-1.0 / self.weights[20])) - 1.0))
+
+    def _init_stability(self, rating: int) -> float:
+        return max(0.01, self.weights[rating - 1])
+
+    def _init_difficulty(self, rating: int) -> float:
+        w = self.weights
+        return _clamp(w[4] - math.exp(w[5] * (rating - 1)) + 1.0, 1.0, 10.0)
+
+    def _next_difficulty(self, current_d: float, rating: int) -> float:
+        w = self.weights
+        delta_d = -w[6] * (rating - 3)
+        d_prime = current_d + delta_d * (10.0 - current_d) / 9.0
+        d0_easy = self._init_difficulty(4)
+        return _clamp(w[7] * d0_easy + (1.0 - w[7]) * d_prime, 1.0, 10.0)
+
+    def _short_term_stability(self, current_s: float, rating: int) -> float:
+        w = self.weights
+        sinc = float(math.exp(w[17] * (rating - 3 + w[18])) * math.pow(current_s, -w[19]))
+        if rating >= 3:
+            sinc = max(1.0, sinc)
+        return max(0.01, current_s * sinc)
+
+    def _next_recall_stability(self, current_d: float, current_s: float, r: float, rating: int) -> float:
+        w = self.weights
+        hard_penalty = w[15] if rating == 2 else 1.0
+        easy_bonus = w[16] if rating == 4 else 1.0
+        gain = float(
+            math.exp(w[8])
+            * (11.0 - current_d)
+            * math.pow(current_s, -w[9])
+            * (math.exp(w[10] * (1.0 - r)) - 1.0)
+            * hard_penalty
+            * easy_bonus
+        )
+        return max(0.01, current_s * (1.0 + gain))
+
+    def _next_forget_stability(self, current_d: float, current_s: float, r: float) -> float:
+        w = self.weights
+        s_new = float(w[11] * math.pow(current_d, -w[12]) * (math.pow(current_s + 1.0, w[13]) - 1.0) * math.exp(w[14] * (1.0 - r)))
+        return max(0.01, min(current_s, s_new))
+
+    def create_card(
+        self,
+        profile: CandidateProfile,
+        fact_id: str,
+        topic: str,
+        *,
+        card_id: str | None = None,
+        now: datetime | None = None,
+    ) -> FSRSCard:
+        if fact_id not in {f.fact_id for f in profile.evidence_facts}:
+            raise ValueError(f"UNKNOWN_EVIDENCE_FACT: {fact_id}")
+        ref = now or utc_now()
+        cid = card_id or f"fsrs_{hashlib.sha256(f'{self.seed}:{fact_id}:{topic}'.encode()).hexdigest()[:12]}"
+        return FSRSCard(
+            card_id=cid,
+            fact_id=fact_id,
+            topic=topic.strip() or fact_id,
+            stability=0.0,
+            difficulty=0.0,
+            reps=0,
+            lapses=0,
+            last_review_at=None,
+            due_at=ref,
+        )
+
+    def review(
+        self,
+        card: FSRSCard,
+        rating: int,
+        *,
+        now: datetime,
+        profile: CandidateProfile | None = None,
+    ) -> tuple[FSRSCard, FSRSReviewEvent]:
+        if type(rating) is not int or rating not in {1, 2, 3, 4}:
+            raise ValueError("FSRS6_INVALID_RATING")
+        if profile is not None and card.fact_id not in {f.fact_id for f in profile.evidence_facts}:
+            raise ValueError(f"UNKNOWN_EVIDENCE_FACT: {card.fact_id}")
+
+        s_before = card.stability
+        d_before = card.difficulty
+        if card.reps == 0 or card.last_review_at is None:
+            elapsed_days = 0.0
+            r_now = 1.0
+            s_after = self._init_stability(rating)
+            d_after = self._init_difficulty(rating)
+            lapses = card.lapses + (1 if rating == 1 else 0)
+        else:
+            elapsed_days = max(0.0, (now - card.last_review_at).total_seconds() / 86400.0)
+            r_now = self.retrievability(elapsed_days, s_before)
+            d_after = self._next_difficulty(d_before, rating)
+            if elapsed_days < 1e-6:
+                s_after = self._short_term_stability(s_before, rating)
+                lapses = card.lapses + (1 if rating == 1 else 0)
+            elif rating == 1:
+                s_after = self._next_forget_stability(d_before, s_before, r_now)
+                lapses = card.lapses + 1
+            else:
+                s_after = self._next_recall_stability(d_before, s_before, r_now, rating)
+                lapses = card.lapses
+
+        scheduled_days = self.next_interval(s_after, retention=self.requested_retention)
+        due_at = now + timedelta(days=scheduled_days)
+        updated = replace(
+            card,
+            stability=round(s_after, 6),
+            difficulty=round(d_after, 6),
+            reps=card.reps + 1,
+            lapses=lapses,
+            last_review_at=now,
+            due_at=due_at,
+        )
+        event_seq = len(self._events) + 1
+        event_id = f"fsrs_ev_{event_seq:06d}"
+        leaf_payload = {
+            "event_id": event_id,
+            "card_id": card.card_id,
+            "fact_id": card.fact_id,
+            "rating": rating,
+            "elapsed_days": round(elapsed_days, 6),
+            "retrievability": round(r_now, 6),
+            "stability_after": round(s_after, 6),
+            "difficulty_after": round(d_after, 6),
+            "scheduled_days": round(scheduled_days, 6),
+            "reviewed_at": now.isoformat(),
+        }
+        leaf_digest = leaf_hash(canonicalize_jcs(leaf_payload).encode("utf-8"))
+        event = FSRSReviewEvent(
+            event_id=event_id,
+            card_id=card.card_id,
+            fact_id=card.fact_id,
+            rating=rating,
+            elapsed_days=round(elapsed_days, 6),
+            retrievability=round(r_now, 6),
+            stability_before=round(s_before, 6),
+            stability_after=round(s_after, 6),
+            difficulty_before=round(d_before, 6),
+            difficulty_after=round(d_after, 6),
+            scheduled_days=round(scheduled_days, 6),
+            reviewed_at=now,
+            leaf_sha256=leaf_digest.hex(),
+        )
+        self._events.append(event)
+        self._leaves.append(leaf_digest)
+        return updated, event
+
+    def audit_merkle_root(self) -> tuple[str, int]:
+        return merkle_root(self._leaves).hex(), len(self._leaves)
+
+    def due_cards(self, cards: Sequence[FSRSCard], *, now: datetime) -> list[FSRSCard]:
+        due = [c for c in cards if c.due_at <= now]
+        rng = random.Random(self.seed)
+        tie_order = {c.card_id: rng.random() for c in sorted(due, key=lambda item: item.card_id)}
+        due.sort(key=lambda c: (c.due_at, tie_order[c.card_id], c.card_id))
+        return due
