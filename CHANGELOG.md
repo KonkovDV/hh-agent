@@ -1,6 +1,6 @@
 # История изменений
 
-## До следующего релиза
+## [1.17.0] — 2026-12-31
 
 - Реализован пакет 2027-готовности (`C-213`–`C-216`): локальный импортёр подтверждений навыков (`src/hh_agent/infrastructure/credentials_import.py`, CLI `hh-agent import-credentials --preview/--confirm`) с нормализацией псевдонимов (`gosuslugi_etk`, `hh_certified`, `gosuslugi_skill`, `github`) на канонический `VerificationLevel` без дублей enum, криптографической проверкой W3C VC 2.0 `eddsa-jcs-2022` и fail-closed отказом на `self_declared`; оффлайн/opt-in `--live` скрипт диагностики пивота API `hh.ru` `2027-02-08` ([`scripts/check_api_pivot.py`](scripts/check_api_pivot.py)) и lint-правило `check_api_pivot_claims()` в `scripts/lint_claims.py`; агентная таксономия (`mcp`, `a2a`, `rag`, `llm-agents`, `orchestration`) с opt-in эвристическими весами `hh-agent career-gap --demand-weights` без изменения SHA-256 снимка ESCO-RU (`101/101`); расширение `scripts/check_mutations.py` до **`21/21`** граничных мутаций.
 
