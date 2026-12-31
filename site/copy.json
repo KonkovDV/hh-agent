@@ -840,16 +840,16 @@
     "en": "During phases 1–3 an employer agent verifies skill fit and RFC 8032 Ed25519 credentials with zero access to your name, phone, or email. Contact release requires a single-use consent mandate after an interview commitment."
   },
   "os_p2_title": {
-    "ru": "Справедливая точка оплаты без раскрытия вашего минимума",
-    "en": "Fair net salary settlement without leaking your floor"
+    "ru": "Локальная оценка точки оплаты по Нэшу",
+    "en": "Local Nash net salary estimate"
   },
   "os_p2_verdict": {
-    "ru": "Симметричное решение Нэша (чистыми после НДФЛ)",
-    "en": "Symmetric Nash settlement (net RUB after tax)"
+    "ru": "Локальный целочисленный расчёт Нэша (чистыми после НДФЛ)",
+    "en": "Local integer Nash estimate (net RUB after tax)"
   },
   "os_p2_body": {
-    "ru": "Пересечение вилок считается в чистых рублях с учётом 5 ступеней НДФЛ 13–22%. Минимум кандидата никогда не раскрывается наружу, а защита A2ASalaryProbeGuard блокирует попытки вычислить его бинарным перебором.",
-    "en": "Salary overlap is computed in net pay across all 5 progressive tax brackets (13–22%). Your minimum floor is never disclosed, and A2ASalaryProbeGuard locks out binary-search probing attempts."
+    "ru": "Расчёт выполняется локально в целых рублях по полной вилке с учётом 5 ступеней НДФЛ 13–22% (флаг localOnly). Результат остаётся у кандидата, так как середина при известном потолке позволяет оценить минимум; счётчик A2ASalaryProbeGuard ограничивает отказы по employer_id в пределах экземпляра.",
+    "en": "Computed locally in whole net rubles across all 5 progressive tax brackets (13–22%) when both bounds are known (localOnly). Keep the estimate private because a midpoint with a known ceiling can imply your minimum; A2ASalaryProbeGuard caps low-budget rejections per employer_id within one instance."
   },
   "os_foot_doc": {
     "ru": "Глава 25: Personal Career OS и A2A",

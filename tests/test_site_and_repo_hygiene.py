@@ -181,12 +181,12 @@ def test_evidence_tag_sync_and_mcp_bridge_prefer_env(tmp_path: Path, monkeypatch
         "run",
         lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=fake_sha + "\n", stderr=""),
     )
-    errors = lint_claims.check_evidence_tag_sync(ev, "v1.14.0")
+    errors = lint_claims.check_evidence_tag_sync(ev, f"v{hh_agent.__version__}")
     assert len(errors) == 2
 
     ev_ok = tmp_path / "evidence-ok.json"
-    ev_ok.write_text(json.dumps({"version": "1.14.0", "source_revision": fake_sha}), encoding="utf-8")
-    assert lint_claims.check_evidence_tag_sync(ev_ok, "v1.14.0") == []
+    ev_ok.write_text(json.dumps({"version": hh_agent.__version__, "source_revision": fake_sha}), encoding="utf-8")
+    assert lint_claims.check_evidence_tag_sync(ev_ok, f"v{hh_agent.__version__}") == []
 
     env_file = tmp_path / ".env"
     env_file.write_text("HH_AGENT_MCP_TOKEN=from_file\n", encoding="utf-8")

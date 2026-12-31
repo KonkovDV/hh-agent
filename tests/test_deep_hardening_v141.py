@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+import hh_agent
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
 from hh_agent.application.filters import Tier0Filter
 from hh_agent.application.mirror_judge import MirrorHHJudge
@@ -114,7 +115,7 @@ def test_mcp_bridge_stdio_framing_bom_token_reload_and_error_handling(tmp_path: 
         out_buf = io.BytesIO()
         assert serve_stdio_bridge(mcp_url=f"http://127.0.0.1:{port}/mcp", env_file=env_file, stdin=io.BytesIO(raw_in), stdout=out_buf) == 0
         out_bytes = out_buf.getvalue()
-        assert b'"version": "1.14.0"' in out_bytes
+        assert f'"version": "{hh_agent.__version__}"'.encode("ascii") in out_bytes
         assert b"-32600" in out_bytes
         assert b"Content-Length: " in out_bytes
         assert b"fresh_tok" not in out_bytes

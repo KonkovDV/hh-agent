@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import hh_agent
 from hh_agent.application.freshness import UnifiedProfileAuditor
 from hh_agent.domain.errors import UnsafeUrlError
 from hh_agent.domain.models import (
@@ -226,7 +227,7 @@ def test_mcp_bridge_reads_env_and_recovers_session_on_404(tmp_path: Path, monkey
                 "params": {"protocolVersion": "2025-11-25"},
             }
         )
-        assert init_resp is not None and init_resp["result"]["serverInfo"]["version"] == "1.14.0"
+        assert init_resp is not None and init_resp["result"]["serverInfo"]["version"] == hh_agent.__version__
         old_sid = bridge.session_id
         assert old_sid
 
@@ -281,7 +282,7 @@ def test_web_review_items_include_employer_name_and_cli_antigravity_live(
             st_resp = conn.getresponse()
             assert st_resp.status == 200
             state = json.loads(st_resp.read().decode("utf-8"))
-            assert state["version"] == "1.14.0"
+            assert state["version"] == hh_agent.__version__
             assert state["review_items"], "expected seeded review_items"
             assert all(it.get("employer_name") for it in state["review_items"])
         finally:
