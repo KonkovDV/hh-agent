@@ -21,7 +21,7 @@
 
 ## Академическая доказуемость, полный цикл после отклика и готовность к 2027 году
 
-На ветке подготовки `v1.16.0` (поверх опубликованного тега `v1.15.0`) добавлены:
+Начиная с `v1.16.0` добавлены:
 
 - **Пре-регистрированный holdout, TOST и слепая разметка (`C-182`–`C-185`, `C-199`, `C-208`, `C-210`):** независимый 8-доменный holdout (`n=48`) с закреплённым каноническим LF SHA-256 (`059a4eae…e412`) и JCS SHA-256 (`b52eef44…b429`) в `eval-sandbox --holdout`, парный тест эквивалентности TOST и анализ мощности выборки, [`datasheets/holdout.md`](datasheets/holdout.md), [`model_cards/judge.md`](model_cards/judge.md) и `hh-agent blind-eval` (Cohen's κ, правило `C4` и 3 ортогональные оси намерения).
 - **Формальная верификация и безопасность (`C-202`–`C-204`, `C-211`):** [модель угроз Dolev-Yao](docs/threat_model.md) для `MandateAuthority` и `PolicyEnvelopeMandate`, исчерпывающий BFS 16-состоятельного FSM (`tests/test_fsm_model_check.py`), datamarking `spotlight_untrusted_text()`, **`19/19`** граничных мутаций (`scripts/check_mutations.py`) и календарный МРОТ (`mrot_for_date`: `27 093 ₽` в 2026 / `28 935 ₽` с `2027-01-01`).
@@ -206,6 +206,6 @@ hh-agent verify-backup --file outputs/demo_backup.zip
 
 ## Разработка
 
-Актуальный релиз `v1.15.0` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
+Актуальный релиз `v1.16.0` (и все выпуски начиная с `v1.7.0`) публикуется через трёхэтапный процесс сборки с контрольными суммами `SHA256SUMS.txt` и подписанным происхождением SLSA Provenance v1 ([порядок проверки выпуска](docs/release.md)).
 
 [План работ на 12 недель](docs/roadmap.md) · [Стратегия SOTA 2026–2028](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 и экономия квоты](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Архитектура запуска v1.12](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [SOTA 2026 Fact Ledger v1.13](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Personal Career OS и A2A 2027](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md) · [Архитектура](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Реестр проверок](CLAIMS_REGISTRY.md) · [Вклад в проект](CONTRIBUTING.md) · [Безопасность](SECURITY.md) · [Поддержка](SUPPORT.md) · [Цитирование](CITATION.cff)

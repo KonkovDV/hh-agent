@@ -21,7 +21,7 @@ Alpha software. Python 3.12 or newer, standard library only at runtime. [MIT lic
 
 ## Academic rigor, post-application lifecycle & 2027 readiness
 
-Prepared on the `v1.16.0` branch (ahead of the latest published tag `v1.15.0`):
+Starting with `v1.16.0`:
 
 - **Pre-registered holdout, TOST & blind evaluation (`C-182`–`C-185`, `C-199`, `C-208`, `C-210`):** independent 8-domain holdout (`n=48`) pinned fail-closed by canonical LF SHA-256 (`059a4eae…e412`) and JCS SHA-256 (`b52eef44…b429`) in `eval-sandbox --holdout`, stdlib paired TOST equivalence & power analysis, [`datasheets/holdout.md`](datasheets/holdout.md), [`model_cards/judge.md`](model_cards/judge.md), and `hh-agent blind-eval` (Cohen's κ, `C4` promotion gate, and 3 orthogonal intent axes).
 - **Formal security & regulatory hygiene (`C-202`–`C-204`, `C-211`):** [Dolev-Yao threat model](docs/threat_model.md) for `MandateAuthority` and `PolicyEnvelopeMandate`, exhaustive 16-state FSM BFS (`tests/test_fsm_model_check.py`), `spotlight_untrusted_text()` datamarking, **`19/19`** boundary mutations (`scripts/check_mutations.py`), and effective-date minimum-wage schedule (`mrot_for_date`: `27,093 RUB` in 2026 / `28,935 RUB` from `2027-01-01`).
@@ -163,6 +163,6 @@ Profile labels describe where claims came from. The software cannot establish wh
 
 The dashboard hosts 28 read-only MCP tools at `/mcp`. Only connect trusted clients. External language models and Telegram can transmit data outside your computer. Review the [configuration](config/config.example.toml) and [environment variables](.env.example) first.
 
-Releases starting from `v1.7.0` (latest: `v1.15.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
+Releases starting from `v1.7.0` (latest: `v1.16.0`) are published via a three-stage workflow with `SHA256SUMS.txt` and signed SLSA Provenance v1 attestations ([release verification guide](docs/release.md)).
 
 [Operations](docs/operations.md) · [SOTA 2026–2028 Plan (RU)](docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md) · [Gemini 4 Quota Router (RU)](docs/22_GEMINI4_MULTI_ROLE_ORCHESTRATION_AND_TOKEN_OPTIMIZATION.md) · [Launch Architecture v1.12 (RU)](docs/23_SIMPLIFICATION_LAUNCH_ARCHITECTURE_AND_OPTIMIZATION.md) · [Fact Ledger & ATS Round-Trip v1.13 (RU)](docs/24_SOTA_2026_FACT_LEDGER_MERGE_STAR_AND_ATS_ROUNDTRIP.md) · [Personal Career OS & A2A 2027 (RU)](docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md) · [Architecture](ARCHITECTURE.md) · [ADR](docs/adr/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
