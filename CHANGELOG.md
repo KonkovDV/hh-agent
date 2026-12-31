@@ -1,6 +1,6 @@
 # История изменений
 
-## До следующего релиза
+## [1.19.0] — 2026-12-31
 
 - `VacancyInbox` автоматически принимает локальные карьерные фиды `.json` и `.csv` (наряду с `.html`/`.htm`/`.txt`/`.md`, `C-226`) с проверкой TOCTOU/ссылок/NUL, пропуском закрытых и устаревших записей и лимитом `_MAX_FEED_VACANCIES = 64`.
 - Добавлен скрипт полного Zero-PII цикла `scripts/auto_cycle.py` (`--ensure-docker`, `--purge-expired`, `--restore-drill`, `C-227`) с проверкой цепочки Меркла, бэкапов, `ghost-jobs`, `manual_submission == true` (строгий HITL) и флагом `--client none` в `scripts/check_runtime.py`; `scripts/check_mutations.py` расширен с `28/28` до **`29/29`** мутаций.
