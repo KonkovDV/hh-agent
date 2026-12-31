@@ -22,6 +22,9 @@ from hh_agent.application.blind_eval import (
     evaluate_blind_bundle,
     export_blind_packet,
     reconcile_reviewer_sheets,
+    reconciled_labels_from_dict,
+    reconciled_labels_to_dict,
+    reviewer_sheet_from_dict,
     validate_blind_bundle,
 )
 from hh_agent.application.local_heuristics import LocalHeuristicLLMProvider
@@ -51,7 +54,8 @@ def _profile(
     base = import_resume_text_to_profile(
         "Python-разработчик\nОпыт работы 5 лет\n- Разрабатывал сервисы на Python и PostgreSQL."
     )
-    return replace(base, full_name=full_name, email=email, phone=phone, telegram=telegram)
+    slots = tuple(replace(slot, updated_at=REF_TIME) for slot in base.resume_slots)
+    return replace(base, full_name=full_name, email=email, phone=phone, telegram=telegram, resume_slots=slots)
 
 
 def _vacancy(
@@ -565,3 +569,108 @@ def test_blind_eval_cli_end_to_end_roundtrip(tmp_path: Path, capsys: pytest.Capt
     assert out_json["reveal_receipt"]["dataset_sha256"] == sheet_a["dataset_sha256"]
     assert out_json["decisions"][0]["profession"] == "python"
     assert out_json["decisions"][0]["decision"] == "keep_filtered_tier1"
+
+    # Simulate a vacancy being closed after reviewers have submitted their labels.
+    bundle_data["pairs"][0]["vacancy"]["archived"] = True
+    bundle_path.write_text(json.dumps(bundle_data), encoding="utf-8")
+    previous = report_path.read_bytes()
+    assert main(["blind-eval", "evaluate", "--bundle", str(bundle_path), "--labels", str(reconciled_path),
+                 "--out", str(report_path)]) == 1
+    assert "DATASET_SHA256_MISMATCH" in capsys.readouterr().err
+    assert report_path.read_bytes() == previous
+
+
+def test_review_packet_masks_contacts_in_free_text_and_rejects_changed_context() -> None:
+    profile = _profile()
+    contact = "hr.recruit@example.org"
+    claim = replace(profile.evidence_facts[0], exact_claim=f"Проект {profile.full_name} {profile.email}")
+    slot = replace(profile.resume_slots[0], title=f"Python {profile.telegram}")
+    profile = replace(profile, evidence_facts=(claim,), resume_slots=(slot,))
+    vacancy = replace(_vacancy("job", description=f"Python {contact} {profile.phone}"),
+                      key_skills=("SQL", "@review_contact"), response_url="https://example.org/private")
+    pair = BlindEvalPair("pair", "python", "dev", profile, vacancy)
+    bundle = BlindBundle("trial", "synthetic", (pair,))
+    packet = export_blind_packet(bundle, "reader")
+    raw = json.dumps(packet, ensure_ascii=False)
+    for value in (profile.email, profile.phone, profile.telegram, profile.full_name, contact,
+                  "@review_contact", "https://example.org/private"):
+        assert value not in raw
+    row = packet["labels"][0]
+    assert row["vacancy"]["external_form"] is True and "Python" in raw
+    row.update(relevance=2, mandatory_violation=False, has_unknown_gap=False)
+    assert reviewer_sheet_from_dict(packet, bundle=bundle).labels[0].relevance == 2
+    row["vacancy"]["description"] = "Другая роль"
+    with pytest.raises(ValueError, match="REVIEW_CONTEXT_MISMATCH"):
+        reviewer_sheet_from_dict(packet, bundle=bundle)
+    with pytest.raises(ValueError, match="USE_PSEUDONYMOUS_CODES"):
+        export_blind_packet(bundle, profile.email)
+
+
+def test_blind_identity_covers_eligibility_intent_and_profile_evidence() -> None:
+    pair = BlindEvalPair("pair", "python", "dev", _profile(), _vacancy("job"))
+    bundle = BlindBundle("trial", "synthetic", (pair,))
+    expected = compute_bundle_sha256(bundle)
+    for fields in ({"archived": True}, {"has_test": True}, {"response_url": "https://example.org"},
+                   {"professional_role": "QA"}, {"reviewed_requirement": "Go"},
+                   {"published_at": REF_TIME.replace(year=2025)}):
+        changed = replace(pair, vacancy=replace(pair.vacancy, **fields))
+        assert compute_bundle_sha256(replace(bundle, pairs=(changed,))) != expected
+    for fields in ({"salary_floor_mode": "no_floor"}, {"work_format_slice": "office"},
+                   {"relocation_mode": "relocation_ready"},
+                   {"profile": replace(pair.profile, education="Другое образование")}):
+        assert compute_bundle_sha256(replace(bundle, pairs=(replace(pair, **fields),))) != expected
+
+
+@pytest.mark.parametrize("field,value", [
+    ("reviewer_a_mandatory_violation", "false"), ("reviewer_b_has_unknown_gap", 0),
+    ("reviewer_a_relevance", "2"), ("reviewer_b_relevance", 3), ("relevance", True),
+    ("relevance", 1), ("mandatory_violation", "false"), ("status", "adjudicated"),
+    ("pair_id", "other"), ("reviewer_a_relevance", 1),
+])
+def test_inconsistent_reconciled_rows_are_not_coerced(field: str, value: object) -> None:
+    bundle = BlindBundle("trial", "synthetic", (BlindEvalPair("pair", "python", "dev", _profile(), _vacancy("j")),))
+    rows = reconciled_labels_to_dict(_label_map(bundle, {"pair": (2, False, False)}))
+    rows["pair"][field] = value
+    with pytest.raises(ValueError):
+        reconciled_labels_from_dict(rows)
+
+
+def test_two_resume_versions_are_one_participant_and_protocol_records_policy() -> None:
+    pair = BlindEvalPair("a", "python", "v1", _profile(), _vacancy("first"), canonical_profile_id="candidate_1")
+    other = replace(pair, pair_id="b", profile_id="v2", vacancy=_vacancy("second"))
+    bundle = BlindBundle("trial", "synthetic", (pair, other))
+    labels = _label_map(bundle, {"a": (2, False, False), "b": (2, False, False)})
+    policy = ApplicationPolicy(min_tier1_score=0)
+    result = evaluate_blind_bundle(bundle, labels, LocalHeuristicLLMProvider, policy, now=REF_TIME)
+    assert result.decisions[0].reasons == ("INSUFFICIENT_PROFILES",)
+    assert all(m.profile_id == "candidate_1" and m.total_pairs == 2 for m in result.profile_metrics)
+    for changed, now in ((replace(policy, blacklisted_employers=("emp_first",)), REF_TIME),
+                         (policy, REF_TIME.replace(day=27))):
+        alt = evaluate_blind_bundle(bundle, labels, LocalHeuristicLLMProvider, changed, now=now)
+        assert result.reveal_receipt["protocol_sha256"] != alt.reveal_receipt["protocol_sha256"]
+    with pytest.raises(ValueError, match="INCONSISTENT_CANONICAL_PROFILE"):
+        validate_blind_bundle(replace(bundle, pairs=(pair, replace(other, profile_id="v1", canonical_profile_id="new"))))
+
+
+def test_pilot_example_rejects_string_flags_and_unbound_labels(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    example = Path(__file__).resolve().parents[1] / "examples/blind-eval/bundle.json"
+    src = json.loads(example.read_text(encoding="utf-8"))
+    src["pairs"][0]["vacancy"].pop("published_at")
+    bundle = tmp_path / "example.json"
+    bundle.write_text(json.dumps(src), encoding="utf-8")
+    out = tmp_path / "review.json"
+    cmd = ["blind-eval", "export", "--bundle", str(bundle), "--reviewer", "one", "--out", str(out)]
+    assert main(cmd) == 0
+    original = out.read_bytes()
+    assert main(cmd) == 0 and out.read_bytes() == original
+    sheet = json.loads(original)
+    assert len(sheet["labels"]) == 2
+    unbound = tmp_path / "unbound.json"
+    unbound.write_text('{"reconciled":{}}', encoding="utf-8")
+    assert main(["blind-eval", "evaluate", "--bundle", str(bundle), "--labels", str(unbound)]) == 1
+    assert "DATASET_SHA256_MISMATCH" in capsys.readouterr().err
+    src["pairs"][0]["vacancy"]["archived"] = "false"
+    bundle.write_text(json.dumps(src), encoding="utf-8")
+    assert main(cmd) == 1
+    assert "INVALID_BLIND_VACANCY_FLAG" in capsys.readouterr().err
+    assert out.read_bytes() == original
