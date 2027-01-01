@@ -2,7 +2,7 @@
 title: "27. Регуляторная и рыночная готовность к 2027 году"
 doc_id: "27"
 status: active
-version: "1.21.0"
+version: "1.21.1"
 last_updated: "2027-01-01"
 ---
 

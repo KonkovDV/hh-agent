@@ -62,14 +62,14 @@ python scripts/verify_dist.py outputs/dist_check
   JSON
   ```
 - [x] **Branch Protection Ruleset (`protect-main`, id `30977554`, активно с 2026-12-31) + автоматизация репозитория:** для `main` включены запрет удаления и force-push, обязательный PR и 4 проверки CI (`lint-and-typecheck`, `test (3.12)`, `test (3.13)`, `cli-and-site-smoke`); включены `allow_auto_merge=true`, `delete_branch_on_merge=true`, Dependabot vulnerability alerts и automated security fixes.
-- [ ] **Подпись тегов (`git tag -s` через SSH/GPG или `gitsign`):** добавить публичный ключ (например `~/.ssh/id_ed25519.pub`) в `GitHub → Settings → SSH and GPG keys` с типом **Signing Key**, настроить локальный git и проверять каждый релизный тег до отправки:
+- [ ] **Подпись тегов (`git tag -s` через SSH/GPG или `gitsign`):** локальный SSH-ключ подписи настроен `2027-01-01`; осталось добавить публичный ключ в `GitHub → Settings → SSH and GPG keys` с типом **Signing Key** и проверять каждый релизный тег до отправки:
   ```bash
   git config gpg.format ssh
   git config user.signingkey ~/.ssh/id_ed25519.pub
   git tag -s v1.18.4 -m "hh-agent v1.18.4"
   git verify-tag v1.18.4
   ```
-- [ ] **Жёсткая проверка подписи в `release.yml` (fail-closed):** включить переменную репозитория **после** настройки подписи тегов выше (без неё проверка в `release.yml` остаётся в информационном режиме):
+- [x] **Жёсткая проверка подписи в `release.yml` (fail-closed, включено `2027-01-01`):** переменная репозитория активна; до загрузки Signing Key в GitHub неподписанный тег в `origin` не отправляется:
   ```bash
   gh variable set REQUIRE_SIGNED_TAGS --body true
   ```
