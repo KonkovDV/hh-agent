@@ -15,6 +15,7 @@ from hh_agent.application.ghost_jobs import detect_repost
 from hh_agent.application.market_intelligence import compute_sector_arbitrage
 from hh_agent.application.offer_stage import LEGAL_DISCLAIMER, ContractCompanion, SalaryGapAnalyzer
 from hh_agent.application.pii import PIIRedactor
+from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine
 from hh_agent.application.radar_tools import TelegramVacancyParser, parse_hh_jobposting_html
 from hh_agent.application.reply_watch import ReplyCategory, ReplyClassification, ReplyClassifier
 from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, verify_holdout_bytes
@@ -36,6 +37,7 @@ from hh_agent.infrastructure.backup import export_workspace_backup, restore_work
 from hh_agent.infrastructure.credentials_import import resolve_credential_level
 from hh_agent.infrastructure.daily_backups import DailyBackups
 from hh_agent.infrastructure.hh_api_adapter import HH_API_VACANCY_POLICY_DATE, hh_api_access_advisory
+from hh_agent.infrastructure.loaders import vacancy_from_dict
 from hh_agent.infrastructure.notifiers import ConsoleNotifier
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
 from hh_agent.infrastructure.vacancy_inbox import VacancyInbox
@@ -384,3 +386,31 @@ def test_console_notifier_redacts_embedded_pii():
     assert "hr@example.org" not in card
     assert "[PII_PHONE_" in card
     assert "[PII_EMAIL_" in card
+
+
+def test_telegram_parser_extracts_agentic_skills_with_negex():
+    vac = TelegramVacancyParser().parse_raw_post(
+        "Senior AI Engineer\nСтек: Python, MCP, RAG.\nБез A2A.\nУдалённо."
+    ).vacancy
+    assert "mcp" in vac.key_skills
+    assert "rag" in vac.key_skills
+    assert "a2a" not in vac.key_skills
+
+
+def test_vacancy_from_dict_accepts_salary_amount_shorthand():
+    vac = vacancy_from_dict(
+        {
+            "vacancy_id": "v1",
+            "employer_id": "e1",
+            "employer_name": "Org",
+            "title": "Dev",
+            "salary": {"amount": 280000, "currency": "RUR", "gross": False},
+        }
+    )
+    assert vac.salary == SalaryRange(280000, 280000, "RUR", False)
+
+
+def test_funnel_diagnostics_excludes_withdrawn_from_submitted_count():
+    recs = FunnelDiagnosticsEngine().diagnose({"JUDGE_REJECTED": 3, "WITHDRAWN": 2})
+    assert recs[0].code == "INSUFFICIENT_SAMPLE_KEEP_COLLECTING"
+    assert recs[0].metric_value == 0.0
