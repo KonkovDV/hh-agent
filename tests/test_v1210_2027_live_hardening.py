@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from hh_agent.application.monetization import build_consultant_client_dossier_html
 from hh_agent.application.nlp_guard import extract_positive_tech_terms, is_negated
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine
@@ -218,7 +220,7 @@ def test_suffix_negex_matrix_html_agentic_skills_and_dossier_evidence() -> None:
     assert "</strong> —  <span" not in dossier_html
 
 
-def test_mcp_compact_json_and_quota_efficiency_tooling(capsys: Any) -> None:
+def test_mcp_compact_json_and_quota_efficiency_tooling(capsys: Any, tmp_path: Path) -> None:
     profile = load_candidate_profile(ROOT / "data" / "fixtures" / "candidate_profile.example.json")
     reg = MCPToolRegistry(policy=ApplicationPolicy(), profile=profile)
     res_resp = reg.handle_message(
@@ -244,7 +246,7 @@ def test_mcp_compact_json_and_quota_efficiency_tooling(capsys: Any) -> None:
 
     mut_mod = _load_script_mod("check_mutations")
     assert mut_mod.main(["--count"]) == 0
-    assert int(capsys.readouterr().out.strip()) == len(mut_mod.CASES) == 41
+    assert int(capsys.readouterr().out.strip()) == len(mut_mod.CASES) == 44
 
     gate_mod = _load_script_mod("agent_gate")
     fast_tests = gate_mod.select_fast_tests(["src/hh_agent/application/nlp_guard.py", "site/try.js"], root=ROOT)
@@ -261,6 +263,38 @@ def test_mcp_compact_json_and_quota_efficiency_tooling(capsys: Any) -> None:
         2.0,
     )
     assert fail_rep["ok"] is False and len(fail_rep["failures"]) == 3
+    fast_checks = {c.name: c.cmd for c in gate_mod.build_checks("fast", root=ROOT, base_ref="main")}
+    assert "--base-ref" in fast_checks["mutations_changed"] and "main" in fast_checks["mutations_changed"]
+    assert any(arg.startswith("cache_dir=") for arg in fast_checks["pytest_fast"])
+    with pytest.raises(ValueError, match="Invalid base_ref"):
+        gate_mod.detect_changed_files(root=ROOT, base_ref="--output=evil")
+    with pytest.raises(ValueError, match="Invalid base_ref"):
+        mut_mod._changed_modules(base_ref="--output=evil")
+
+    fenced_skill = tmp_path / "SKILL.md"
+    fenced_skill.write_text(
+        "---\nname: test\ndescription: Short skill description.\n---\n\n```md\n[ignored](missing.md)\n```\n",
+        encoding="utf-8",
+    )
+    assert skill_mod.check_skill_file(fenced_skill)["ok"] is True
+
+    leaked_skill = tmp_path / "LEAK_SKILL.md"
+    leaked_skill.write_text(
+        "---\nname: leak\ndescription: Short skill description.\n---\n\ntoken=ghp_" + ("a" * 24) + "\n",
+        encoding="utf-8",
+    )
+    assert skill_mod.check_skill_file(leaked_skill)["ok"] is False
+
+    # RT-14 / RT-15: _trim_output сохраняет хвост с FAILED, select_fast_tests покрывает монолиты, lint_claims отвергает --tag
+    trimmed = gate_mod._trim_output("." * 500 + "\nFAILED tests/test_demo.py::test_x - AssertionError", "")
+    assert "FAILED tests/test_demo.py::test_x" in trimmed and len(trimmed) <= gate_mod.MAX_SNIPPET_CHARS
+    assert "tests/test_mcp_agents.py" in gate_mod.select_fast_tests(["src/hh_agent/interfaces/mcp_server.py"], root=ROOT)
+
+    lint_mod = _load_script_mod("lint_claims")
+    ev_file = tmp_path / "evidence-summary.json"
+    ev_file.write_text(json.dumps({"version": "1.21.1", "source_revision": "abc"}), encoding="utf-8")
+    tag_errs = lint_mod.check_evidence_tag_sync(ev_file, tag="--evil")
+    assert tag_errs and "Недопустимое имя тега" in tag_errs[0]
 
 
 def test_build_site_readiness_2027_includes_active_mrot_2027(tmp_path: Path) -> None:

@@ -557,3 +557,29 @@ def test_negated_list_stops_at_positive_group():
         "Разработчик\nНужны Python и Docker, RAG и MCP не требуются."
     ).vacancy
     assert set(vac.key_skills) == {"python", "docker"}
+
+
+def test_prefix_list_keeps_scope_across_commas():
+    text = "Не требуется знание PHP, Go и Rust. Нужен Python."
+    assert extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP) == {"python"}
+
+
+def test_changed_feed_pauses_approved_draft(tmp_path):
+    from dataclasses import replace
+
+    from hh_agent.infrastructure.career_page_import import _store_row
+
+    vac = TelegramVacancyParser().parse_raw_post("Разработчик\nНужен Python.").vacancy
+    with SQLiteStateRepository(tmp_path / "feed.db") as repo:
+        repo.upsert_vacancy(vac)
+        repo.save_application(ApplicationRecord(vac.vacancy_id, vac.employer_id, state=ApplicationState.APPROVED))
+        _store_row(repo, replace(vac, description="Нужен Go."), closed=False, now=vac.published_at)
+        assert repo.get_application(vac.vacancy_id).state == ApplicationState.PAUSED_HUMAN_ACTION
+
+
+def test_retention_deadline_is_inclusive(tmp_path):
+    vac = TelegramVacancyParser().parse_raw_post("Разработчик\nНужен Python.").vacancy
+    with SQLiteStateRepository(tmp_path / "ttl.db") as repo:
+        repo.upsert_vacancy(vac)
+        ref = datetime.fromisoformat(repo._conn.execute("SELECT ingested_at FROM vacancies").fetchone()[0])
+        assert repo.purge_expired_data(0, now=ref)["purged_vacancies"] == 1

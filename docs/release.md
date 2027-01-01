@@ -12,7 +12,7 @@
 
 ## Локальная проверка
 
-Из чистого рабочего дерева с Python 3.12+ выполните команды ниже. Для повторной сборки используйте новый пустой каталог, чтобы случайно не проверить устаревший архив.
+Из чистого рабочего дерева с Python 3.12+ выполните единый релизный шлюз (`python scripts/agent_gate.py --tier release --json`) или пошаговые команды ниже. Для повторной сборки используйте новый пустой каталог, чтобы случайно не проверить устаревший архив.
 
 ```bash
 python -m pip install -e ".[dev]" build
@@ -29,7 +29,7 @@ python -m build --outdir outputs/dist_check
 python scripts/verify_dist.py outputs/dist_check
 ```
 
-[Проверка мутаций](../scripts/check_mutations.py) сначала запускает [граничные тесты](../tests/test_safety_boundaries.py) без изменений. Затем во временной копии пакета по одному меняет сорок одно правило (исходные пять, четыре проверки бэкапов/рублей/зонд-защиты, шесть инвариантов post-application: `StoryBank`, `FollowupCadence`, `ReplyClassifier`, `ghost_jobs`, `SalaryGapAnalyzer`, `ContractCompanion`, проверку SHA-256 снимка ESCO-RU, нейтрализацию разделителей в `spotlight_untrusted_text`, fail-closed пин holdout SHA-256, границу календарного МРОТ-2027, запрет `self_declared` в `credentials_import.py`, включительную границу `2027-02-08` в `hh_api_access_advisory`, allowlist метаданных `build_human_oversight_log`, порог `min_cell` в `compute_sector_arbitrage`, защиту hex-ID от ложной маскировки телефона в `pii.py`, разбор одиночной рублёвой суммы, `_detect_work_format` и агентные навыки с NegEx в `TelegramVacancyParser`, разбор `application/ld+json; charset=...` и агентные навыки в `parse_hh_jobposting_html`, разбиение абзацев `_split_contract_blocks` в `offer_stage.py`, лимит фида `_MAX_FEED_VACANCIES` в `vacancy_inbox.py`, запрет одиночных суррогатов в быстром RFC 8785 JCS `jcs_merkle.py`, лимит/NUL-фильтр `ingest_career_feed_upload` в `web_dashboard.py`, редакцию ПДн в `ConsoleNotifier._format_card`, поддержку `salary.amount` в `vacancy_from_dict`, исключение `WITHDRAWN` из `submitted_count` в `FunnelDiagnosticsEngine`, три инварианта `monetization.py`: границу `ref >= expires_dt`, обязательность `ossCoreAlwaysFree=True` и HTML-экранирование в white-label досье консультанта, а также суффиксный NegEx и границу положительного списка в `nlp_guard.py`, а также агентные навыки в `parse_hh_jobposting_html`). Для каждого изменения должен упасть предусмотренный тест с ошибкой утверждения. Ошибка импорта, пропуск, таймаут или потеря места замены останавливают проверку. Это фиксированный набор дефектов. Доля в нём не характеризует все возможные мутации программы.
+[Проверка мутаций](../scripts/check_mutations.py) сначала запускает [граничные тесты](../tests/test_safety_boundaries.py) без изменений. Затем во временной копии пакета по одному меняет сорок одно правило (исходные пять, четыре проверки бэкапов/рублей/зонд-защиты, шесть инвариантов post-application: `StoryBank`, `FollowupCadence`, `ReplyClassifier`, `ghost_jobs`, `SalaryGapAnalyzer`, `ContractCompanion`, проверку SHA-256 снимка ESCO-RU, нейтрализацию разделителей в `spotlight_untrusted_text`, fail-closed пин holdout SHA-256, границу календарного МРОТ-2027, запрет `self_declared` в `credentials_import.py`, включительную границу `2027-02-08` в `hh_api_access_advisory`, allowlist метаданных `build_human_oversight_log`, порог `min_cell` в `compute_sector_arbitrage`, защиту hex-ID от ложной маскировки телефона в `pii.py`, разбор одиночной рублёвой суммы, `_detect_work_format` и агентные навыки с NegEx в `TelegramVacancyParser`, разбор `application/ld+json; charset=...` и агентные навыки в `parse_hh_jobposting_html`, разбиение абзацев `_split_contract_blocks` в `offer_stage.py`, лимит фида `_MAX_FEED_VACANCIES` в `vacancy_inbox.py`, запрет одиночных суррогатов в быстром RFC 8785 JCS `jcs_merkle.py`, лимит/NUL-фильтр `ingest_career_feed_upload` в `web_dashboard.py`, редакцию ПДн в `ConsoleNotifier._format_card`, поддержку `salary.amount` в `vacancy_from_dict`, исключение `WITHDRAWN` из `submitted_count` в `FunnelDiagnosticsEngine`, три инварианта `monetization.py`: границу `ref >= expires_dt`, обязательность `ossCoreAlwaysFree=True` и HTML-экранирование в white-label досье консультанта, а также суффиксный NegEx и границу положительного списка в `nlp_guard.py`). Для каждого изменения должен упасть предусмотренный тест с ошибкой утверждения. Ошибка импорта, пропуск, таймаут или потеря места замены останавливают проверку. Это фиксированный набор дефектов. Доля в нём не характеризует все возможные мутации программы.
 
 [Проверка архивов](../scripts/verify_dist.py) сверяет имена и состав wheel и sdist, наличие типизации и таксономии. Скрипт создаёт `SHA256SUMS.txt` или сравнивает с существующим файлом. Для проверки скачанных файлов положите оба архива и исходный манифест в один каталог и запустите скрипт из исходников соответствующего тега с параметром `--tag`. Совпадение хешей удостоверяет соответствие манифесту. Происхождение проверяется отдельно.
 
@@ -43,7 +43,7 @@ python scripts/verify_dist.py outputs/dist_check
 
 ### Чек-лист настроек репозитория (выполняет владелец)
 
-Эти пункты требуют прав администратора GitHub и **не изменяются автоматически** из workflow (актуальный статус проверен через GitHub API на `2026-12-31`):
+Эти пункты требуют прав администратора GitHub и **не изменяются автоматически** из workflow (актуальный статус сверен `2027-01-01`):
 
 - [x] **Immutable Releases (включено 2026-12-31, `enabled=true`):** в `Settings → General → Releases` включены неизменяемые релизы (защита опубликованных `.whl`/`.tar.gz`/`SHA256SUMS.txt` от перезаписи):
   ```bash
@@ -62,12 +62,15 @@ python scripts/verify_dist.py outputs/dist_check
   JSON
   ```
 - [x] **Branch Protection Ruleset (`protect-main`, id `30977554`, активно с 2026-12-31) + автоматизация репозитория:** для `main` включены запрет удаления и force-push, обязательный PR и 4 проверки CI (`lint-and-typecheck`, `test (3.12)`, `test (3.13)`, `cli-and-site-smoke`); включены `allow_auto_merge=true`, `delete_branch_on_merge=true`, Dependabot vulnerability alerts и automated security fixes.
-- [ ] **Подпись тегов (`git tag -s` через SSH/GPG или `gitsign`):** локальный SSH-ключ подписи настроен `2027-01-01`; осталось добавить публичный ключ в `GitHub → Settings → SSH and GPG keys` с типом **Signing Key** и проверять каждый релизный тег до отправки:
+- [ ] **Подпись тегов SSH.** Сверьте аккаунт и публичный ключ из `user.signingkey`. Если ключ отсутствует в разделе GitHub Signing Keys, зарегистрируйте именно этот публичный ключ. Для этого нужна [возможность добавления ключей подписи](https://docs.github.com/en/rest/users/ssh-signing-keys#create-a-ssh-signing-key-for-the-authenticated-user). Проверьте автора тега и подтверждённую почту. Перед созданием тега дождитесь зелёного CI на итоговом коммите и успешного релизного шлюза. Запускайте команды по отдельности и остановитесь при любой ошибке.
+
   ```bash
-  git config gpg.format ssh
-  git config user.signingkey ~/.ssh/id_ed25519.pub
-  git tag -s v1.18.4 -m "hh-agent v1.18.4"
-  git verify-tag v1.18.4
+  git config --get user.signingkey
+  # Только для ещё не зарегистрированного ключа
+  gh ssh-key add "$(git config --path user.signingkey)" --type signing
+  python scripts/agent_gate.py --tier release --json
+  git tag -s v1.21.1 -m "hh-agent v1.21.1"
+  git verify-tag v1.21.1
   ```
 - [x] **Жёсткая проверка подписи в `release.yml` (fail-closed, включено `2027-01-01`):** переменная репозитория активна; до загрузки Signing Key в GitHub неподписанный тег в `origin` не отправляется:
   ```bash

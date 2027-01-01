@@ -17,7 +17,7 @@
 python scripts/agent_gate.py --tier fast --json      # 2–5 с: diff ruff/mypy/pytest/мутации
 python scripts/agent_gate.py --tier pr --json        # 1 раз перед PR: полный параллельный QA + _site
 python scripts/gen_repo_map.py --out outputs/repo_map.txt  # карта символов до чтения кода
-python scripts/check_mutations.py --workers auto --json    # 41/41 параллельных мутаций
+python scripts/check_mutations.py --workers auto --json    # 44/44 параллельных мутаций
 python scripts/check_runtime.py --require-backup     # единая проверка живого Docker/MCP/бэкапа
 # Ручной запасной прогон: ruff, mypy --strict, pytest --cov>=82, lint_claims, check_markdown_links, check_offline, build_site/verify_site
 # Не читайте целиком: web_dashboard.py, cli.py, CLAIMS_REGISTRY.md, CHANGELOG.md, mcp_server.py, storage_sqlite.py
@@ -42,12 +42,5 @@ python scripts/verify_dist.py outputs/dist_check   # проверка скача
 - **`ADR-004` / `ADR-005` (MCP & Web):** 28 read-only MCP (`readOnlyHint=true`, Zero-PII, компактный JSON); CSP без `innerHTML`, `Host 421`, `Origin`, CSRF, Bearer вне loopback.
 - **Приватность (152-ФЗ):** `PIIRedactor` до LLM и Merkle, `ru_cloud_only=true`, `purge_expired_data` с crypto-shredding.
 - **Синхронность (4 точки) и чистота доков:** `pyproject.toml`, `__init__.py`, `mcp_server.py`, `CITATION.cff`; ссылки только относительные `/`, `BANNED_CLAIMS.txt = 0`.
-- **Operator Mode (ежедневный поиск):** только read-only MCP (`express --compact`), без чтения `src/` и запуска тестов.
+- **Operator Mode (ежедневный поиск):** Для ежедневного триажа используйте `hh-agent-mcp --tool-profile core` (7 команд и `discover_tools`). Используйте только read-only MCP (`express --compact`), без чтения `src/` и запуска тестов.
 - **Maintainer Mode (правки):** `agent_gate.py --tier fast` в цикле, `--tier pr` один раз перед PR; предохранитель LLM срабатывает после 2 ошибок (`quota_guard_tripped=True`).
-
-
-
-
-
-
-

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -18,15 +19,20 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from hh_agent.safety.prompt_guard import detect_prompt_injection  # noqa: E402
+
 DEFAULT_SKILL_GLOB = "examples/skills/*/SKILL.md"
 MAX_METADATA_TOKENS = 100
 MAX_BODY_LINES = 500
 MAX_REFERENCE_LINES = 500
 
-_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+_FENCED_RE = re.compile(r"```.*?```", re.DOTALL)
+_LINK_RE = re.compile(r"!?\[[^\[\]\n]*\]\(([^)\n]+)\)")
 _WORD_RE = re.compile(r"\S+")
 _SECRET_RE = re.compile(
-    r"(?:bearer\s+[a-z0-9._\-]{8,}|hh_agent_mcp_token\s*=\s*\S+|-----begin\s+(?:rsa|ec|openssh|private)\s+key-----)",
+    r"(?:bearer\s+[a-z0-9._\-]{8,}|hh_agent_mcp_token\s*=\s*\S+|-----begin\s+(?:rsa|ec|openssh|private)\s+key-----|"
+    r"ghp_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|sk-[a-z0-9_-]{20,}|xox[baprs]-[a-z0-9_-]{10,}|glpat-[a-z0-9_-]{10,}|AIza[0-9A-Za-z_\-]{20,})",
     re.IGNORECASE,
 )
 
@@ -55,6 +61,25 @@ def _split_frontmatter(raw: str) -> tuple[str, str]:
     return "\n".join(lines[1:end_idx]), "\n".join(lines[end_idx + 1 :])
 
 
+def _linked(path: Path) -> bool:
+    for entry in (path, *path.parents):
+        if entry.is_symlink() or entry.is_junction():
+            return True
+        if entry == ROOT:
+            break
+    return False
+
+
+def _inspect(label: str, text: str, errors: list[str]) -> str:
+    if _SECRET_RE.search(text):
+        errors.append(f"Обнаружен потенциальный секрет в {label}")
+    if re.search(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", text):
+        errors.append(f"Скрытые символы в {label}")
+    if detect_prompt_injection(text):
+        errors.append(f"Prompt injection в {label}")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def check_skill_file(
     skill_path: Path,
     *,
@@ -63,14 +88,16 @@ def check_skill_file(
 ) -> dict[str, Any]:
     """Проверяет один `SKILL.md` и его `references/` на бюджет токенов и безопасность."""
     errors: list[str] = []
+    if _linked(skill_path.absolute()):
+        return {"skill": skill_path.name, "ok": False, "errors": ["SKILL.md не может быть символической ссылкой"]}
     skill_dir = skill_path.parent.resolve()
-    raw = skill_path.read_text(encoding="utf-8")
+    raw = skill_path.read_bytes().decode("utf-8")
 
     try:
         frontmatter, body = _split_frontmatter(raw)
     except ValueError as exc:
         return {
-            "skill": skill_path.relative_to(ROOT).as_posix() if skill_path.is_relative_to(ROOT) else skill_path.name,
+            "skill": skill_path.resolve().relative_to(ROOT).as_posix() if skill_path.resolve().is_relative_to(ROOT) else skill_path.name,
             "ok": False,
             "errors": [str(exc)],
         }
@@ -87,19 +114,30 @@ def check_skill_file(
         errors.append(f"Превышен бюджет метаданных: {meta_tokens} > {max_metadata_tokens} токенов")
     if body_lines > max_body_lines:
         errors.append(f"Превышена длина тела SKILL.md: {body_lines} > {max_body_lines} строк")
-    if _SECRET_RE.search(raw):
-        errors.append("Обнаружен потенциальный секрет или токен в SKILL.md")
+    digest = _inspect("SKILL.md", raw, errors)
+    references: set[Path] = set()
+    ref_dir = skill_dir / "references"
+    if _linked(ref_dir):
+        errors.append("references symlink запрещён")
+    elif ref_dir.is_dir():
+        for base, directories, files in ref_dir.walk():
+            for name in directories.copy():
+                if _linked(base / name):
+                    directories.remove(name)
+                    errors.append("references symlink запрещён")
+            references.update(base / name for name in files)
 
     refs_checked: list[dict[str, Any]] = []
-    for match in _LINK_RE.finditer(body):
-        href = match.group(1).strip().split()[0].strip("<>")
+    body_for_links = _FENCED_RE.sub("", body)
+    for match in _LINK_RE.finditer(body_for_links):
+        href = (match.group(1).split() or [""])[0].strip("<>")
         if href.startswith(("http://", "https://", "mailto:", "#")):
             continue
         target_rel = href.split("#", 1)[0]
         if not target_rel:
             continue
         candidate = skill_dir / target_rel
-        if candidate.is_symlink() or candidate.is_junction():
+        if ".." in Path(target_rel).parts or Path(target_rel).anchor or _linked(candidate):
             errors.append(f"Ссылка на symlink запрещена: {href}")
             continue
         resolved = candidate.resolve()
@@ -109,17 +147,22 @@ def check_skill_file(
         if not resolved.is_file():
             errors.append(f"Битая ссылка в навыке: {href}")
             continue
-        ref_text = resolved.read_text(encoding="utf-8")
+        references.add(resolved)
+    for resolved in sorted(references):
+        target_rel = resolved.relative_to(skill_dir).as_posix()
+        if _linked(resolved) or not resolved.is_file():
+            errors.append(f"Недопустимый файл references: {target_rel}")
+            continue
+        ref_text = resolved.read_bytes().decode("utf-8")
         ref_lines = len(ref_text.splitlines())
         if ref_lines > MAX_REFERENCE_LINES:
             errors.append(f"Справочный файл {target_rel} превышает {MAX_REFERENCE_LINES} строк ({ref_lines})")
-        if _SECRET_RE.search(ref_text):
-            errors.append(f"Обнаружен потенциальный секрет в {target_rel}")
-        refs_checked.append({"path": target_rel, "lines": ref_lines, "est_tokens": estimate_tokens(ref_text)})
+        ref_digest = _inspect(target_rel, ref_text, errors)
+        refs_checked.append({"path": target_rel, "sha256": ref_digest, "lines": ref_lines, "est_tokens": estimate_tokens(ref_text)})
 
     rel_label = skill_path.resolve().relative_to(ROOT).as_posix() if skill_path.resolve().is_relative_to(ROOT) else skill_path.name
     return {
-        "skill": rel_label,
+        "skill": rel_label, "sha256": digest,
         "ok": not errors,
         "metadata_tokens": meta_tokens,
         "max_metadata_tokens": max_metadata_tokens,

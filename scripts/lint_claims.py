@@ -44,7 +44,7 @@ def _iter_repo_files(subdirs: tuple[str, ...]) -> list[Path]:
         if not base.exists():
             continue
         for path in sorted(base.rglob("*")):
-            if not path.is_file() or path.suffix not in SUFFIXES or path.name in SKIP_FILES:
+            if not path.is_file() or path.suffix not in TARGET_SUFFIXES or path.name in SKIP_FILES:
                 continue
             if any(part in SKIP_DIRS or part.endswith(".egg-info") for part in path.relative_to(ROOT).parts):
                 continue
@@ -72,7 +72,7 @@ def check_banned_claims(targets: list[Path] | None = None) -> tuple[int, list[st
                     hits.append(f"{path.as_posix()}: найдена запрещённая формулировка «{phrase}»")
         return len(phrases), hits
 
-    for path in _iter_repo_files(("docs", "src", "site", "scripts")):
+    for path in _iter_repo_files(("docs", "src", "site", "scripts", "examples", "datasheets", "model_cards")):
         text = path.read_text(encoding="utf-8", errors="ignore").casefold()
         rel = path.relative_to(ROOT).as_posix()
         for phrase in phrases:
@@ -243,18 +243,20 @@ def check_evidence_tag_sync(evidence_path: Path, tag: str | None = None) -> list
             ["git", "tag", "--sort=-v:refname"],
             cwd=ROOT,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
         if proc.returncode != 0 or not proc.stdout.strip():
             return ["Не удалось определить последний git-тег для сверки evidence-summary.json"]
         resolved_tag = proc.stdout.splitlines()[0].strip()
+    if resolved_tag.startswith("-"):
+        return [f"Недопустимое имя тега: {resolved_tag!r}"]
     expected_version = resolved_tag.removeprefix("v")
     rev_proc = subprocess.run(
         ["git", "rev-parse", f"{resolved_tag}^{{commit}}"],
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         check=False,
     )
     if rev_proc.returncode != 0:
@@ -277,19 +279,32 @@ def check_mutation_counts() -> list[str]:
     count = int(
         subprocess.check_output(
             [sys.executable, str(ROOT / "scripts/check_mutations.py"), "--count"],
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
         )
     )
     errors: list[str] = []
     pattern = re.compile(
-        r"\b(?:(\d+)/)?(\d+)[`*]*\s+(?:isolated\s+)?(?:boundary mutations?\b|граничных\s+мутац)",
+        r"(?:\b(?:(\d+)/)?(\d+)[`*]*\s+(?:isolated\s+|параллельных\s+|изолированных\s+)?(?:boundary mutations?\b|граничных\s+мутац|мутаций\b)|check_mutations\.py`?\s*\(?[`*]*(\d+)/(\d+))",
         re.I,
     )
-    for name in ("CITATION.cff", "README.md", "README.en.md"):
+    for name in (
+        "CITATION.cff",
+        "docs/05_AUDIT_REDTEAM_MURDER_BOARD.md",
+        "README.md",
+        "README.en.md",
+        "SECURITY.md",
+        "ARCHITECTURE.md",
+        "AGENTS.md",
+        "docs/27_2027_REGULATORY_AND_MARKET_READINESS.md",
+    ):
         doc = ROOT / name
-        if not doc.is_file():
-            continue
-        for match in pattern.finditer(doc.read_text(encoding="utf-8")):
+        content = doc.read_text(encoding="utf-8") if doc.is_file() else ""
+        if name.startswith("docs/05_"):
+            content = content.partition("## 5.")[2].partition("## 6.")[0]
+        matches = list(pattern.finditer(content))
+        if not matches and name != "CITATION.cff":
+            errors.append(f"{name}: отсутствует актуальное число мутаций")
+        for match in matches:
             if any(int(value) != count for value in match.groups() if value):
                 errors.append(f"{name}: число мутаций расходится с check_mutations.py --count ({count})")
     return errors
@@ -311,6 +326,20 @@ def check_doc_version_headers() -> list[str]:
             errors.append(f"docs/05_AUDIT_REDTEAM_MURDER_BOARD.md: version в frontmatter расходится с {expected}")
         if "— `hh-agent v0.3.0`" in text05:
             errors.append("docs/05_AUDIT_REDTEAM_MURDER_BOARD.md: заголовок H1 всё ещё содержит устаревшее v0.3.0")
+    history = ROOT / "docs/20_AGI_FIRST_PRINCIPLES_AND_SOTA_PLAN_2026_2028.md"
+    if not re.search(r"^status: historical$", history.read_text(encoding="utf-8"), re.M):
+        errors.append("docs/20: первоначальный план должен быть помечен historical")
+    for rel in (
+        "docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md",
+        "docs/12_MCP_AGENT_INTEGRATION.md",
+        "docs/27_2027_REGULATORY_AND_MARKET_READINESS.md",
+    ):
+        doc_path = ROOT / rel
+        if doc_path.is_file():
+            doc_text = doc_path.read_text(encoding="utf-8")
+            m_ver = re.search(r'^version:\s*"([^"]+)"', doc_text, re.MULTILINE)
+            if not m_ver or m_ver.group(1) != expected:
+                errors.append(f"{rel}: version в frontmatter расходится с {expected}")
     eval_md = ROOT / "docs" / "evaluation.md"
     if eval_md.is_file():
         text_eval = eval_md.read_text(encoding="utf-8")
@@ -353,6 +382,12 @@ def main(argv: list[str] | None = None) -> int:
 
     n_phrases, claim_hits = check_banned_claims()
     ver_hits = check_version_sync() + check_mutation_counts() + check_doc_version_headers()
+    for module in ("interfaces", "application"):
+        for source in (ROOT / "src/hh_agent" / module).rglob("*.py"):
+            if re.search(r"8-фактор|МРОТ[ -]2026(?!/)", source.read_text(encoding="utf-8")):
+                ver_hits.append(f"{source.name}: устаревшее описание факторов риска или МРОТ")
+    if "TXT, MD, HTML, JSON или CSV" not in (ROOT / "README.md").read_text(encoding="utf-8"):
+        ver_hits.append("README.md: неполный список форматов VacancyInbox")
     skip_hits = check_no_skipped_tests()
     range_hits = check_claims_registry_range()
     mcp_hits = check_mcp_tool_count_sync()

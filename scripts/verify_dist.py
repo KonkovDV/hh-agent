@@ -29,7 +29,7 @@ def check_names(names: list[str], prefix: str) -> None:
         path = PurePosixPath(name)
         if (
             path.is_absolute() or ":" in name or "\\" in name or ".." in path.parts or str(path) != name.rstrip("/")
-            or {"private", ".git", "outputs", "_site", "__pycache__"} & set(path.parts)
+            or {"private", ".git", "outputs", "_site", "__pycache__", ".cache"} & set(path.parts)
             or path.name.startswith((".env", ".coverage"))
             or path.name in {"config.local.toml", "policy.local.json"}
             or path.suffix in {".db", ".sqlite", ".sqlite3", ".pyc"}

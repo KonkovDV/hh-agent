@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Final, TextIO
 
 from hh_agent import __version__
+from hh_agent.application.a2a_protocol import ROLE_ANALYST_TOOLS, ROLE_PREP_TOOLS, ROLE_SCOUT_TOOLS
 from hh_agent.application.chat_copilot import EmployerChatCoPilot
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
 from hh_agent.application.employer_osint import (
@@ -231,6 +232,13 @@ def _jsonrpc_result(request_id: object, result: dict[str, Any]) -> dict[str, Any
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
 
+TOOL_PROFILES = {
+    "core": ("parse_telegram_vacancy", "score_vacancy", "select_resume_slot", "simulate_hh_8_readers",
+             "analyze_career_gap", "verify_with_notary", "build_interview_prep"),
+    "scout": ROLE_SCOUT_TOOLS, "analyst": ROLE_ANALYST_TOOLS, "prep": ROLE_PREP_TOOLS, "full": (),
+}
+
+
 class MCPToolRegistry:
     """Лёгкий stdlib-реестр инструментов, ресурсов и промптов Model Context Protocol (MCP)."""
 
@@ -239,7 +247,12 @@ class MCPToolRegistry:
         policy: ApplicationPolicy | None = None,
         profile: CandidateProfile | None = None,
         db_path: str | None = None,
+        *,
+        tool_profile: str = "full",
     ) -> None:
+        if tool_profile not in TOOL_PROFILES:
+            raise ValueError("Unknown MCP tool profile")
+        self.tool_profile = tool_profile
         self.policy = policy or ApplicationPolicy()
         self.profile = profile
         self.db_path = db_path
@@ -296,6 +309,15 @@ class MCPToolRegistry:
             "analyze_contract_clauses": self._tool_analyze_contract_clauses,
             "compute_salary_gap": self._tool_compute_salary_gap,
         }
+
+        if tool_profile != "full":
+            self._handlers = {name: self._handlers[name] for name in TOOL_PROFILES[tool_profile]}
+            if tool_profile == "core":
+                self._handlers["discover_tools"] = self._discover_tools
+
+    def _discover_tools(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {"active": self.tool_profile, "profiles": {k: v for k, v in TOOL_PROFILES.items() if k != "full"},
+                "full": "All role tools. Restart with --tool-profile to switch."}
 
     def list_tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = [
@@ -492,7 +514,7 @@ class MCPToolRegistry:
             },
             {
                 "name": "parse_telegram_vacancy",
-                "description": "Парсит сырой пост вакансии из Telegram-канала в модель Vacancy и выполняет 8-факторный Red-Flag анализ.",
+                "description": "Парсит сырой пост вакансии из Telegram-канала в модель Vacancy и выполняет 9-факторный Red-Flag анализ.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -532,7 +554,7 @@ class MCPToolRegistry:
             },
             {
                 "name": "get_market_pulse_and_quartiles",
-                "description": "Рыночные квартили net RUB (порог MIN_CELL=5, МРОТ 2026, wide fork >3.5x) и пульс воронки (текущее окно vs предыдущее).",
+                "description": "Рыночные квартили net RUB (порог MIN_CELL=5, календарный МРОТ (28 935 ₽ с 01.01.2027, 357-ФЗ, 27 093 ₽ в 2026 году), wide fork >3.5x) и пульс воронки (текущее окно vs предыдущее).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -609,6 +631,12 @@ class MCPToolRegistry:
                 },
             },
         ]
+        if self.tool_profile == "core":
+            tools.append({
+                "name": "discover_tools", "description": "List role profiles and tool names without switching profiles.",
+                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            })
+        tools = [tool for tool in tools if tool["name"] in self._handlers]
         for tool in tools:
             tool["annotations"] = dict(_READ_ONLY_ANNOTATIONS)
         return tools
@@ -1481,6 +1509,7 @@ def build_registry_from_env(
     policy_path: str | None = None,
     profile_path: str | None = None,
     db_path: str | None = None,
+    tool_profile: str = "full",
 ) -> MCPToolRegistry:
     """Собирает `MCPToolRegistry` из явных путей или переменных окружения."""
     eff_policy = policy_path or os.environ.get("HH_AGENT_POLICY") or "config/config.example.toml"
@@ -1488,7 +1517,7 @@ def build_registry_from_env(
     eff_db = db_path if db_path is not None else os.environ.get("HH_AGENT_DB")
     policy = load_policy(eff_policy) if eff_policy and Path(eff_policy).exists() else ApplicationPolicy()
     profile = load_candidate_profile(eff_profile) if eff_profile and Path(eff_profile).exists() else None
-    return MCPToolRegistry(policy=policy, profile=profile, db_path=eff_db)
+    return MCPToolRegistry(policy=policy, profile=profile, db_path=eff_db, tool_profile=tool_profile)
 
 
 def main_cli(argv: list[str] | None = None) -> int:
@@ -1503,9 +1532,11 @@ def main_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--policy")
     parser.add_argument("--profile")
     parser.add_argument("--db")
+    parser.add_argument("--tool-profile", choices=tuple(TOOL_PROFILES), default="full")
     args = parser.parse_args(argv)
 
     registry = build_registry_from_env(
+        tool_profile=args.tool_profile,
         policy_path=args.policy,
         profile_path=args.profile,
         db_path=args.db,

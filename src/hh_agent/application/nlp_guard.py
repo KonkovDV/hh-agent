@@ -26,88 +26,27 @@ _LOOKALIKES = str.maketrans(
     }
 )
 
-_RU_VERBS = (
-    r"работал\w*|работаю|знаю|знаком\w*|использовал\w*|использую|используем|владею|"
-    r"пробовал\w*|умею|применял\w*|изучал\w*|сталкивал\w*|писал\w*|требу\w*|нуж\w*|имею\s+опыта"
+# Scope rules operate on gaps between non-overlapping mentions, never on a truncated line.
+_BOUNDARY = re.compile(r"[!?;()\n•]|\.(?=\s|$)|\b(?:но|однако|зато|а также|а|but|however)\b", re.I)
+_JOIN = re.compile(r"(?:,|,?\s*(?:и|или|and|or|nor|[&+/]))", re.I)
+_HEAD = re.compile(r"\b(?:опыт(?:\s+работы)?(?:\s+с)?|знани[ея]|владени[ея]|experience(?:\s+(?:with|in))?|knowledge(?:\s+of)?)\s*:?$", re.I)
+_POSITIVE = re.compile(r"\b(?:нуж(?:ен|н[аоы])|требу\w*|обязател\w*|желател\w*|стек|знаю|stack|need|must have|required|preferred)\s*:?$", re.I)
+_PREDICATE = (
+    r"не\s+(?:требу\w*|потребу\w*|нуж(?:ен|н[аоы])|использ\w*|примен\w*|актуал\w*|име(?:ет|ют)\s+значения"
+    r"|работа\w*|знаю|знаком\w*|владею|пробовал\w*|умею|изучал\w*|сталкивал\w*|писал\w*|имею\s+опыта)"
+    r"|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used"
 )
-_NEG_TRIGGER_RE = re.compile(
-    r"(?<![\w-])(?:"
-    rf"не\s+(?:{_RU_VERBS})|нет\s+(?:опыта|навыков|знаний)|отсутству\w*\s+опыт\w*"
-    r"|переписыва\w*\s+(?:с|на)|отказыва\w*\s+от|уходим\s+с"
-    r"|хочу\s+(?:изучить|освоить|попробовать)|планирую(?:\s+(?:изучить|освоить))?"
-    r"|no\s+(?:experience|knowledge|exposure)|not\s+(?:familiar|experienced|required|using)|never\s+(?:used|worked|tried)"
-    r")(?![\w-])",
-    re.IGNORECASE,
+_SUFFIX = re.compile(r"^[ \t—–-]*(?:" + _PREDICATE + r")\b", re.I)
+_PLURAL = re.compile(r"(?:ются|нужны|актуальны|имеют\s+значения)$|^(?:are|not|no longer)", re.I)
+_PREFIX = re.compile(
+    r"\b(?:" + _PREDICATE +
+    r"|нет\s+(?:опыта|навыков|знани[йя])|без(?=\s+(?:опыта|знани[йя]|навыков)\b|\s+$)|отсутству\w*\s+опыт\w*|переписыва\w*\s+с|отказыва\w*\s+от|уходим\s+с"
+    r"|хочу\s+(?:изучить|освоить|попробовать)|планирую|without(?=\s+(?:experience|knowledge|exposure)\b|\s+$)|no\s+(?:experience|knowledge|exposure)"
+    r"|not\s+(?:familiar|experienced|using)|never\s+(?:used|worked|tried)|(?:do\s+not|don['’]t)\s+use|neither"
+    r")\b[ \t:—–-]+(?:(?:\w+)[ \t:—–-]+){0,3}$", re.I,
 )
-_NEG_ADJACENT_RE = re.compile(r"(?<![\w-])(?:без|without)\s+$", re.IGNORECASE)
-_NEG_SUFFIX_SINGLE_RE = re.compile(
-    r"(?<![\w-])(?:"
-    r"не\s+(?:требуется|потребуется|нужен|нужна|нужно|используется|применяется|актуален|актуальна|актуально|имеет\s+значения"
-    r"|знаю|использовал[аи]?|использую|применял[аи]?|владею|изучал[аи]?|работал[аи]?)"
-    r"|(?:is\s+not|isn't|not)\s+(?:required|needed|used|necessary)"
-    r"|no\s+longer\s+used"
-    r")(?![\w-])",
-    re.IGNORECASE,
-)
-_NEG_SUFFIX_PLURAL_RE = re.compile(
-    r"(?<![\w-])(?:"
-    r"не\s+(?:требуются|потребуются|нужны|используются|применяются|актуальны|имеют\s+значения)"
-    r"|(?:are\s+not|aren't|not)\s+(?:required|needed|used|necessary)"
-    r"|no\s+longer\s+used"
-    r")(?![\w-])",
-    re.IGNORECASE,
-)
-_AFTER_TERM = re.compile(
-    r"\b(?:не[ \t]{1,3}(?:требуется|требуются|потребуется|потребуются|нужен|нужна|нужно|нужны|"
-    r"используется|используются|применяется|применяются|используем|использую|применяем|применяю|"
-    r"знаю|использовал[аи]?|применял[аи]?|владею|изучал[аи]?|работал[аи]?)"
-    r"|(?:is[ \t]{1,3}|isn't[ \t]{1,3}|are[ \t]{1,3}|aren't[ \t]{1,3})?not[ \t]{1,3}(?:required|needed|used|necessary)"
-    r"|no[ \t]{1,3}longer[ \t]{1,3}used)\b",
-    re.IGNORECASE,
-)
-_POSITIVE_PREFIX = re.compile(
-    r"\b(?:нуж(?:ен|на|ны|но)|требу(?:ется|ются)|обязател(?:ен|ьн\w*)|желател\w*|"
-    r"required|must have|need|preferred)\b[ \t:—-]{0,4}$",
-    re.IGNORECASE,
-)
-_JOIN_CONJUNCTIONS = frozenset({"и", "или", "and", "or"})
+_TOKEN = re.compile(r"[\w+#./-]+")
 
-
-def _skip_suffix_gap(text: str, pos: int) -> int:
-    """Линейно пропускает горизонтальные пробелы и одиночный разделитель `-—–:` без backtracking."""
-    n = len(text)
-    while pos < n and text[pos] in " \t":
-        pos += 1
-    if pos < n and text[pos] in "-—–:":
-        pos += 1
-        while pos < n and text[pos] in " \t":
-            pos += 1
-    return pos
-
-
-def _is_list_join(text: str, start: int, end: int) -> bool:
-    """Линейная проверка связки списка навыков (`,`, `, и`, `и`, `или`, `and`, `or`) без regex ReDoS."""
-    if start >= end:
-        return False
-    seg = text[start:end].strip(" \t").lower()
-    if seg == ",":
-        return True
-    if seg.startswith(","):
-        rest = seg[1:].strip(" \t")
-        return not rest or rest in _JOIN_CONJUNCTIONS
-    return seg in _JOIN_CONJUNCTIONS
-_NEG_SUFFIX_DIRECT_ACTIVE_RE = re.compile(
-    r"^[\s—–-]*не\s+(?:используем|использую|применяем|применяю)(?![\w-])",
-    re.IGNORECASE,
-)
-_CONJ_SPLIT_RE = re.compile(r"(?<!\w)(?:и|или|and|or)(?!\w)|[&+/]", re.IGNORECASE)
-_TOKEN_TAIL_RE = re.compile(r"[A-Za-zА-Яа-яёЁ0-9+#/.\-]+")
-_CLAUSE_END_RE = re.compile(
-    r"[.;:!?,()\[\]\n•|]|(?<!\w)(?:но|а|однако|зато|but|however)(?!\w)",
-    re.IGNORECASE,
-)
-_WORD_RE = re.compile(r"\w+")
-_NEG_WINDOW_WORDS = 3
 
 _SENIORITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("principal", re.compile(r"\b(?:principal|staff|distinguished|architect|архитектор|head\s+of|cto)\b", re.IGNORECASE)),
@@ -131,133 +70,114 @@ def fold_lookalikes(text: str) -> str:
     return text.translate(_LOOKALIKES)
 
 
-def is_negated(text: str, start: int, end: int | None = None) -> bool:
-    """NegEx: префиксное ('без/не работал') и суффиксное ('MCP не требуется') отрицание в пределах клаузы."""
-    left = text[max(0, start - 120) : start]
-    ends = list(_CLAUSE_END_RE.finditer(left))
-    if ends:
-        left = left[ends[-1].end() :]
-    if _NEG_ADJACENT_RE.search(left):
-        return True
-    if any(len(_WORD_RE.findall(left[m.end() :])) <= _NEG_WINDOW_WORDS for m in _NEG_TRIGGER_RE.finditer(left)):
-        return True
-
-    if end is None:
-        tok_match = _TOKEN_TAIL_RE.match(text, start)
-        token_end = tok_match.end() if tok_match else start
-    else:
-        token_end = end
-    right = text[token_end : min(len(text), token_end + 120)]
-    right_end = _CLAUSE_END_RE.search(right)
-    if right_end:
-        right = right[: right_end.start()]
-    if _NEG_SUFFIX_DIRECT_ACTIVE_RE.search(right):
-        return True
-    for m in _NEG_SUFFIX_PLURAL_RE.finditer(right):
-        gap = right[: m.start()]
-        gap_words = _WORD_RE.findall(gap)
-        if len(gap_words) > _NEG_WINDOW_WORDS:
-            continue
-        conjs = list(_CONJ_SPLIT_RE.finditer(gap))
-        if not conjs or _WORD_RE.findall(gap[conjs[-1].end() :]):
-            return True
-    for m in _NEG_SUFFIX_SINGLE_RE.finditer(right):
-        gap = right[: m.start()]
-        if not _CONJ_SPLIT_RE.search(gap) and len(_WORD_RE.findall(gap)) <= _NEG_WINDOW_WORDS:
-            return True
-    return False
-
-
 @lru_cache(maxsize=64)
-def _patterns(
+def _vocabulary(
     terms: frozenset[str], synonyms: tuple[tuple[str, str], ...],
-) -> tuple[tuple[str, re.Pattern[str], bool], ...]:
-    """Кэшируем только словарь. Тексты кандидатов и вакансий в ключ не входят."""
+) -> tuple[dict[str, str], re.Pattern[str]]:
     names = {term: term for term in terms}
-    names.update((alias, term) for alias, term in synonyms if term in terms)
-    return tuple(
-        (term, re.compile(
-            rf"(?<![A-Za-zА-Яа-яёЁ0-9+#/]){re.escape(alias)}(?![A-Za-zА-Яа-яёЁ0-9+#/])",
-            re.IGNORECASE,
-        ), alias.isascii())
-        for alias, term in sorted(names.items(), key=lambda kv: -len(kv[0]))
-    )
+    names.update((alias, term) for alias, term in synonyms if term in terms and alias)
+    choices = "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True))
+    return names, re.compile(r"(?<![\w+#])(?:" + choices + r")(?![\w+#])", re.I)
 
 
-def negated_lists(
-    text: str,
-    known_terms: frozenset[str],
-    synonym_map: dict[str, str],
-) -> tuple[set[int], set[int]]:
-    """Позиции навыков и запятых внутри списка с общим отрицанием справа."""
-    if not _AFTER_TERM.search(text) or not re.search(r",|\b(?:и|или|and|or)\b", text, re.I):
-        return set(), set()
+def _mentions(text: str, terms: frozenset[str], synonyms: dict[str, str]) -> list[tuple[int, int, str]]:
+    if not terms:
+        return []
+    names, pattern = _vocabulary(terms, tuple(synonyms.items()))
+    starts: dict[int, tuple[int, int, str]] = {}
     folded = fold_lookalikes(text)
-    spans: dict[int, int] = {}
-    for _, pattern, allow_fold in _patterns(known_terms, tuple(synonym_map.items())):
-        for source in (text, folded) if allow_fold and text != folded else (text,):
-            for match in pattern.finditer(source):
-                spans[match.start()] = max(spans.get(match.start(), 0), match.end())
-
-    positive: set[int] = set()
-    previous = -1
-    for start, end in sorted(spans.items()):
-        if start < previous:
-            continue
-        if _POSITIVE_PREFIX.search(text[max(0, start - 64) : start]) or (
-            previous in positive
-            and _is_list_join(text, previous, start)
-            and text.find(",", previous, start) < 0
-        ):
-            positive.add(end)
-        previous = end
-
-    negated: set[int] = set()
-    commas: set[int] = set()
-    following = -1
-    plural = False
-    for start in sorted(spans, reverse=True):
-        end = spans[start]
-        gap_end = _skip_suffix_gap(text, end)
-        marker = _AFTER_TERM.match(text, gap_end)
-        if marker:
-            plural = marker[0].lower().endswith(("требуются", "потребуются", "нужны", "используются", "применяются", "required", "needed"))
-        elif following >= end and _is_list_join(text, end, following):
-            comma = text.find(",", end, following)
-            if not plural or (comma != -1 and end in positive):
-                following = -1
+    for source in (text, folded) if folded != text else (text,):
+        for match in pattern.finditer(source):
+            token = match[0].lower()
+            if token not in names or (source is not text and not token.isascii()):
                 continue
-            if comma != -1:
-                commas.add(comma)
-        else:
-            following = -1
-            continue
-        negated.add(start)
-        following = start
-    return negated, commas
+            i, j = match.span()
+            if i not in starts or j > starts[i][1]:
+                starts[i] = i, j, names[token]
+    ordered = []
+    stop = 0
+    for i in range(len(text)):
+        if i >= stop and i in starts:
+            ordered.append(starts[i])
+            stop = starts[i][1]
+    return ordered
 
 
-def extract_positive_tech_terms(
-    text: str,
-    known_terms: frozenset[str],
-    synonym_map: dict[str, str],
-) -> set[str]:
-    """Извлекает только не-отрицаемые тех-термины (с 1:1 folding омоглифов для ASCII-терминов)."""
-    folded = fold_lookalikes(text)
-    neg_list_starts, _ = negated_lists(text, known_terms, synonym_map)
-    found: set[str] = set()
-
-    for canonical, pat, allow_fold in _patterns(known_terms, tuple(synonym_map.items())):
-        if canonical in found:
-            continue
-        for haystack in (text, folded) if allow_fold and folded != text else (text,):
-            for match in pat.finditer(haystack):
-                if match.start() not in neg_list_starts and not is_negated(text, match.start(), match.end()):
-                    found.add(canonical)
-                    break
-            if canonical in found:
+def _scope(text: str, spans: list[tuple[int, int, str]]) -> tuple[set[int], set[int]]:
+    """Mark prefix/suffix lists and their internal commas in two disjoint passes."""
+    negative: set[int] = set()
+    joined: set[int] = set()
+    i = 0
+    while i < len(spans):
+        first = i
+        left = text[spans[i-1][1] if i else 0:spans[i][0]]
+        lead = _BOUNDARY.split(left)[-1]
+        head, positive = _HEAD.search(lead.rstrip()), _POSITIVE.search(lead.rstrip())
+        prefix = _PREFIX.search(lead)
+        inline = bool(re.search(r"\b(?:и|and)\s+не\s+требуется\s+$", lead, re.I))
+        completed = False
+        suffix_start = first
+        while i+1 < len(spans):
+            gap = text[spans[i][1]:spans[i+1][0]].strip().lower()
+            # An inline singular predicate followed by one extra comma item
+            # resumes the preceding section. A coordinated list stays together.
+            more = i+2 < len(spans) and _JOIN.fullmatch(text[spans[i+1][1]:spans[i+2][0]].strip())
+            if not _JOIN.fullmatch(gap) or (inline and i == first and gap == "," and not more):
                 break
-    return found
+            if gap == ",":
+                # A comma following a completed pair begins another list.
+                if completed or (positive and i == first):
+                    suffix_start = i+1
+                completed = False
+            else:
+                completed = True
+            i += 1
+
+        tail = text[spans[i][1]:spans[i+1][0] if i+1 < len(spans) else len(text)]
+        suffix = _SUFFIX.match(tail)
+        if prefix:
+            start = first
+        elif suffix:
+            plural = _PLURAL.search(suffix[0].strip(" \t—–-"))
+            # Some listings use singular English agreement for a bare pair.
+            bare_pair = not lead.strip() and completed and suffix[0].lstrip().lower().startswith("is")
+            start = suffix_start if plural or head or bare_pair else i
+        else:
+            i += 1
+            continue
+        for j in range(start, i+1):
+            negative.add(spans[j][0])
+            if j > start:
+                comma = text.find(",", spans[j-1][1], spans[j][0])
+                if comma >= 0:
+                    joined.add(comma)
+        i += 1
+    return negative, joined
+
+
+def is_negated(text: str, start: int, end: int | None = None) -> bool:
+    match = _TOKEN.match(text, start)
+    end = end if end is not None else match.end() if match else start
+    return start in _scope(text, [(start, end, "")])[0]
+
+
+def negated_lists(text: str, known_terms: frozenset[str], synonym_map: dict[str, str]) -> tuple[set[int], set[int]]:
+    return _scope(text, _mentions(text, known_terms, synonym_map))
+
+
+def _classify(text: str, terms: frozenset[str], synonyms: dict[str, str]) -> tuple[set[str], set[str]]:
+    spans = _mentions(text, terms, synonyms)
+    negative, _ = _scope(text, spans)
+    kept = {term for i, _, term in spans if i not in negative}
+    return kept, {term for i, _, term in spans if i in negative} - kept
+
+
+def extract_negated_tech_terms(text: str, known_terms: frozenset[str], synonym_map: dict[str, str]) -> set[str]:
+    return _classify(text, known_terms, synonym_map)[1]
+
+
+def extract_positive_tech_terms(text: str, known_terms: frozenset[str], synonym_map: dict[str, str]) -> set[str]:
+    return _classify(text, known_terms, synonym_map)[0]
 
 
 def quote_names_criterion(
@@ -273,7 +193,7 @@ def quote_names_criterion(
     tech_required = {s.lower() for s in required_skills} & known_terms
     if not tech_required:
         return True
-    present = extract_positive_tech_terms(quote, frozenset(tech_required), synonym_map)
+    present = extract_positive_tech_terms(quote, known_terms, synonym_map)
     return bool(tech_required & present)
 
 

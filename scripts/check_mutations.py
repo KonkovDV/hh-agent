@@ -141,17 +141,23 @@ CASES = (
      "return text",
      "test_consultant_dossier_escapes_html_and_forbids_scripts"),
     ("application/nlp_guard.py",
-     "if not _CONJ_SPLIT_RE.search(gap) and len(_WORD_RE.findall(gap)) <= _NEG_WINDOW_WORDS:",
-     "if False:",
+     "elif suffix:",
+     "elif suffix and i > first:",
      "test_suffix_negex_blocks_not_required_and_preserves_conjunction_left"),
     ("application/radar_tools.py",
      'skills = tuple(sorted(extract_positive_tech_terms(f"{title}\\n{desc}", _PARSER_TECH_TERMS, _PARSER_SYNONYM_MAP)))',
      'skills = tuple(sorted(extract_positive_tech_terms(f"{title}\\n{desc}", frozenset({"python", "docker"}), {})))',
      "test_html_jobposting_extracts_agentic_skills"),
     ("application/nlp_guard.py",
-     "if not plural or (comma != -1 and end in positive):",
-     "if not plural:",
+     "if completed or (positive and i == first):",
+     "if positive and i == first:",
      "test_negated_list_stops_at_positive_group"),
+    ("application/nlp_guard.py", "if prefix:\n            start = first", "if prefix:\n            start = i",
+     "test_prefix_list_keeps_scope_across_commas"),
+    ("infrastructure/career_page_import.py", "pause_changed_draft(repository, record, now)", "pass",
+     "test_changed_feed_pauses_approved_draft"),
+    ("infrastructure/storage_sqlite.py", "ing <= cutoff and row", "ing < cutoff and row",
+     "test_retention_deadline_is_inclusive"),
 )
 
 
@@ -165,7 +171,7 @@ def check(directory: Path, expected_failure: str | None) -> None:
             sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider",
             "--basetemp", str(basetemp), "--junitxml", str(report), TEST,
         ],
-        cwd=directory, capture_output=True, text=True, timeout=60,
+        cwd=directory, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         env={**os.environ, "PYTHONPATH": str(directory), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": ""},
     )
     cases = ElementTree.parse(report).findall(".//testcase") if report.exists() else []
@@ -192,23 +198,28 @@ def _resolve_workers(raw: str) -> int:
 
 def _changed_modules(base_ref: str | None = None) -> set[str]:
     changed: set[str] = set()
-    cmds: list[list[str]] = [["git", "status", "--porcelain"]]
+    cmds: list[tuple[bool, list[str]]] = [(True, ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall"])]
     if base_ref:
-        cmds.append(["git", "diff", "--name-only", base_ref])
-    for cmd in cmds:
-        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+        if base_ref.startswith("-"):
+            raise ValueError(f"Invalid base_ref: {base_ref!r}")
+        cmds.append((False, ["git", "-c", "core.quotepath=false", "diff", "--name-only", base_ref, "--"]))
+    for is_status, cmd in cmds:
+        try:
+            proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        except OSError:
+            continue
         if proc.returncode != 0:
             continue
         for raw in proc.stdout.splitlines():
             if not raw.strip():
                 continue
-            rel = raw[3:].strip() if cmd[1] == "status" else raw.strip()
+            rel = raw[3:].strip() if is_status else raw.strip()
             if " -> " in rel:
                 rel = rel.split(" -> ", 1)[1].strip()
             rel = rel.strip('"').replace("\\", "/")
             if rel.startswith("src/hh_agent/"):
                 changed.add(rel.removeprefix("src/hh_agent/"))
-            elif rel == f"tests/{TEST}":
+            elif rel in {f"tests/{TEST}", "scripts/check_mutations.py"}:
                 return {module for module, _, _, _ in CASES}
     return changed
 
@@ -260,6 +271,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.changed:
         touched = _changed_modules(base_ref=args.base_ref)
         selected = [c for c in CASES if c[0] in touched]
+        if not selected:
+            elapsed = round(time.perf_counter() - t0, 2)
+            if args.json:
+                print(
+                    json.dumps(
+                        {"ok": True, "detected": 0, "total": len(CASES), "workers": 1, "elapsed_s": elapsed},
+                        separators=(",", ":"),
+                    )
+                )
+            else:
+                print("Detected 0/0 seeded defects (no mutated modules changed)")
+            return 0
 
     workers = _resolve_workers(args.workers)
     with tempfile.TemporaryDirectory(prefix="hh-agent-check-") as temp_root:
@@ -291,27 +314,6 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"Detected {len(selected)}/{len(selected)} seeded defects")
     return 0
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 if __name__ == "__main__":

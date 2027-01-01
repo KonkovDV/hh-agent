@@ -45,8 +45,8 @@ from .local_heuristics import LocalHeuristicLLMProvider
 from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE, MirrorHHJudge
 from .nlp_guard import extract_positive_tech_terms
 from .scoring import (
-    KNOWN_TECH_TERMS,
-    SYNONYM_MAP,
+    PARSER_SYNONYM_MAP,
+    PARSER_TECH_TERMS,
     ResumeSlotSelector,
     Tier1HybridScorer,
     canonicalize_skill_phrase,
@@ -269,7 +269,7 @@ def _fact_tokens(fact: EvidenceFact) -> set[str]:
 
 def _extract_compound_pairs(vacancy: Vacancy) -> list[tuple[str, str]]:
     text = f"{vacancy.title}\n{vacancy.description}"
-    positive_terms = extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)
+    positive_terms = extract_positive_tech_terms(text, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
     seen: set[tuple[str, str]] = set()
     pairs: list[tuple[str, str]] = []
     for match in _COMPOUND_AND_RE.finditer(text):
@@ -277,7 +277,7 @@ def _extract_compound_pairs(vacancy: Vacancy) -> list[tuple[str, str]]:
         right = canonicalize_token(match.group(2))
         if left == right:
             continue
-        if left in KNOWN_TECH_TERMS and right in KNOWN_TECH_TERMS and left in positive_terms and right in positive_terms:
+        if left in PARSER_TECH_TERMS and right in PARSER_TECH_TERMS and left in positive_terms and right in positive_terms:
             pair: tuple[str, str] = (left, right) if left <= right else (right, left)
             if pair not in seen:
                 seen.add(pair)
@@ -305,9 +305,9 @@ def _infer_required_years(vacancy: Vacancy) -> float:
 
 def _infer_vacancy_tech(vacancy: Vacancy) -> set[str]:
     text = f"{vacancy.title}\n{vacancy.description}"
-    tech = extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)
+    tech = extract_positive_tech_terms(text, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
     for sk in vacancy.key_skills:
-        tech.update(canonicalize_skill_phrase(sk) & KNOWN_TECH_TERMS)
+        tech.update(canonicalize_skill_phrase(sk) & PARSER_TECH_TERMS)
     return tech
 
 
@@ -526,8 +526,8 @@ class ReverseDeepSearchSimulator:
 
         # Волна 3: Короткий 1–2 словный запрос (63% реальных запросов работодателей)
         short_candidates = (
-            [canonicalize_token(sk) for sk in vacancy.key_skills if canonicalize_token(sk) in KNOWN_TECH_TERMS][:1]
-            + sorted(vac_title_tokens & KNOWN_TECH_TERMS)[:1]
+            [canonicalize_token(sk) for sk in vacancy.key_skills if canonicalize_token(sk) in PARSER_TECH_TERMS][:1]
+            + sorted(vac_title_tokens & PARSER_TECH_TERMS)[:1]
             + sorted(vac_title_tokens)[:2]
         )
         short_terms = list(dict.fromkeys(short_candidates))[:2]
@@ -587,7 +587,7 @@ class ReverseDeepSearchSimulator:
         else:
             # 59% запросов Deep Search упираются в потолок бюджета LLM-судьи до конца выборки.
             fresh_factor = max(0.15, min(1.0, 1.0 - max(0.0, age_days - 7.0) / 42.0))
-            slot_tech = slot_skill_tokens & KNOWN_TECH_TERMS
+            slot_tech = slot_skill_tokens & PARSER_TECH_TERMS
             precision = len(slot_tech & vac_all_tech) / len(slot_tech) if slot_tech else 0.5
             precision_factor = max(0.20, min(1.0, precision + 0.25))
             raw_survival = discovery_coverage * (
@@ -658,7 +658,7 @@ class HH8ReaderDigitalTwin:
         slot_skill_tokens: set[str] = set()
         for sk in chosen_slot.key_skills:
             slot_skill_tokens.update(canonicalize_skill_phrase(sk))
-        slot_tech = slot_skill_tokens & KNOWN_TECH_TERMS
+        slot_tech = slot_skill_tokens & PARSER_TECH_TERMS
         dilution_ratio = (
             len(slot_tech - vac_all_tech) / len(slot_tech) if (slot_tech and vac_all_tech) else 0.0
         )
@@ -981,12 +981,12 @@ class HH8ReaderDigitalTwin:
             fact_tech.update(
                 extract_positive_tech_terms(
                     f"{fact.exact_claim} {fact.personal_role}",
-                    KNOWN_TECH_TERMS,
-                    SYNONYM_MAP,
+                    PARSER_TECH_TERMS,
+                    PARSER_SYNONYM_MAP,
                 )
             )
             for sk in fact.skills:
-                fact_tech.update(canonicalize_skill_phrase(sk) & KNOWN_TECH_TERMS)
+                fact_tech.update(canonicalize_skill_phrase(sk) & PARSER_TECH_TERMS)
 
         backed: list[str] = []
         unbacked_tags: list[str] = []
@@ -1086,7 +1086,7 @@ class HH8ReaderDigitalTwin:
 
         target_tokens = sorted(
             (set(tokenize_tech(f"{vacancy.title} {vacancy.professional_role}")) - _GENERIC_ROLE_NOISE)
-            | (set(tokenize_tech(vacancy.title)) & KNOWN_TECH_TERMS)
+            | (set(tokenize_tech(vacancy.title)) & PARSER_TECH_TERMS)
         )
         target_set = set(target_tokens)
 

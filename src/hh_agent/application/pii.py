@@ -11,14 +11,19 @@ from hh_agent.domain.models import CandidateProfile
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _ID_CHAR = r"A-Za-zА-Яа-яЁё0-9_"
 PHONE_RE = re.compile(
-    rf"(?<![{_ID_CHAR}])(?:\+7|8|7)(?:[\s\-\(\)]*\d){{10}}(?![{_ID_CHAR}])"
+    rf"(?<![{_ID_CHAR}])(?<![{_ID_CHAR}]-)(?![78]\s+\d{{4}}-\d{{2}}-\d{{2}})(?:\+7|8|7)(?:[\s\-\(\)]*\d){{10}}(?![{_ID_CHAR}])"
 )
 INTL_PHONE_RE = re.compile(rf"(?<![{_ID_CHAR}])\+\d{{1,3}}(?:[\s().\-]*\d){{8,14}}(?![{_ID_CHAR}])")
 TELEGRAM_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}\b")
-TG_LINK_RE = re.compile(r"https?://(?:www\.)?(?:t\.me|telegram\.me|github\.com|gitlab\.com|linkedin\.com)/\S+", re.IGNORECASE)
+TG_LINK_RE = re.compile(
+    r"(?<![\w@.-])(?:https?://)?(?:www\.)?(?:(?:t\.me|telegram\.me|github\.com|gitlab\.com|"
+    r"linkedin\.com|vk\.com)/|(?:[a-z]+\.)?hh\.ru/resume/|habr\.com/(?:ru|en)/users/)\S+",
+    re.IGNORECASE,
+)
+_NAME_PART = r"[A-ZА-ЯЁ][A-Za-zА-Яа-яёЁ]{1,39}(?:-[A-ZА-ЯЁ][A-Za-zА-Яа-яёЁ]{1,39})?"
 CALLED_NAME_RE = re.compile(
-    r"(?iu)\b(меня\s+зовут|моё\s+имя|мое\s+имя|my\s+name\s+is)\s+"
-    r"([A-ZА-ЯЁ][a-zа-яё]{1,19}(?:\s+[A-ZА-ЯЁ][a-zа-яё]{1,19}){1,2})"
+    r"(?i:\b(меня\s+зовут|мо[её]\s+имя|my\s+name\s+is))\s+"
+    rf"((?i:{_NAME_PART})(?:[ \t]+{_NAME_PART}){{0,2}})\b"
 )
 
 ANONYMIZATION_DISCLAIMER = (
@@ -65,7 +70,7 @@ class PIIRedactor:
                 candidates.extend(p for p in parts if len(p) >= 3)
         # Сортируем от длинных к коротким, чтобы сначала заменить полное ФИО.
         for name in sorted(set(candidates), key=len, reverse=True):
-            pattern = re.compile(re.escape(name), re.IGNORECASE)
+            pattern = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.IGNORECASE)
             def _sub_name(match: re.Match[str]) -> str:
                 return _replace_with_token("NAME", match.group(0))
             redacted = pattern.sub(_sub_name, redacted)

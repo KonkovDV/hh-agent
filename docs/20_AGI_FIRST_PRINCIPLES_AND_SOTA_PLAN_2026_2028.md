@@ -1,10 +1,13 @@
 ---
 title: "20. Первые принципы hh-agent, 7-ролевой системный аудит и план развития SOTA 2026–2028"
 doc_id: "20"
-status: active
+status: historical
 version: "1.9.0"
 last_updated: "2026-12-29"
 ---
+
+> **Архив плана v1.9.0.** Статус задач и числа относятся к моменту составления. Текущие приоритеты приведены в [дорожной карте](roadmap.md), [обзоре готовности](27_2027_REGULATORY_AND_MARKET_READINESS.md) и [обзоре рынка](28_COMPETITOR_OSINT_PRODUCT_RADAR_AND_MONETIZATION_2027.md).
+
 
 [← Карта документов](README.md) · [README](../README.md) · [План на 12 недель](roadmap.md) · [Оценка качества](evaluation.md) · [Рынок и пилот](market.md) · [Ограничения](../LIMITS.md)
 

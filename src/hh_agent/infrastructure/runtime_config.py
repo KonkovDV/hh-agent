@@ -17,7 +17,7 @@ from typing import Any
 
 from hh_agent import __version__
 from hh_agent.application.nlp_guard import extract_positive_tech_terms
-from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
+from hh_agent.application.scoring import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS
 from hh_agent.domain.models import (
     ApplicationPolicy,
     CandidateProfile,
@@ -268,7 +268,7 @@ def bootstrap_workspace(root: str | Path = ".", *, force: bool = False) -> dict[
 
 
 def _extract_known_skills(text: str) -> tuple[str, ...]:
-    return tuple(sorted(extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP))[:25])
+    return tuple(sorted(extract_positive_tech_terms(text, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP))[:25])
 
 
 def _import_from_hh_json(data: dict[str, Any], *, candidate_id: str) -> CandidateProfile:

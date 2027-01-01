@@ -393,7 +393,7 @@ def test_sandbox_domain_coverage_gate_and_browser_star_car_coach() -> None:
         k=5,
         now=REF_NOW,
     )
-    assert ungated.ndcg_at_k == 0.5839
+    assert ungated.ndcg_at_k == 0.5796
     assert gated.ndcg_at_k >= 0.792
     assert gated.tie_averaged_ndcg >= 0.792
 

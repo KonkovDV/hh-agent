@@ -66,12 +66,42 @@
     "бухгалтерский учет": "бухучёт",
     "финмодель": "финансовое моделирование",
     "директ": "яндекс директ",
+    "mcp": "mcp",
     "model context protocol": "mcp",
+    "a2a": "a2a",
     "agent-to-agent": "a2a",
+    "agent2agent": "a2a",
+    "rag": "rag",
+    "retrieval-augmented generation": "rag",
+    "retrieval augmented generation": "rag",
+    "llm-agents": "llm-agents",
+    "llm agents": "llm-agents",
+    "ai agents": "llm-agents",
+    "ai-agents": "llm-agents",
     "ии-агенты": "llm-agents",
+    "агентские системы": "llm-agents",
+    "orchestration": "orchestration",
+    "agent orchestration": "orchestration",
+    "оркестрация агентов": "orchestration",
     "langgraph": "orchestration",
-    "crewai": "orchestration"
+    "crewai": "orchestration",
+    "autogen": "orchestration",
   };
+
+  // Clause grammar mirrored in nlp_guard.py and tested on the shared corpus.
+  const boundaryRe = /[!?;()\n•]|\.(?=\s|$)|(?<![a-zа-яё0-9_])(?:но|однако|зато|а также|а|but|however)(?![a-zа-яё0-9_])/i;
+  const joinRe = /^(?:,|,?\s*(?:и|или|and|or|nor|[&+\/]))$/i;
+  const headRe = /(?<![a-zа-яё0-9_])(?:опыт(?:\s+работы)?(?:\s+с)?|знани[ея]|владени[ея]|experience(?:\s+(?:with|in))?|knowledge(?:\s+of)?)\s*:?$/i;
+  const positiveRe = /(?<![a-zа-яё0-9_])(?:нуж(?:ен|н[аоы])|требу[a-zа-яё0-9_]*|обязател[a-zа-яё0-9_]*|желател[a-zа-яё0-9_]*|стек|знаю|stack|need|must have|required|preferred)\s*:?$/i;
+  const prefixRe = /(?<![a-zа-яё0-9_])(?:не\s+(?:требу[a-zа-яё0-9_]*|потребу[a-zа-яё0-9_]*|нуж(?:ен|н[аоы])|использ[a-zа-яё0-9_]*|примен[a-zа-яё0-9_]*|актуал[a-zа-яё0-9_]*|име(?:ет|ют)\s+значения|работа[a-zа-яё0-9_]*|знаю|знаком[a-zа-яё0-9_]*|владею|пробовал[a-zа-яё0-9_]*|умею|изучал[a-zа-яё0-9_]*|сталкивал[a-zа-яё0-9_]*|писал[a-zа-яё0-9_]*|имею\s+опыта)|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used|нет\s+(?:опыта|навыков|знани[йя])|без(?=\s+(?:опыта|знани[йя]|навыков)(?![a-zа-яё0-9_])|\s+$)|отсутству[a-zа-яё0-9_]*\s+опыт[a-zа-яё0-9_]*|переписыва[a-zа-яё0-9_]*\s+с|отказыва[a-zа-яё0-9_]*\s+от|уходим\s+с|хочу\s+(?:изучить|освоить|попробовать)|планирую|without(?=\s+(?:experience|knowledge|exposure)(?![a-zа-яё0-9_])|\s+$)|no\s+(?:experience|knowledge|exposure)|not\s+(?:familiar|experienced|using)|never\s+(?:used|worked|tried)|(?:do\s+not|don['’]t)\s+use|neither)(?![a-zа-яё0-9_])[ \t:—–-]+(?:(?:[a-zа-яё0-9_]+)[ \t:—–-]+){0,3}$/i;
+  const suffixRe = /^[ \t—–-]*(?:не\s+(?:требу[a-zа-яё0-9_]*|потребу[a-zа-яё0-9_]*|нуж(?:ен|н[аоы])|использ[a-zа-яё0-9_]*|примен[a-zа-яё0-9_]*|актуал[a-zа-яё0-9_]*|име(?:ет|ют)\s+значения|работа[a-zа-яё0-9_]*|знаю|знаком[a-zа-яё0-9_]*|владею|пробовал[a-zа-яё0-9_]*|умею|изучал[a-zа-яё0-9_]*|сталкивал[a-zа-яё0-9_]*|писал[a-zа-яё0-9_]*|имею\s+опыта)|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used)(?![a-zа-яё0-9_])/i;
+  const pluralRe = /(?:ются|нужны|актуальны|имеют\s+значения)$|^(?:are|not|no longer)/i;
+  const lookalikes = {"А": "A", "а": "a", "В": "B", "С": "C", "с": "c", "Е": "E", "е": "e", "Н": "H", "К": "K", "к": "k", "М": "M", "О": "O", "о": "o", "Р": "P", "р": "p", "Т": "T", "Х": "X", "х": "x", "У": "y"};
+  const names = new Map(KNOWN_SKILLS.map(name => [name, name]));
+  for (const [name, term] of Object.entries(ALIASES)) names.set(name.trim(), term);
+  const choices = [...names.keys()].sort((a,b) => b.length-a.length)
+    .map(name => name.replace(/[.*+?^$()|[\]\\]/g, "\\$&")).join("|");
+  const mentionRe = new RegExp("(?<![a-zа-яё0-9_+#])(?:" + choices + ")(?![a-zа-яё0-9_+#])", "gi");
 
   const IMPLIES = {
     postgresql: ["sql"],
@@ -191,22 +221,48 @@
   }
 
   function extractSkills(raw) {
-    const text = " " + String(raw || "").toLowerCase() + " ";
+    const text = String(raw || "");
+    const folded = text.replace(/[А-Яа-я]/g, ch => lookalikes[ch] || ch);
+    const starts = new Map();
+    for (const source of folded === text ? [text] : [text, folded]) {
+      for (const match of source.matchAll(mentionRe)) {
+        const start = match.index, end = start + match[0].length;
+        if (source !== text && /[^\x00-\x7f]/.test(match[0])) continue;
+        if (!starts.has(start) || starts.get(start).end < end)
+          starts.set(start, {start, end, term: names.get(match[0].toLowerCase())});
+      }
+    }
+    const spans = [];
+    for (let i = 0; i < text.length; i++) {
+      if (starts.has(i)) {
+        const span = starts.get(i);
+        spans.push(span);
+        i = span.end - 1;
+      }
+    }
     const found = new Set();
-    const lines = text.split(/[.;!?\n•|]+/);
-    for (const line of lines) {
-      if (/(?:^|[^a-zа-яё0-9_])(?:не\s+(?:требу[а-яё]*|нуж[еаыо][а-яё]*|использу[а-яё]*|применя[а-яё]*)|без\s+(?:опыта|знания)|(?:is\s+not|are\s+not|not)\s+(?:required|needed|used))(?=$|[^a-zа-яё0-9_])/i.test(line) && line.length < 140) continue;
-      const negAdj = /(?:^|[^a-zа-яё0-9_])(?:без|without)\s+([a-zа-яё0-9_+#/.\-]+)/i.exec(line);
-      const negTok = negAdj ? negAdj[1].toLowerCase() : "";
-      for (const [alias, canon] of Object.entries(ALIASES)) {
-        if (line.includes(alias) && alias !== negTok && canon !== negTok) found.add(canon);
+    for (let i = 0; i < spans.length; i++) {
+      const first = i;
+      const lead = text.slice(i ? spans[i-1].end : 0, spans[i].start).split(boundaryRe).at(-1);
+      const positive = positiveRe.test(lead.trimEnd());
+      const inline = /(?:^|[^а-яёa-z])(?:и|and)\s+не\s+требуется\s+$/i.test(lead);
+      let completed = false, suffixStart = first;
+      while (i+1 < spans.length) {
+        const gap = text.slice(spans[i].end, spans[i+1].start).trim();
+        const more = i+2 < spans.length && joinRe.test(text.slice(spans[i+1].end, spans[i+2].start).trim());
+        if (!joinRe.test(gap) || (inline && i === first && gap === "," && !more)) break;
+        if (gap === ",") {
+          if (completed || (positive && i === first)) suffixStart = i+1;
+          completed = false;
+        } else completed = true;
+        i++;
       }
-      for (const skill of KNOWN_SKILLS) {
-        if (skill === negTok) continue;
-        const esc = skill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const rx = new RegExp("(^|[^a-zа-яё0-9_])" + esc + "([^a-zа-яё0-9_]|$)", "i");
-        if (rx.test(line)) found.add(skill);
-      }
+      if (prefixRe.test(lead)) continue;
+      const suffix = text.slice(spans[i].end, spans[i+1]?.start).match(suffixRe);
+      const barePair = !lead.trim() && completed && suffix && /^is/i.test(suffix[0].trimStart());
+      const many = suffix && (barePair || headRe.test(lead.trimEnd()) || pluralRe.test(suffix[0].replace(/^[ \t—–-]*/, "")));
+      const stop = suffix ? (many ? suffixStart : i) : i+1;
+      for (let j = first; j < stop; j++) found.add(spans[j].term);
     }
     return Array.from(found).sort();
   }
@@ -601,7 +657,7 @@
       });
     }
     const mrotNow = new Date() >= new Date("2027-01-01T00:00:00Z")
-      ? { year: 2027, rub: 28935, label: "28 935 ₽" }
+      ? { year: 2027, rub: 28935, label: "28 935 ₽, 357-ФЗ" }
       : { year: 2026, rub: 27093, label: "27 093 ₽, 429-ФЗ" };
     if (ndfl.grossMonthly > 0 && ndfl.grossMonthly < mrotNow.rub) {
       flags.push({ level: "HIGH", msg: "Доход ниже МРОТ " + mrotNow.year + " (" + mrotNow.label + ")" });
@@ -623,7 +679,10 @@
       verdictClass = "verdict-bad";
       barClass = "match-bar bar-bad";
       explanation = "Обнаружены красные флаги в условиях вакансии — лучше пропустить или жёстко проверить работодателя.";
-    } else if (vacSkills.length >= 2 && exact.length === 0 && implied.length === 0) {
+    } else if (vacSkills.length < 2) {
+      folder = "Мало данных";
+      explanation = "Распознано меньше двух навыков. Сопоставьте требования с резюме вручную.";
+    } else if (exact.length === 0 && implied.length === 0) {
       folder = "Не сейчас";
       verdictClass = "verdict-bad";
       barClass = "match-bar bar-bad";
@@ -652,17 +711,24 @@
     const bannerLeft = el("div");
     bannerLeft.appendChild(el("h2", "", "Прогноз папки ИИ hh.ru: «" + folder + "»"));
     bannerLeft.appendChild(el("p", "", explanation));
-    const bannerRight = el("div", "res-score-box");
-    bannerRight.appendChild(el("span", "res-score-big", scorePct + "%"));
-    bannerRight.appendChild(el("span", "res-score-sub", "совпадение навыков"));
-    banner.append(bannerLeft, bannerRight);
+    banner.appendChild(bannerLeft);
     shell.appendChild(banner);
-
-    const bar = el("progress", barClass);
-    bar.max = 100;
-    bar.value = scorePct;
-    bar.setAttribute("aria-label", "Процент совпадения навыков: " + scorePct + "%");
-    shell.appendChild(bar);
+    if (vacSkills.length >= 2) {
+      const bannerRight = el("div", "res-score-box");
+      bannerRight.appendChild(el("span", "res-score-big", scorePct + "%"));
+      bannerRight.appendChild(el("span", "res-score-sub", "совпадение навыков"));
+      banner.appendChild(bannerRight);
+      const bar = el("progress", barClass);
+      bar.max = 100;
+      bar.value = scorePct;
+      bar.setAttribute("aria-label", "Процент совпадения навыков: " + scorePct + "%");
+      shell.appendChild(bar);
+    }
+    if (ndfl.grossMonthly > 0 && new Date().getFullYear() === 2027) {
+      shell.appendChild(el("p", "muted", "Проверен федеральный МРОТ (28 935 ₽, 357-ФЗ). " +
+        "Ориентиры по региональным соглашениям на 2027 год (ст. 133.1 ТК РФ) — Москва 43 107 ₽, " +
+        "Санкт-Петербург 33 550 ₽. Уточните применимость соглашения и районные коэффициенты."));
+    }
 
     // 2. 3 KPI Cards
     const kpi = el("div", "kpi-grid");

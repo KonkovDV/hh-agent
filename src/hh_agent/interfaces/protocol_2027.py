@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from collections.abc import Collection, Mapping, Sequence
@@ -12,10 +13,13 @@ from hh_agent.application.a2a_protocol import A2A_HANDSHAKE_PROTOCOL
 from hh_agent.application.pii import PIIRedactor
 from hh_agent.application.pii import redact_public_fields as redact_public_fields
 from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, VerificationLevel, utc_now
+from hh_agent.safety.jcs_merkle import canonicalize_jcs
 from hh_agent.safety.mandate_outbox import SUPPORTED_CLOUD_AGENT_PLATFORMS
 from hh_agent.safety.vc_eddsa_jcs import (
     TrustedIssuerRegistry,
     ed25519_public_key_from_seed,
+    ed25519_sign,
+    ed25519_verify,
     public_key_to_did_key,
     sign_vc_eddsa_jcs_2022,
     verify_vc_eddsa_jcs_2022,
@@ -45,10 +49,46 @@ def build_public_claim_summary(profile: CandidateProfile) -> dict[str, Any]:
     return {"status": "unsigned_local_mvp", "credentialCount": sum(counts.values()), "bySource": counts}
 
 
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _card_input(card: Mapping[str, Any], key: bytes) -> tuple[str, bytes]:
+    # Detached JWS over the final public payload. Never use an embedded trust anchor.
+    header = {"alg": "EdDSA", "kid": public_key_to_did_key(key)}
+    protected = _b64url(canonicalize_jcs(header).encode())
+    body = {k: v for k, v in card.items() if k != "signatures"}
+    payload = _b64url(canonicalize_jcs(body).encode())
+    return protected, (protected + "." + payload).encode("ascii")
+
+
+def verify_agent_card_signature(card: Mapping[str, Any], trusted_public_key: bytes) -> bool:
+    """Verify the single EdDSA signature emitted by this exporter with a pinned key."""
+    signatures = card.get("signatures")
+    if not isinstance(signatures, list) or len(signatures) != 1 or len(trusted_public_key) != 32:
+        return False
+    entry = signatures[0]
+    if not isinstance(entry, dict) or set(entry) != {"protected", "signature"}:
+        return False
+    encoded = entry["signature"]
+    if not isinstance(encoded, str) or len(encoded) != 86:
+        return False
+    try:
+        protected, message = _card_input(card, trusted_public_key)
+        signature = base64.b64decode(encoded + "==", altchars=b"-_", validate=True)
+        return (
+            entry["protected"] == protected and _b64url(signature) == encoded
+            and ed25519_verify(trusted_public_key, message, signature)
+        )
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return False
+
+
 def build_a2a_agent_card(
     profile: CandidateProfile,
     policy: ApplicationPolicy | None = None,
     *,
+    signing_seed: bytes | None = None,
     signed_credentials: Sequence[Mapping[str, Any]] = (),
     trusted_issuers: TrustedIssuerRegistry | None = None,
     revoked_credential_ids: Collection[str] = (),
@@ -110,7 +150,11 @@ def build_a2a_agent_card(
             "contactDisclosurePolicy": "after_explicit_human_consent_only",
         },
     }
-    return redact_public_fields(card, profile)
+    public = redact_public_fields(card, profile)
+    if signing_seed is not None:
+        protected, message = _card_input(public, ed25519_public_key_from_seed(signing_seed))
+        public["signatures"] = [{"protected": protected, "signature": _b64url(ed25519_sign(signing_seed, message))}]
+    return public
 
 
 def build_vc_claim_bundle(

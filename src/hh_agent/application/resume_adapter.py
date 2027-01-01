@@ -24,8 +24,8 @@ from .mirror_judge import STRONG_VERB_RE, WEAK_VERB_RE
 from .nlp_guard import extract_positive_tech_terms
 from .requirements import extract_requirements
 from .scoring import (
-    KNOWN_TECH_TERMS,
-    SYNONYM_MAP,
+    PARSER_SYNONYM_MAP,
+    PARSER_TECH_TERMS,
     TECH_TOKEN_RE,
     ResumeSlotSelector,
     canonicalize_skill_phrase,
@@ -182,7 +182,7 @@ class ZeroFabricationResumeAdapter:
         experience_text = "\n".join(
             f"{b['exact_claim']} {b['personal_role']}" for b in tailored_bullets
         )
-        output_tech = set(tokenize_tech(f"{' '.join(prioritized)}\n{experience_text}")) & KNOWN_TECH_TERMS
+        output_tech = set(tokenize_tech(f"{' '.join(prioritized)}\n{experience_text}")) & PARSER_TECH_TERMS
         ungrounded = tuple(sorted(output_tech - cand_known_tokens))
         truth_grounded = len(ungrounded) == 0
 
@@ -356,18 +356,18 @@ def compute_keyword_gap_diff(
     if not vac_terms:
         vac_terms = extract_positive_tech_terms(
             f"{vacancy.title}\n{' '.join(vacancy.key_skills)}\n{vacancy.description}",
-            KNOWN_TECH_TERMS,
-            SYNONYM_MAP,
+            PARSER_TECH_TERMS,
+            PARSER_SYNONYM_MAP,
         )
 
     facts = profile.facts_for_slot(chosen)
     cand_terms: set[str] = set()
     for sk in chosen.key_skills:
-        cand_terms.update(extract_positive_tech_terms(sk, KNOWN_TECH_TERMS, SYNONYM_MAP))
+        cand_terms.update(extract_positive_tech_terms(sk, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP))
     for fact in facts:
         for sk in fact.skills:
-            cand_terms.update(extract_positive_tech_terms(sk, KNOWN_TECH_TERMS, SYNONYM_MAP))
-        cand_terms.update(extract_positive_tech_terms(fact.exact_claim, KNOWN_TECH_TERMS, SYNONYM_MAP))
+            cand_terms.update(extract_positive_tech_terms(sk, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP))
+        cand_terms.update(extract_positive_tech_terms(fact.exact_claim, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP))
 
     exact: list[str] = []
     transferable: list[dict[str, Any]] = []

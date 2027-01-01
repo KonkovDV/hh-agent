@@ -2,7 +2,7 @@
 
 1. `TelegramVacancyParser` — разбор сырых постов TG-каналов в доменную модель `Vacancy`
    с извлечением прямых контактов HR.
-2. `VacancyRedFlagDetector` — 8-факторный детектор рисков/токсичности вакансии
+2. `VacancyRedFlagDetector` — 9-факторный детектор рисков/токсичности вакансии
    и проверочные вопросы работодателю.
 3. `KanbanTrackerEngine` — группировка воронки в 5 колонок, просроченные follow-up
    напоминания и автономный XSS-безопасный оффлайн HTML.
@@ -38,7 +38,7 @@ _PARSER_TECH_TERMS: Final[frozenset[str]] = PARSER_TECH_TERMS
 _PARSER_SYNONYM_MAP: Final[dict[str, str]] = PARSER_SYNONYM_MAP
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_TG_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{3,31}\b")
+_TG_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}\b")
 _COMPANY_LINE_RE = re.compile(r"(?:компан\w*|работодатель)\s*[:\-—]\s*([^\n.;,]{2,60})", re.IGNORECASE)
 _IN_COMPANY_RE = re.compile(r"\bв\s+([A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9\- ]{1,35}?)(?=[.,;\n]|$)")
 

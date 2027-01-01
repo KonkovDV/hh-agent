@@ -21,7 +21,7 @@ from hh_agent.domain.models import (
 from hh_agent.domain.ports import LLMProviderPort
 
 from .claim_verifier import OutputLeakGuard
-from .scoring import KNOWN_TECH_TERMS, canonicalize_skill_phrase, tokenize_tech
+from .scoring import PARSER_TECH_TERMS, canonicalize_skill_phrase, tokenize_tech
 
 PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z0-9_]+\}")
 PII_LEAK_RE = re.compile(r"\[PII_[A-Z]+_\d+\]")
@@ -90,7 +90,7 @@ class AntiSlopLinter:
         for fact in profile.evidence_facts:
             cand_tokens.update(tokenize_tech(f"{fact.exact_claim} {fact.personal_role}"))
 
-        letter_tech_tokens = set(tokenize_tech(cover_letter)) & KNOWN_TECH_TERMS
+        letter_tech_tokens = set(tokenize_tech(cover_letter)) & PARSER_TECH_TERMS
         ungrounded = sorted(letter_tech_tokens - cand_tokens)
         if ungrounded:
             issues.append(f"UNGROUNDED_SKILLS: {', '.join(ungrounded)}")

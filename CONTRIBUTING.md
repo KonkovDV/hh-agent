@@ -18,6 +18,15 @@ python -m venv .venv
 
 ## Проверки перед отправкой PR
 
+Быстрый и полный параллельный прогон в одну команду (общие кэши `.cache/{mypy,ruff,pytest}`):
+
+```bash
+python scripts/agent_gate.py --tier fast --base-ref main --json
+python scripts/agent_gate.py --tier pr --json
+```
+
+Ручной эквивалент по шагам:
+
 ```bash
 ruff check src tests scripts
 mypy --strict src/hh_agent

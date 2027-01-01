@@ -35,7 +35,7 @@ from .local_heuristics import LocalHeuristicLLMProvider
 from .mirror_judge import STRONG_VERB_RE, MirrorHHJudge
 from .nlp_guard import extract_positive_tech_terms
 from .radar_tools import VacancyRedFlagReport
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, tokenize_tech
+from .scoring import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS, ResumeSlotSelector, tokenize_tech
 
 _METRIC_RE = re.compile(
     r"(?<![\w.,])\d{1,15}(?:[.,]\d{1,8})?[ \t\u00a0\u202f]{0,8}"
@@ -350,9 +350,9 @@ class InterviewPrepEngine:
         scoped_facts = profile.facts_for_slot(slot) if slot else profile.evidence_facts
         known = {
             term for fact in scoped_facts
-            for term in extract_positive_tech_terms(fact.exact_claim, KNOWN_TECH_TERMS, SYNONYM_MAP)
+            for term in extract_positive_tech_terms(fact.exact_claim, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
         }
-        new_skills = sorted(extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP) - known)
+        new_skills = sorted(extract_positive_tech_terms(text, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP) - known)
         topic = set(tokenize_tech(question.topic))
         topic_hit = bool(topic.intersection(tokenize_tech(text)))
         decision = bool(STRONG_VERB_RE.search(text) or _ACTION.search(text))

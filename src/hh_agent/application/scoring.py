@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Final
 
 from hh_agent.domain.models import CandidateProfile, ResumeSlot, Vacancy, utc_now
 
@@ -55,6 +56,32 @@ def _load_tech_taxonomy() -> tuple[dict[str, frozenset[str]], dict[str, str], fr
 
 
 TECH_DOMAINS, SYNONYM_MAP, KNOWN_TECH_TERMS = _load_tech_taxonomy()
+
+AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = {
+    "mcp": "mcp",
+    "model context protocol": "mcp",
+    "a2a": "a2a",
+    "agent-to-agent": "a2a",
+    "agent2agent": "a2a",
+    "rag": "rag",
+    "retrieval-augmented generation": "rag",
+    "retrieval augmented generation": "rag",
+    "llm-agents": "llm-agents",
+    "llm agents": "llm-agents",
+    "ai agents": "llm-agents",
+    "ai-agents": "llm-agents",
+    "ии-агенты": "llm-agents",
+    "агентские системы": "llm-agents",
+    "orchestration": "orchestration",
+    "agent orchestration": "orchestration",
+    "оркестрация агентов": "orchestration",
+    "langgraph": "orchestration",
+    "crewai": "orchestration",
+    "autogen": "orchestration",
+}
+PARSER_TECH_TERMS: Final[frozenset[str]] = KNOWN_TECH_TERMS | frozenset(AGENTIC_SKILL_ALIASES.values())
+PARSER_SYNONYM_MAP: Final[dict[str, str]] = {**SYNONYM_MAP, **AGENTIC_SKILL_ALIASES}
+
 
 
 @dataclass(frozen=True)
@@ -137,13 +164,13 @@ def canonicalize_token(raw: str) -> str:
     token = raw.strip().lower().strip(".,;:!?()[]{}\"'«»")
     if not token:
         return ""
-    if token in SYNONYM_MAP:
-        return SYNONYM_MAP[token]
+    if token in PARSER_SYNONYM_MAP:
+        return PARSER_SYNONYM_MAP[token]
     # Поддержка составных слов типа "cwl-пайплайнами"
     if "-" in token and token not in {"rna-seq", "ci-cd", "1c-bitrix"}:
         first = token.split("-", 1)[0]
-        if first in SYNONYM_MAP:
-            return SYNONYM_MAP[first]
+        if first in PARSER_SYNONYM_MAP:
+            return PARSER_SYNONYM_MAP[first]
     return token
 
 
@@ -164,6 +191,8 @@ def tokenize_tech(text: str, drop_stop_words: bool = True) -> list[str]:
 
 
 def canonicalize_skill_phrase(skill: str) -> set[str]:
+    if skill.strip().lower() in AGENTIC_SKILL_ALIASES:
+        return {canonicalize_token(skill)}
     tokens = tokenize_tech(skill, drop_stop_words=True)
     return set(tokens) if tokens else {canonicalize_token(skill)}
 
@@ -233,7 +262,7 @@ class Tier1HybridScorer:
         # 2. Текстовый мэтч (NegEx + homoglyph-aware положительные тех-термины + заголовок)
         vac_tokens = set(tokenize_tech(f"{vacancy.title} {vacancy.description}"))
         vac_tech_tokens = extract_positive_tech_terms(
-            f"{vacancy.title}\n{vacancy.description}", KNOWN_TECH_TERMS, SYNONYM_MAP
+            f"{vacancy.title}\n{vacancy.description}", PARSER_TECH_TERMS, PARSER_SYNONYM_MAP
         )
         if vac_tech_tokens:
             tech_recall = len(vac_tech_tokens & cand_text_tokens) / len(vac_tech_tokens)
@@ -366,7 +395,7 @@ class ResumeSlotSelector:
                     slot_fact_tokens.update(canonicalize_skill_phrase(skill))
 
             # Покрытие контекста вакансии именно этим слотом
-            vac_tech = vac_context_tokens & KNOWN_TECH_TERMS
+            vac_tech = vac_context_tokens & PARSER_TECH_TERMS
             if vac_tech:
                 relevance = len(vac_tech & slot_fact_tokens) / len(vac_tech)
             else:
@@ -377,7 +406,7 @@ class ResumeSlotSelector:
                 )
 
             # Штраф за размытие профиля (ML-сортировка откликов hh.ru)
-            slot_tech_skills = slot_skill_tokens & KNOWN_TECH_TERMS
+            slot_tech_skills = slot_skill_tokens & PARSER_TECH_TERMS
             if slot_tech_skills:
                 irrelevant = slot_tech_skills - vac_context_tokens
                 dilution_ratio = len(irrelevant) / len(slot_tech_skills)

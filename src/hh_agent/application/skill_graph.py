@@ -24,7 +24,19 @@ from typing import Any, Final
 
 from hh_agent.domain.models import CandidateProfile, Vacancy
 
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, canonicalize_skill_phrase, tokenize_tech
+from .scoring import (
+    AGENTIC_SKILL_ALIASES as AGENTIC_SKILL_ALIASES,
+)
+from .scoring import (
+    PARSER_SYNONYM_MAP as PARSER_SYNONYM_MAP,
+)
+from .scoring import (
+    PARSER_TECH_TERMS as PARSER_TECH_TERMS,
+)
+from .scoring import (
+    canonicalize_skill_phrase,
+    tokenize_tech,
+)
 
 ESCO_RU_SNAPSHOT_SHA256: Final[str] = "2874bf029ac89a2f809ae6f3e4985aace0c309b688014f7eef4f4f485221c0fb"
 ESCO_ATTRIBUTION: Final[str] = "This service uses the ESCO classification of the European Commission (CC BY 4.0)."
@@ -77,32 +89,6 @@ SKILL_RELATED: Final[tuple[frozenset[str], ...]] = (
 )
 
 
-_AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = {
-    "mcp": "mcp",
-    "model context protocol": "mcp",
-    "a2a": "a2a",
-    "agent-to-agent": "a2a",
-    "agent2agent": "a2a",
-    "rag": "rag",
-    "retrieval-augmented generation": "rag",
-    "retrieval augmented generation": "rag",
-    "llm-agents": "llm-agents",
-    "llm agents": "llm-agents",
-    "ai agents": "llm-agents",
-    "ai-agents": "llm-agents",
-    "ии-агенты": "llm-agents",
-    "агентские системы": "llm-agents",
-    "orchestration": "orchestration",
-    "agent orchestration": "orchestration",
-    "оркестрация агентов": "orchestration",
-    "langgraph": "orchestration",
-    "crewai": "orchestration",
-    "autogen": "orchestration",
-}
-AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = _AGENTIC_SKILL_ALIASES
-PARSER_TECH_TERMS: Final[frozenset[str]] = KNOWN_TECH_TERMS | frozenset(AGENTIC_SKILL_ALIASES.values())
-PARSER_SYNONYM_MAP: Final[dict[str, str]] = {**SYNONYM_MAP, **AGENTIC_SKILL_ALIASES}
-
 # Эвристические веса агентских навыков (opt-in в career-gap --demand-weights; НЕ статистика живого рынка).
 AGENTIC_SKILL_DEMAND_WEIGHTS: Final[dict[str, float]] = {
     "mcp": 1.35,
@@ -115,15 +101,15 @@ AGENTIC_SKILL_DEMAND_WEIGHTS: Final[dict[str, float]] = {
 
 def skill_tokens(raw_skill: str) -> set[str]:
     low = " ".join(raw_skill.strip().casefold().split())
-    if low in _AGENTIC_SKILL_ALIASES:
-        return {_AGENTIC_SKILL_ALIASES[low]}
+    if low in AGENTIC_SKILL_ALIASES:
+        return {AGENTIC_SKILL_ALIASES[low]}
     return canonicalize_skill_phrase(raw_skill)
 
 
 def _canon(skill: str) -> str:
     low = " ".join(skill.strip().casefold().split())
-    if low in _AGENTIC_SKILL_ALIASES:
-        return _AGENTIC_SKILL_ALIASES[low]
+    if low in AGENTIC_SKILL_ALIASES:
+        return AGENTIC_SKILL_ALIASES[low]
     tokens = canonicalize_skill_phrase(skill)
     if tokens:
         return next(iter(sorted(tokens)))
@@ -148,7 +134,7 @@ def build_candidate_skill_trust(profile: CandidateProfile) -> dict[str, str]:
             for tok in skill_tokens(sk):
                 trust[tok] = _best_trust(trust.get(tok), "fact_quoted")
         claim_low = fact.exact_claim.casefold()
-        for alias, canon in _AGENTIC_SKILL_ALIASES.items():
+        for alias, canon in AGENTIC_SKILL_ALIASES.items():
             if len(alias) >= 4 and alias in claim_low:
                 trust[canon] = _best_trust(trust.get(canon), "fact_quoted")
         for tok in tokenize_tech(fact.exact_claim):

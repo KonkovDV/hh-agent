@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from hh_agent.application.pii import PIIRedactor
-from hh_agent.application.scoring import KNOWN_TECH_TERMS
+from hh_agent.application.scoring import PARSER_TECH_TERMS
 from hh_agent.domain.errors import AlreadyRunningError
 from hh_agent.domain.models import ApplicationRecord, ApplicationState, CandidateProfile, Vacancy
 from hh_agent.safety.mandate_outbox import safe_equal_str
@@ -287,7 +287,7 @@ class TelegramInteractiveBot:
                 return "Проверьте идентификатор вакансии и роль собеседника."
             brief = pack.brief
             # В мессенджер не копируем исходные тексты, названия компаний, ответы и зарплату.
-            topics = [p.topic.lower() for p in brief.priorities if p.topic.lower() in KNOWN_TECH_TERMS]
+            topics = [p.topic.lower() for p in brief.priorities if p.topic.lower() in PARSER_TECH_TERMS]
             return "\n".join([
                 f"Подготовка · {brief.role_name}", brief.agenda[1], brief.objections[0],
                 f"Темы — {', '.join(topics)}" if topics else "Выберите пример своей работы.",
