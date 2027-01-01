@@ -514,7 +514,7 @@ class PrecisionPortfolioPlanner:
 class FunnelDiagnosticsEngine:
     """Диагностика утечек воронки по 8 «читателям» hh.ru и автостоп при коллапсе."""
 
-    _SUBMITTED_STATES = ("SUBMITTED", "VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED", "WITHDRAWN")
+    _SUBMITTED_STATES = ("SUBMITTED", "VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED")
     _VIEWED_STATES = ("VIEWED", "CHAT_AI_FOLLOWUP", "INVITED")
 
     def diagnose(

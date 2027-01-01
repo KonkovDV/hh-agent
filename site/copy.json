@@ -896,8 +896,8 @@
     "en": "Post-application completeness"
   },
   "r27_cap": {
-    "ru": "Готовность к рынку 2027",
-    "en": "2027 market & regulatory readiness"
+    "ru": "Реалии рынка 2027",
+    "en": "2027 live market & regulatory realities"
   },
   "r27_title": {
     "ru": "Работает без привязки к внешнему API и с прозрачным контролем",
@@ -916,8 +916,8 @@
     "en": "Offline ingestion instead of fragile API access"
   },
   "r27_c0_body": {
-    "ru": "Разбор в браузере (try.html), папка VacancyInbox, локальный импортёр import-career-feed и оффлайн-проверка scripts/check_api_pivot.py работают без OAuth и сети.",
-    "en": "Browser checkup (try.html), local VacancyInbox, import-career-feed, and scripts/check_api_pivot.py run with zero OAuth or network calls."
+    "ru": "Разбор в браузере (try.html), папка VacancyInbox (.json/.csv/.html), прямая загрузка в Web UI (POST /api/ingest/career-feed), import-career-feed и check_api_pivot.py работают без OAuth и сети.",
+    "en": "Browser checkup (try.html), VacancyInbox (.json/.csv/.html), Web UI feed upload (POST /api/ingest/career-feed), import-career-feed, and check_api_pivot.py run with zero OAuth or network calls."
   },
   "r27_c1_tag": {
     "ru": "МРОТ-2027 · Art. 14",
@@ -928,8 +928,8 @@
     "en": "Effective-date MROT, Pay Transparency & oversight log"
   },
   "r27_c1_body": {
-    "ru": "Порог автоматически переключается с 27 093 ₽ на 28 935 ₽ с 2027-01-01; флаг SALARY_HISTORY_QUESTION предупреждает о вопросе про прошлый оклад, а export-oversight-log выгружает Zero-PII журнал решений.",
-    "en": "Minimum wage switches automatically from 27,093 to 28,935 RUB on 2027-01-01; SALARY_HISTORY_QUESTION flags salary-history prompts, and export-oversight-log exports a Zero-PII decision trail."
+    "ru": "МРОТ-2027 (28 935 ₽) действует с 2027-01-01 (27 093 ₽ для 2026); флаг SALARY_HISTORY_QUESTION предупреждает о вопросе про прошлый оклад, а export-oversight-log и GET /api/export/oversight-log выгружают Zero-PII журнал решений.",
+    "en": "MROT-2027 (28,935 RUB) is active since 2027-01-01 (27,093 RUB for 2026); SALARY_HISTORY_QUESTION flags salary-history prompts, and export-oversight-log / GET /api/export/oversight-log export a Zero-PII decision trail."
   },
   "r27_c2_tag": {
     "ru": "ESCO-RU · FSRS-6",
@@ -940,8 +940,8 @@
     "en": "Skill ontology, spaced repetition & post-apply loop"
   },
   "r27_c2_body": {
-    "ru": "Закреплённый по SHA-256 снимок ESCO-RU (101/101 токенов, LCA), агентная таксономия (mcp/a2a/rag), планировщик FSRS-6 с Merkle-следом и 5 модулей After Apply.",
-    "en": "SHA-256-pinned ESCO-RU snapshot (101/101 tokens, LCA), agentic taxonomy (mcp/a2a/rag), Merkle-logged FSRS-6 scheduling, and 5 After Apply modules."
+    "ru": "Закреплённый по SHA-256 снимок ESCO-RU (101/101 токенов, LCA), агентные навыки (mcp/a2a/rag) в парсере с NegEx, планировщик FSRS-6 с Merkle-следом и 5 модулей After Apply.",
+    "en": "SHA-256-pinned ESCO-RU snapshot (101/101 tokens, LCA), agentic skills (mcp/a2a/rag) with NegEx in the parser, Merkle-logged FSRS-6 scheduling, and 5 After Apply modules."
   },
   "r27_c3_tag": {
     "ru": "мутаций",
@@ -952,8 +952,8 @@
     "en": "Credentials, provenance & attested releases"
   },
   "r27_c3_body": {
-    "ru": "Локальный import-credentials с проверкой Ed25519 (RFC 8032), метаданные происхождения модели (243-ФЗ), отраслевой арбитраж выборки и SLSA Provenance v1.",
-    "en": "Local import-credentials with RFC 8032 Ed25519 verification, 243-FZ model provenance metadata, batch sector arbitrage, and SLSA Provenance v1."
+    "ru": "Локальный import-credentials с проверкой Ed25519 (RFC 8032), происхождение модели (243-ФЗ), ускорение JCS/Merkle (500,9 → 138,2 мс) и SLSA Provenance v1.",
+    "en": "Local import-credentials with RFC 8032 Ed25519 verification, 243-FZ model provenance, JCS/Merkle speedup (500.9 → 138.2 ms), and SLSA Provenance v1."
   },
   "file11": {
     "ru": "Снимок готовности к 2027 (МРОТ, пивот, арбитраж)",

@@ -99,6 +99,7 @@ _AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = {
     "crewai": "orchestration",
     "autogen": "orchestration",
 }
+AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = _AGENTIC_SKILL_ALIASES
 
 # Эвристические веса агентских навыков (opt-in в career-gap --demand-weights; НЕ статистика живого рынка).
 AGENTIC_SKILL_DEMAND_WEIGHTS: Final[dict[str, float]] = {

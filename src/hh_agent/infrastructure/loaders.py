@@ -327,9 +327,15 @@ def vacancy_from_dict(item: dict[str, Any]) -> Vacancy:
     salary_raw = item.get("salary")
     salary = None
     if isinstance(salary_raw, dict):
+        lo = salary_raw.get("from_amount", salary_raw.get("from"))
+        hi = salary_raw.get("to_amount", salary_raw.get("to"))
+        fallback_amt = salary_raw.get("amount")
+        if lo is None and hi is None and fallback_amt is not None:
+            lo = fallback_amt
+            hi = fallback_amt
         salary = SalaryRange(
-            from_amount=salary_raw.get("from_amount", salary_raw.get("from")),
-            to_amount=salary_raw.get("to_amount", salary_raw.get("to")),
+            from_amount=lo,
+            to_amount=hi,
             currency=salary_raw.get("currency", "RUR"),
             gross=bool(salary_raw.get("gross", False)),
         )

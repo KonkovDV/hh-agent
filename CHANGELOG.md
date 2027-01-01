@@ -1,5 +1,14 @@
 # История изменений
 
+## До следующего релиза
+
+- **Закрыты 4 находки живого прогона Codex CLI и синхронизированы реалии 2027 года (`C-231`–`C-234`):**
+  - `TelegramVacancyParser` (`radar_tools.py`, `skill_graph.py`) извлекает агентные навыки 2027 года (`mcp`, `rag`, `a2a`, `llm-agents`, `orchestration`) с соблюдением NegEx и без изменения SHA-256 снимка ESCO-RU (`129` узлов).
+  - `vacancy_from_dict()` (`loaders.py`) нормализует сокращённое поле `salary.amount`, устраняя контрпример монотонности в `audit_system_seams`.
+  - MCP `verify_with_notary` (`mcp_server.py`) принимает опциональный массив `drafts` для fail-closed проверки писем и ссылок на факты (`OFF == ON`, полная обратная совместимость).
+  - `FunnelDiagnosticsEngine` (`precision_strategy.py`) исключает `WITHDRAWN` из `submitted_count`.
+  - Обновлены `README.md`, `README.en.md`, `SECURITY.md`, `LIMITS.md`, `docs/05_*` (добавлен 9-ролевой триаж на `2027-01-01`), `docs/27_*`, `docs/release.md`, `site/copy.json` и `scripts/build_site.py` (`activeMrot2027`); `scripts/check_mutations.py` расширен с `32/32` до **`35/35`** мутаций.
+
 ## [1.20.0] — 2026-12-31
 
 - **Ускорение RFC 8785 JCS и однопроходная проверка Merkle (`jcs_merkle.py`, `storage_sqlite.py`, `web_dashboard.py`, `C-228`):** `_encode_jcs_string` переведён на C-реализацию `json.encoder.encode_basestring` с проверкой одиночных суррогатов, целые числа `|n| <= 2**53 - 1` сериализуются через `str(value)`, ASCII-ключи сортируются без кодирования UTF-16 (с сохранением `_utf16_key` для non-BMP). Добавлен однопроходный метод `SQLiteStateRepository.verify_audit_and_merkle()`, заменивший двойное чтение `state_events` в `get_state()`: на учебном замере (`2 000` карточек, `10 000` событий) медиана `Сборка данных панели` снизилась с `500,9` до **`138,2 мс`**.

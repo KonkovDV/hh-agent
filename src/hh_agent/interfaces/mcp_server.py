@@ -56,11 +56,14 @@ from hh_agent.application.scoring import ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.skill_graph import analyze_career_gap
 from hh_agent.application.story_bank import StoryBank
 from hh_agent.domain.models import (
+    ApplicationDraft,
     ApplicationPolicy,
     ApplicationRecord,
     ApplicationState,
     CandidateProfile,
     ChatQuestion,
+    LetterEvidence,
+    LintResult,
     parse_iso_dt,
 )
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
@@ -417,10 +420,29 @@ class MCPToolRegistry:
             },
             {
                 "name": "verify_with_notary",
-                "description": "Независимая fail-closed проверка пакета вакансий/политики (OFF == ON, изоляция от application).",
+                "description": "Независимая fail-closed проверка пакета вакансий, политики и (опционально) черновиков писем (OFF == ON, изоляция от application).",
                 "inputSchema": {
                     "type": "object",
-                    "properties": {"vacancies": {"type": "array", "items": _VACANCY_SCHEMA}},
+                    "properties": {
+                        "vacancies": {"type": "array", "items": _VACANCY_SCHEMA},
+                        "drafts": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "vacancy_id": {"type": "string"},
+                                    "resume_id": {"type": "string"},
+                                    "cover_letter": {"type": "string"},
+                                    "cited_fact_ids": {"type": "array", "items": {"type": "string"}},
+                                    "letter_style": {"type": "string"},
+                                    "lint_passed": {"type": "boolean"},
+                                    "lint_result": {"type": "object"},
+                                    "evidence": {"type": "array", "items": {"type": "object"}},
+                                },
+                                "required": ["vacancy_id", "resume_id", "cover_letter"],
+                            },
+                        },
+                    },
                     "required": ["vacancies"],
                 },
             },
@@ -1144,7 +1166,46 @@ class MCPToolRegistry:
 
     def _tool_verify_with_notary(self, args: dict[str, Any]) -> dict[str, Any]:
         vacs = [vacancy_from_dict(v) for v in args.get("vacancies", [])]
-        report = verify_application_package(vacs, self.policy)
+        drafts: list[ApplicationDraft] = []
+        for item in args.get("drafts") or []:
+            cover_letter = str(item.get("cover_letter", ""))
+            lint_raw = item.get("lint_result") if isinstance(item.get("lint_result"), dict) else {}
+            lint_obj = LintResult(
+                passed=bool(lint_raw.get("passed", item.get("lint_passed", True))),
+                issues=[str(x) for x in (lint_raw.get("issues") or ())],
+                ai_slop_hits=[str(x) for x in (lint_raw.get("ai_slop_hits") or ())],
+                jd_overlap_ratio=float(lint_raw.get("jd_overlap_ratio", 0.0)),
+                ungrounded_skills=[str(x) for x in (lint_raw.get("ungrounded_skills") or ())],
+                char_count=int(lint_raw.get("char_count", len(cover_letter))),
+            )
+            ev_list = tuple(
+                LetterEvidence(
+                    fact_id=str(raw_ev.get("fact_id", "")),
+                    exact_claim=str(raw_ev.get("exact_claim", "")),
+                    personal_role=str(raw_ev.get("personal_role", "")),
+                    verification_status=str(raw_ev.get("verification_status", "self_declared")),
+                    criteria=tuple(str(c) for c in (raw_ev.get("criteria") or ())),
+                )
+                for raw_ev in (item.get("evidence") or ())
+            )
+            drafts.append(
+                ApplicationDraft(
+                    vacancy_id=str(item.get("vacancy_id", "")),
+                    resume_id=str(item.get("resume_id", "")),
+                    cover_letter=cover_letter,
+                    lint_result=lint_obj,
+                    cited_fact_ids=[str(fid) for fid in (item.get("cited_fact_ids") or ())],
+                    proactive_chat_qa=[],
+                    evidence=ev_list,
+                    letter_style=str(item.get("letter_style", "direct_tech_bullets")),
+                )
+            )
+        report = verify_application_package(
+            vacs,
+            self.policy,
+            drafts=drafts,
+            profile=self.profile if drafts else None,
+        )
         return {
             "outcome": report.outcome.value,
             "passed": report.passed,

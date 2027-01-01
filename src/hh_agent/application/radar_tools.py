@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Final
 
 from hh_agent.domain.models import (
     ApplicationRecord,
@@ -33,6 +33,10 @@ from hh_agent.domain.salary_tax import mrot_info_for_date
 from .employer_osint import detect_ai_inflated_vacancy, detect_tk_rf_risk_signals
 from .nlp_guard import extract_positive_tech_terms
 from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
+from .skill_graph import AGENTIC_SKILL_ALIASES
+
+_PARSER_TECH_TERMS: Final[frozenset[str]] = KNOWN_TECH_TERMS | frozenset(AGENTIC_SKILL_ALIASES.values())
+_PARSER_SYNONYM_MAP: Final[dict[str, str]] = {**SYNONYM_MAP, **AGENTIC_SKILL_ALIASES}
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _TG_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{3,31}\b")
@@ -519,7 +523,7 @@ class TelegramVacancyParser:
             warnings.append("SALARY_NOT_FOUND")
 
         # Стек и тест
-        skills = tuple(sorted(extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)))
+        skills = tuple(sorted(extract_positive_tech_terms(text, _PARSER_TECH_TERMS, _PARSER_SYNONYM_MAP)))
         has_test = bool(_TEST_TASK.search(low))
 
         # Прямые контакты HR (исключая имя самого канала)

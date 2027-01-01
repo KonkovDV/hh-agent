@@ -112,6 +112,18 @@ CASES = (
      "safe_title = redactor.redact(vacancy.title).text",
      "safe_title = vacancy.title",
      "test_console_notifier_redacts_embedded_pii"),
+    ("application/radar_tools.py",
+     "skills = tuple(sorted(extract_positive_tech_terms(text, _PARSER_TECH_TERMS, _PARSER_SYNONYM_MAP)))",
+     "skills = tuple(sorted(extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)))",
+     "test_telegram_parser_extracts_agentic_skills_with_negex"),
+    ("infrastructure/loaders.py",
+     "if lo is None and hi is None and fallback_amt is not None:",
+     "if False:",
+     "test_vacancy_from_dict_accepts_salary_amount_shorthand"),
+    ("application/precision_strategy.py",
+     '_SUBMITTED_STATES = ("SUBMITTED", "VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED")',
+     '_SUBMITTED_STATES = ("SUBMITTED", "VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED", "WITHDRAWN")',
+     "test_funnel_diagnostics_excludes_withdrawn_from_submitted_count"),
 )
 
 

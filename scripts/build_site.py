@@ -358,6 +358,11 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
             "2026": {"year": mrot_2026_year, "gross_rub": mrot_2026_rub},
             "2027": {"year": mrot_2027_year, "gross_rub": mrot_2027_rub},
         },
+        "activeMrot2027": {
+            "year": mrot_2027_year,
+            "gross_rub": mrot_2027_rub,
+            "effective_since": "2027-01-01",
+        },
         "hhApiPivot": hh_api_access_advisory(as_of=date(2027, 2, 8)),
         "sectorArbitrageDemo": compute_sector_arbitrage(osint_vacs, min_cell=2, as_of=REF_NOW),
         "modelProvenanceDemo": classify_model_provenance(None, "local_heuristic"),
