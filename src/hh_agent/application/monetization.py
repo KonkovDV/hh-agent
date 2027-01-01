@@ -716,7 +716,7 @@ def build_consultant_client_dossier_html(
     flags_html = (
         "<ul>"
         + "".join(
-            f'<li><strong>{_esc(str(f.get("code", "")))}</strong> — {_esc(str(f.get("explanation", "")))}'
+            f'<li><strong>{_esc(str(f.get("code", "")))}</strong> — {_esc(str(f.get("explanation") or f.get("evidence") or ""))}'
             f' <span class="muted">({_esc(str(f.get("question_to_ask", "")))})</span></li>'
             for f in findings
         )

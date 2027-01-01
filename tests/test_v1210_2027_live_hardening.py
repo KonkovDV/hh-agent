@@ -5,13 +5,17 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hh_agent.application.monetization import build_consultant_client_dossier_html
+from hh_agent.application.nlp_guard import extract_positive_tech_terms, is_negated
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine
-from hh_agent.application.radar_tools import TelegramVacancyParser
+from hh_agent.application.radar_tools import TelegramVacancyParser, parse_hh_jobposting_html
+from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
 from hh_agent.application.skill_graph import ESCO_RU_SNAPSHOT_SHA256, EscoOntology
-from hh_agent.domain.models import ApplicationPolicy, SalaryRange
+from hh_agent.domain.models import ApplicationPolicy, SalaryRange, Vacancy
 from hh_agent.infrastructure.loaders import load_candidate_profile, vacancy_from_dict
 from hh_agent.interfaces.mcp_server import MCPToolRegistry
 
@@ -151,6 +155,112 @@ def test_funnel_diagnostics_excludes_withdrawn_in_core_and_mcp() -> None:
     out = reg.call_tool("diagnose_funnel", {"by_state": by_state})
     assert out["recommendations"][0]["metric_name"] == "submitted_count"
     assert out["recommendations"][0]["metric_value"] == 0.0
+
+
+def _load_script_mod(name: str) -> Any:
+    path = ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"repo_v1211_{name}", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_suffix_negex_matrix_html_agentic_skills_and_dossier_evidence() -> None:
+    parser = TelegramVacancyParser()
+    vac_suffix = parser.parse_raw_post(
+        "AI Backend Engineer\n"
+        "Нужен Python и Docker. MCP не требуется. RAG — не нужен. "
+        "PHP и Java не требуются. Go is not required. Rust не используем.\n"
+        "Нужен FastAPI и не требуется Kubernetes.\n"
+        "Нужен PostgreSQL и Redis не требуется.\n"
+        "Удалённо."
+    ).vacancy
+    for present in ("python", "docker", "fastapi", "postgresql"):
+        assert present in vac_suffix.key_skills, f"Expected {present} in {vac_suffix.key_skills}"
+    for absent in ("mcp", "rag", "php", "java", "go", "rust", "kubernetes", "redis"):
+        assert absent not in vac_suffix.key_skills, f"Unexpected {absent} in {vac_suffix.key_skills}"
+
+    opt_text = "Нужен Python. Kubernetes не обязательно."
+    assert "kubernetes" in extract_positive_tech_terms(opt_text, KNOWN_TECH_TERMS, SYNONYM_MAP)
+    assert is_negated("Python (не требуется знание Java)", 0) is False
+    assert is_negated("Знаю Python и не использую PHP", 5) is False
+
+    html_raw = (
+        '<script type="application/ld+json">'
+        '{"@type":"JobPosting","title":"AI Agent Engineer",'
+        '"description":"Python, Model Context Protocol, LangGraph. RAG не требуется.",'
+        '"validThrough":"2099-01-01"}'
+        "</script>"
+    )
+    parsed_html = parse_hh_jobposting_html(html_raw, now=datetime(2027, 1, 1, tzinfo=UTC))
+    assert "mcp" in parsed_html["vacancy"].key_skills
+    assert "orchestration" in parsed_html["vacancy"].key_skills
+    assert "rag" not in parsed_html["vacancy"].key_skills
+
+    profile = load_candidate_profile(ROOT / "data" / "fixtures" / "candidate_profile.example.json")
+    flag_vac = Vacancy(
+        "v_flag_1",
+        "e_flag_1",
+        "Учебная Компания",
+        "Python Backend",
+        "Москва",
+        "remote",
+        "Разработчик",
+        ("Python",),
+        "Python, FastAPI. Укажите ваш предыдущий оклад и 2-НДФЛ до интервью.",
+        datetime(2027, 1, 1, tzinfo=UTC),
+        salary=SalaryRange(250_000, 300_000, "RUR", False),
+    )
+    dossier_html, _ = build_consultant_client_dossier_html(flag_vac, profile, now=datetime(2027, 1, 1, tzinfo=UTC))
+    assert "SALARY_HISTORY_QUESTION" in dossier_html
+    assert "</strong> —  <span" not in dossier_html
+
+
+def test_mcp_compact_json_and_quota_efficiency_tooling(capsys: Any) -> None:
+    profile = load_candidate_profile(ROOT / "data" / "fixtures" / "candidate_profile.example.json")
+    reg = MCPToolRegistry(policy=ApplicationPolicy(), profile=profile)
+    res_resp = reg.handle_message(
+        {"jsonrpc": "2.0", "id": 11, "method": "resources/read", "params": {"uri": "hh-agent://profile/summary"}}
+    )
+    assert res_resp is not None
+    res_text = res_resp["result"]["contents"][0]["text"]
+    assert "\n  " not in res_text
+    assert json.loads(res_text)["zero_pii"] is True
+
+    skill_mod = _load_script_mod("check_skill_budget")
+    skill_rep = skill_mod.check_all_skills(ROOT)
+    assert skill_rep["ok"] is True
+    assert skill_rep["skills"][0]["metadata_tokens"] <= 100
+    assert skill_rep["skills"][0]["body_lines"] <= 500
+    assert any(r["path"] == "references/cli-recipes.md" for r in skill_rep["skills"][0]["references"])
+
+    map_mod = _load_script_mod("gen_repo_map")
+    repo_map = map_mod.build_repo_map(ROOT)
+    assert "src/hh_agent/application/nlp_guard.py" in repo_map
+    assert "is_negated:" in repo_map
+    assert len(repo_map.encode("utf-8")) < 64_000
+
+    mut_mod = _load_script_mod("check_mutations")
+    assert mut_mod.main(["--count"]) == 0
+    assert int(capsys.readouterr().out.strip()) == len(mut_mod.CASES) == 41
+
+    gate_mod = _load_script_mod("agent_gate")
+    fast_tests = gate_mod.select_fast_tests(["src/hh_agent/application/nlp_guard.py", "site/try.js"], root=ROOT)
+    assert "tests/test_site_and_repo_hygiene.py" in fast_tests
+    ok_rep = gate_mod.format_compact_report(
+        "fast",
+        [gate_mod.GateOutcome("ruff", True, 0, 0.2), gate_mod.GateOutcome("pytest", True, 0, 1.1)],
+        1.3,
+    )
+    assert ok_rep["ok"] is True and len(json.dumps(ok_rep, separators=(",", ":"))) < 120
+    fail_rep = gate_mod.format_compact_report(
+        "pr",
+        [gate_mod.GateOutcome(f"chk_{i}", False, 1, 0.5, "x" * 500) for i in range(5)],
+        2.0,
+    )
+    assert fail_rep["ok"] is False and len(fail_rep["failures"]) == 3
 
 
 def test_build_site_readiness_2027_includes_active_mrot_2027(tmp_path: Path) -> None:

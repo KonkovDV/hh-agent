@@ -1,53 +1,53 @@
 # AGENTS.md
 
-Инженерные правила и архитектурные инварианты для участников и автоматических ИИ-агентов, работающих в репозитории `hh-agent`.
+Операционный контракт и жёсткие инварианты `hh-agent` для участников и ИИ-агентов (Codex / Antigravity / Claude).
 
 ## Рабочий процесс
 
-- Ведите каждую задачу в отдельной ветке от `main` (например `feat/<area>-<short>` или `fix/<area>-<short>`).
-- Держите каждый pull request сфокусированным на одном изменении.
-- Не меняйте защитные шаги в `.github/workflows/` без явной задачи.
-- Никогда не коммитьте секреты, `.env`, `config/config.local.toml`, `data/private/`, реальные резюме, персональные данные, `outputs/`, `_site/` и базы `*.db`.
+- Отдельный `git worktree add ../hh-agent-wt/<branch> origin/main` на задачу; **никогда не работайте в `%TEMP%`**.
+- Один сфокусированный PR на сессию; PR/CI/релизы — только через `gh` CLI (без коротких циклов `gh run watch`).
+- Не меняйте защитные шаги в `.github/workflows/` без явной задачи; удаляйте `outputs/`, `_site/`, `*.egg-info/` до коммита.
+- Не коммитьте секреты, `.env`, `config/config.local.toml`, `data/private/`, ПДн, `*.db`; без трейлеров ботов и `@pytest.mark.skip`.
 
-## Локальные проверки перед PR / push
+## Единый шлюз проверок (0 токенов LLM)
 
-Из корня репозитория (в PowerShell 5.1 разделяйте команды `;` и проверяйте `$LASTEXITCODE`):
+Итерируйтесь через `--tier fast`, полный `--tier pr` запускайте **ровно один раз** перед PR (общие кэши `.cache/{mypy,ruff}`):
 
 ```bash
-ruff check src tests scripts
-mypy --strict src/hh_agent
-pytest -q --cov=hh_agent --cov-fail-under=82
-python scripts/check_mutations.py
-python scripts/lint_claims.py
-python scripts/check_markdown_links.py
-python -S scripts/check_offline.py
-python scripts/build_site.py --out _site
-python scripts/verify_site.py _site
-python scripts/lint_claims.py _site
+python scripts/agent_gate.py --tier fast --json      # 2–5 с: diff ruff/mypy/pytest/мутации
+python scripts/agent_gate.py --tier pr --json        # 1 раз перед PR: полный параллельный QA + _site
+python scripts/gen_repo_map.py --out outputs/repo_map.txt  # карта символов до чтения кода
+python scripts/check_mutations.py --workers auto --json    # 41/41 параллельных мутаций
+python scripts/check_runtime.py --require-backup     # единая проверка живого Docker/MCP/бэкапа
+# Ручной запасной прогон: ruff, mypy --strict, pytest --cov>=82, lint_claims, check_markdown_links, check_offline, build_site/verify_site
+# Не читайте целиком: web_dashboard.py, cli.py, CLAIMS_REGISTRY.md, CHANGELOG.md, mcp_server.py, storage_sqlite.py
+# Открывайте монолиты только по якорю из repo_map.txt / rg -n срезами <= 120 строк
+# Стоп-кран: при остатке 5-часовой квоты <= 15% — коммит WIP в ветку, 5-строчный handoff и СТОП
+python scripts/check_skill_budget.py                 # бюджет SKILL.md <= 100 токенов метаданных
 ```
 
-Для проверки сборки пакета и контрольных сумм:
+Перед выпуском тега (включая проверку `user.signingkey`):
 
 ```bash
-python -m build --outdir outputs/dist_check
-python scripts/verify_dist.py outputs/dist_check
+python scripts/agent_gate.py --tier release --json
+python scripts/verify_dist.py outputs/dist_check   # проверка скачанного/собранного dist
 ```
 
 ## Архитектурные инварианты
 
-- **Независимость вердикта (`ADR-001`):** `src/hh_agent/safety/notary.py` не импортирует `hh_agent.application.*`; советующие слои не меняют `outcome` / `passed` (`OFF == ON`). В SARIF 2.1.0 замечания уровня `advisory` понижаются до `none`/`informational`.
-- **16-состоятельный ACID FSM и быстрый SQLite WAL:** Все переходы жизненного цикла проходят через `ApplicationStateMachine.transition(...)` и сохраняются через `SQLiteStateRepository.commit_transition_atomic(...)` с WAL-прагмами (`synchronous=NORMAL`, `temp_store=MEMORY`, `busy_timeout=5000`, `foreign_keys=ON`). Несовпадения ловит `verify-consistency`, полную готовность перед запуском проверяет `hh-agent readiness`.
-- **HITL по умолчанию и мандаты (`ADR-002`):** Реальная отправка закрыта двойным guard (`enable_real_apply=true` И `auto_apply_enabled=true` И `score >= auto_min_score`). Одобрение обязательно привязывается `MandateAuthority` на всех путях (`approve_draft` / `approve_and_submit`, fail-closed при `None`) и идемпотентным `outbox_events`. Поддерживается двухфазный HITL (`AWAITING_APPROVAL → APPROVED → SUBMITTED`).
-- **Fail-closed при ограничениях `hh.ru`:** Любые `403`, `captcha_required`, `has_test` и внешние `response_url` переводят обработку в `PAUSED_HUMAN_ACTION` / `HumanInterventionRequired` для ручного действия пользователя. Границы 5 гексагональных слоёв и изоляция нотариуса проверяются в `tests/test_architecture_boundaries.py`.
-- **Нулевые runtime-зависимости и Zero-Fabrication (`ADR-003`):** `dependencies = []` в `pyproject.toml` (чистый Python 3.12+ stdlib). Письма, ответы чата и ATS-резюме опираются исключительно на `CandidateProfile.evidence_facts` (`ClaimVerifier`, `AntiSlopLinter`, `ZeroFabricationResumeAdapter`).
-- **Граница MCP, веб-безопасности и браузерной витрины (`ADR-004`, `ADR-005`):** Все 28 MCP-инструментов имеют `annotations.readOnlyHint=true`; ресурсы `hh-agent://...` и `/.well-known/agent.json` строго Zero-PII. Web Control Center, MCP HTTP и `site/try.html` используют строгий CSP (без inline `<script>`, в `try.html` — `connect-src 'none'`), безопасные DOM API (без `innerHTML`), проверку `Host` (`421` против DNS-rebinding), `Origin`, `sanitize_http_header()`, Unicode-safe `safe_equal_str` для `X-HH-Agent-CSRF` и Bearer-токена, таймаут чтения `15.0s` и fail-closed Bearer-токен для не-loopback хостов (включая Docker `--host 0.0.0.0` и HTTPS VPS). `agent_connect.py` настраивает Antigravity/Codex без записи секретов в конфиги.
-- **Приватность (152-ФЗ):** `PIIRedactor` редактирует ПДн до записи в Merkle-лог и до вызовов внешних LLM; `ru_cloud_only=true` ограничивает облачные хосты; `purge_expired_data` поддерживает crypto-shredding `retention_hmac_key`.
-- **Синхронность версий (4 места):** `pyproject.toml`, `src/hh_agent/__init__.py`, `src/hh_agent/interfaces/mcp_server.py` (`serverInfo.version`) и `CITATION.cff` должны совпадать (`scripts/lint_claims.py`).
-- **Чистота документации и утверждений:** Все ссылки в `.md` — строго относительные с прямыми слэшами (без `file://` и абсолютных путей Windows). Запрещённые формулировки перечислены в [`BANNED_CLAIMS.txt`](BANNED_CLAIMS.txt). Числа из `data/fixtures/` и симуляторов нельзя выдавать за статистику живых откликов.
+- **`ADR-001` (`OFF == ON`):** `safety/notary.py` не импортирует `application.*`; advisory не меняет вердикт.
+- **`ADR-002` (HITL & FSM):** 16-состоятельный ACID FSM (`commit_transition_atomic`), двойной guard отправки выключен по умолчанию, `MandateAuthority` fail-closed.
+- **Fail-closed (`hh.ru`):** `403`, CAPTCHA, `has_test`, внешняя форма → `PAUSED_HUMAN_ACTION`; слои проверяет `test_architecture_boundaries.py`.
+- **`ADR-003` (0 deps & Zero-Fabrication):** `dependencies = []` (Python 3.12+ stdlib); письма/резюме строго по `CandidateProfile.evidence_facts`.
+- **`ADR-004` / `ADR-005` (MCP & Web):** 28 read-only MCP (`readOnlyHint=true`, Zero-PII, компактный JSON); CSP без `innerHTML`, `Host 421`, `Origin`, CSRF, Bearer вне loopback.
+- **Приватность (152-ФЗ):** `PIIRedactor` до LLM и Merkle, `ru_cloud_only=true`, `purge_expired_data` с crypto-shredding.
+- **Синхронность (4 точки) и чистота доков:** `pyproject.toml`, `__init__.py`, `mcp_server.py`, `CITATION.cff`; ссылки только относительные `/`, `BANNED_CLAIMS.txt = 0`.
+- **Operator Mode (ежедневный поиск):** только read-only MCP (`express --compact`), без чтения `src/` и запуска тестов.
+- **Maintainer Mode (правки):** `agent_gate.py --tier fast` в цикле, `--tier pr` один раз перед PR; предохранитель LLM срабатывает после 2 ошибок (`quota_guard_tripped=True`).
 
-## Гигиена коммитов
 
-- Без трейлеров `Co-authored-by` для ботов и без формулировок вроде «generated by».
-- Без пропусков тестов (`@pytest.mark.skip`, `pytest.skip(`) — проверяет `scripts/lint_claims.py`.
-- В текстах и документации опирайтесь на роли («кандидат», «разработчик», «мейнтейнер»), не добавляйте личные ПДн.
-- Перед коммитом удаляйте временные каталоги `outputs/`, `_site/` и `*.egg-info/`.
+
+
+
+
+

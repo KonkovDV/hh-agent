@@ -84,6 +84,12 @@ SUPPORTED_MCP_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
 )
 SERVER_NAME: Final = "hh-agent"
 SERVER_VERSION: Final = __version__
+
+
+def _compact_json(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
 _LIMITS_FALLBACK_MD: Final = (
     "# Границы hh-agent MCP\n\n"
     "- Все 28 инструментов работают в режиме чтения и подготовки черновиков (readOnlyHint=true).\n"
@@ -695,14 +701,14 @@ class MCPToolRegistry:
             return _jsonrpc_result(
                 req_id,
                 {
-                    "content": [{"type": "text", "text": json.dumps(err_payload, ensure_ascii=False)}],
+                    "content": [{"type": "text", "text": _compact_json(err_payload)}],
                     "isError": True,
                 },
             )
         return _jsonrpc_result(
             req_id,
             {
-                "content": [{"type": "text", "text": json.dumps(output, ensure_ascii=False)}],
+                "content": [{"type": "text", "text": _compact_json(output)}],
                 "structuredContent": output,
                 "isError": False,
             },
@@ -747,7 +753,7 @@ class MCPToolRegistry:
                 "facts_count": len(profile.evidence_facts),
                 "zero_pii": True,
             }
-            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
+            return "application/json", _compact_json(redact_public_fields(payload, self.profile))
 
         if uri == "hh-agent://policy/current":
             pol = self.policy
@@ -767,18 +773,18 @@ class MCPToolRegistry:
                 "data_retention_days": pol.data_retention_days,
                 "enable_palermo_veto": pol.enable_palermo_veto,
             }
-            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
+            return "application/json", _compact_json(redact_public_fields(payload, self.profile))
 
         if uri == "hh-agent://a2a/agent-card":
             payload = self._tool_export_a2a_agent_card({})
-            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
+            return "application/json", _compact_json(redact_public_fields(payload, self.profile))
 
         if uri == "hh-agent://funnel/stats":
             if not self.db_path or not Path(self.db_path).exists():
                 return "application/json", json.dumps({"configured": False}, ensure_ascii=False)
             with SQLiteStateRepository(self.db_path) as repo:
                 stats = repo.get_funnel_stats()
-            return "application/json", json.dumps({"configured": True, **stats}, ensure_ascii=False, indent=2)
+            return "application/json", _compact_json({"configured": True, **stats})
 
         if uri == "hh-agent://kanban/board":
             if not self.db_path or not Path(self.db_path).exists():
@@ -792,7 +798,7 @@ class MCPToolRegistry:
                 "columns": {k: [asdict(c) for c in v] for k, v in board.columns.items()},
                 "reminders": [asdict(r) for r in board.reminders],
             }
-            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
+            return "application/json", _compact_json(redact_public_fields(payload, self.profile))
 
         if uri == "hh-agent://governance/limits":
             limits_path = Path(__file__).resolve().parents[3] / "LIMITS.md"
@@ -824,7 +830,7 @@ class MCPToolRegistry:
                 ],
                 "zero_pii": True,
             }
-            return "application/json", json.dumps(redact_public_fields(payload, self.profile), ensure_ascii=False, indent=2)
+            return "application/json", _compact_json(redact_public_fields(payload, self.profile))
 
         raise LookupError(f"Resource not found: {uri}")
 

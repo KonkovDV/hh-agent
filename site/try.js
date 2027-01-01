@@ -193,13 +193,16 @@
   function extractSkills(raw) {
     const text = " " + String(raw || "").toLowerCase() + " ";
     const found = new Set();
-    const lines = text.split(/\n+/);
+    const lines = text.split(/[.;!?\n•|]+/);
     for (const line of lines) {
-      if (/(?:не\s+требуется|без\s+опыта|не\s+нужен)\b/i.test(line) && line.length < 100) continue;
+      if (/(?:^|[^a-zа-яё0-9_])(?:не\s+(?:требу[а-яё]*|нуж[еаыо][а-яё]*|использу[а-яё]*|применя[а-яё]*)|без\s+(?:опыта|знания)|(?:is\s+not|are\s+not|not)\s+(?:required|needed|used))(?=$|[^a-zа-яё0-9_])/i.test(line) && line.length < 140) continue;
+      const negAdj = /(?:^|[^a-zа-яё0-9_])(?:без|without)\s+([a-zа-яё0-9_+#/.\-]+)/i.exec(line);
+      const negTok = negAdj ? negAdj[1].toLowerCase() : "";
       for (const [alias, canon] of Object.entries(ALIASES)) {
-        if (line.includes(alias)) found.add(canon);
+        if (line.includes(alias) && alias !== negTok && canon !== negTok) found.add(canon);
       }
       for (const skill of KNOWN_SKILLS) {
+        if (skill === negTok) continue;
         const esc = skill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const rx = new RegExp("(^|[^a-zа-яё0-9_])" + esc + "([^a-zа-яё0-9_]|$)", "i");
         if (rx.test(line)) found.add(skill);

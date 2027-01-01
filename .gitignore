@@ -16,6 +16,7 @@ dist/
 .coverage.*
 .mypy_cache/
 .ruff_cache/
+.cache/
 
 # Local runtime & generated site artifacts
 outputs/

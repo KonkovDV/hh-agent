@@ -5,6 +5,10 @@
 - При повторном импорте вакансий изменение условий приостанавливает старое одобрение. Карточка, история, очередь и событие обновляются в одной транзакции. Закрытие позиции сохраняет историю уже отправленных откликов.
 - [Импорт из файла](docs/operations.md) учитывает тесты работодателя, внешние формы и явный формат работы. Панель обрабатывает выгрузки локально и при повторной загрузке продолжает оценку после первых 64 вакансий.
 - В проверке срока хранения часы зафиксированы. Тест охватывает последний момент до истечения 14 дней, саму границу и повторную очистку.
+- **Суффиксный NegEx, списки с общим отрицанием, агентные навыки в HTML, экономия квоты Codex/MCP и `41/41` мутаций (`C-239`–`C-241`):**
+  - В `nlp_guard.py` объединены суффиксный `is_negated(text, start, end)` и разбор списков с общим отрицанием справа `negated_lists()` (`«MCP не требуется»`, `«PHP и Java не требуются»`, `«Нужны Python и Docker, RAG и MCP не требуются»`, `«Go is not required»`, `«Rust не используем»` с сохранением положительной левой части и «не обязательно»); `requirements.py` использует единые `PARSER_TECH_TERMS`/`PARSER_SYNONYM_MAP`/`skill_tokens` из `skill_graph.py` и `_split_items()`, а в `site/try.js` исправлен браузерный NegEx на кириллице (`scripts/check_try.mjs`).
+  - `parse_hh_jobposting_html()` (`radar_tools.py`) извлекает агентные навыки 2027 года из сохранённых HTML-страниц; в `monetization.py` добавлен fallback `evidence` для красных флагов в white-label досье.
+  - Внедрён stdlib-контур экономии квоты ИИ-агентов: компактный JSON `_compact_json()` в `mcp_server.py`, прогрессивное раскрытие `examples/skills/hh-agent/SKILL.md` + `references/cli-recipes.md` + `scripts/check_skill_budget.py`, AST-карта символов `scripts/gen_repo_map.py`, единый параллельный шлюз `scripts/agent_gate.py` (`--tier fast|pr|release --json`), компактный `AGENTS.md`, сверки `lint_claims.py::check_mutation_counts()` и `check_doc_version_headers()`, и параллельный `scripts/check_mutations.py` (`--workers auto`, `--changed`, `--count`, `--json`, **`41/41`** мутаций).
 
 ## [1.21.0] — 2027-01-01
 

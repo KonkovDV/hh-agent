@@ -7,16 +7,16 @@ from collections.abc import Iterator
 
 from hh_agent.domain.models import Vacancy, VacancyRequirement
 
-from .nlp_guard import extract_positive_tech_terms
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, canonicalize_skill_phrase
+from .nlp_guard import extract_positive_tech_terms, negated_lists
+from .skill_graph import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS, skill_tokens
 
-_BOUNDARY = re.compile(r"(?:[.!?;](?=\s|$)|[\n•]|(?<!\w)(?:но|однако|зато|а также|а)(?!\w))", re.I)
+_BOUNDARY = re.compile(r"(?:[.!?;](?=\s|$)|[\n•]|(?<!\w)(?:но|однако|зато|а также|а|but|however)(?!\w))", re.I)
 _OPTION = re.compile(
-    r"\b(?:желательн\w*|приветству\w*|плюсом|преимуществом|необязательн\w*|не\s+обязательн\w*"
+    r"\b(?:желател(?:ен|ьн\w*)|приветству\w*|плюсом|преимуществом|не\s*обязател(?:ен|ьн\w*)"
     r"|optional|nice\s+to\s+have|preferred)\b", re.I,
 )
-_REQUIRED = re.compile(r"\b(?:обязательн\w*|требуется|требуются|нужен|нужно|нужны|must\s+have|required)\b", re.I)
-_NOT_NEEDED = re.compile(r"\b(?:не\s+(?:требу\w*|нуж\w*)|не\s+имеет\s+значения|not\s+required)\b", re.I)
+_REQUIRED = re.compile(r"\b(?:обязател(?:ен|ьн\w*)|требуется|требуются|нужен|нужно|нужны|must\s+have|required)\b", re.I)
+_NOT_NEEDED = re.compile(r"\b(?:не\s+(?:требу\w*|потребуется|потребуются|нуж\w*)|не\s+имеет\s+значения|not\s+(?:required|needed))\b", re.I)
 _DEGREE = re.compile(r"\bвысш(?:ее|его|им|ем)\s+(?:(\w+)\s+)?образовани\w*\b", re.I)
 _LEAD = re.compile(
     r"\b(?:(?:руководств\w*|управлени\w*)\s+(?:\w+\s+){0,2}(?:команд\w*|людьми|разработчиками|отдел\w*)"
@@ -24,6 +24,16 @@ _LEAD = re.compile(
 )
 _THRESHOLD = re.compile(r"\b(?:от|не\s+менее|минимум)\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*(лет|года?|месяц\w*)\b", re.I)
 _EXPERIENCE = re.compile(r"\b(?:опыт\w*|стаж\w*|работ\w*|разработк\w*)\b", re.I)
+
+
+def _split_items(sentence: str) -> Iterator[str]:
+    _, joined = negated_lists(sentence, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
+    start = 0
+    for match in re.finditer(r",(?!\d)", sentence):
+        if match.start() not in joined:
+            yield sentence[start : match.start()]
+            start = match.end()
+    yield sentence[start:]
 
 
 def _clauses(text: str) -> Iterator[tuple[str, bool]]:
@@ -36,7 +46,7 @@ def _clauses(text: str) -> Iterator[tuple[str, bool]]:
             optional_section = bool(_OPTION.search(sentence))
             continue
         optional = optional_section
-        for part in re.split(r",(?!\d)", sentence):
+        for part in _split_items(sentence):
             clause = part.strip()
             if not clause:
                 continue
@@ -57,7 +67,7 @@ def _active_clauses(text: str, excluded: set[str]) -> Iterator[tuple[str, bool]]
     for clause, optional in _clauses(text):
         if _NOT_NEEDED.search(clause):
             positive = _NOT_NEEDED.sub(" ", clause)
-            excluded.update(extract_positive_tech_terms(positive, KNOWN_TECH_TERMS, SYNONYM_MAP))
+            excluded.update(extract_positive_tech_terms(positive, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP))
         else:
             yield clause, optional
 
@@ -67,12 +77,12 @@ def searchable_terms(vacancy: Vacancy) -> tuple[set[str], set[str]]:
     excluded: set[str] = set()
     body = {
         term for clause, _ in _active_clauses(vacancy.description, excluded)
-        for term in extract_positive_tech_terms(clause, KNOWN_TECH_TERMS, SYNONYM_MAP)
+        for term in extract_positive_tech_terms(clause, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
     }
     labels = (vacancy.reviewed_requirement,) if vacancy.reviewed_requirement else vacancy.key_skills
     header = {
         term for field in (vacancy.title, *labels)
-        for term in extract_positive_tech_terms(field, KNOWN_TECH_TERMS, SYNONYM_MAP)
+        for term in extract_positive_tech_terms(field, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
     }
     return header - (excluded - body), body
 
@@ -103,7 +113,7 @@ def extract_requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
                     key, clause, required, required, min_years=years,
                     qualification="leadership" if leadership else "tenure", vacancy_quote=clause,
                 )
-        for term in extract_positive_tech_terms(clause, KNOWN_TECH_TERMS, SYNONYM_MAP):
+        for term in extract_positive_tech_terms(clause, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP):
             if required or term not in terms:
                 terms[term] = (required, clause)
 
@@ -115,8 +125,8 @@ def extract_requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
     skills: dict[tuple[str, ...], str] = {}
     labels = (vacancy.reviewed_requirement,) if vacancy.reviewed_requirement else vacancy.key_skills
     for label in labels:
-        tokens = canonicalize_skill_phrase(label)
-        target = (tokens & KNOWN_TECH_TERMS or tokens) - (excluded - terms.keys())
+        tokens = skill_tokens(label)
+        target = (tokens & PARSER_TECH_TERMS or tokens) - (excluded - terms.keys())
         if target:
             skills.setdefault(tuple(sorted(target)), label)
     covered = {token for group in skills for token in group}

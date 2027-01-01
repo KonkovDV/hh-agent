@@ -67,6 +67,17 @@ def test_markdown_links_and_lint_claims_pass() -> None:
     assert lint_claims.main([]) == 0
 
 
+def test_lint_rejects_stale_mutation_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lint = _load_script("lint_claims")
+    count = len(_load_script("check_mutations").CASES)
+    monkeypatch.setattr(lint, "ROOT", tmp_path)
+    monkeypatch.setattr(lint.subprocess, "check_output", lambda *args, **kwargs: str(count))
+    (tmp_path / "CITATION.cff").write_text("25\n  isolated boundary mutation tests", encoding="utf-8")
+    (tmp_path / "README.md").write_text(f"**`{count}/{count}`** граничных мутаций", encoding="utf-8")
+    (tmp_path / "README.en.md").write_text(f"`1/{count}` boundary mutations", encoding="utf-8")
+    assert [error.split(":")[0] for error in lint.check_mutation_counts()] == ["CITATION.cff", "README.en.md"]
+
+
 def test_build_and_verify_github_pages_site(tmp_path: Path) -> None:
     build_site = _load_script("build_site")
     verify_site = _load_script("verify_site")
@@ -78,7 +89,7 @@ def test_build_and_verify_github_pages_site(tmp_path: Path) -> None:
     assert verify_site.verify_site(site_out) == []
     assert lint_claims.main([str(site_out)]) == 0
     assert summary["test_count_unit"] == "test_functions_before_parametrization"
-    assert summary["mutations_count"] == 38
+    assert summary["mutations_count"] == 41
     assert summary["holdout"]["sha256_pinned_verified"] is True
     assert summary["holdout"]["n"] == 48
     holdout_demo = json.loads((site_out / "demo/holdout-eval.json").read_text(encoding="utf-8"))

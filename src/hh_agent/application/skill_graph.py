@@ -24,7 +24,7 @@ from typing import Any, Final
 
 from hh_agent.domain.models import CandidateProfile, Vacancy
 
-from .scoring import canonicalize_skill_phrase, tokenize_tech
+from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, canonicalize_skill_phrase, tokenize_tech
 
 ESCO_RU_SNAPSHOT_SHA256: Final[str] = "2874bf029ac89a2f809ae6f3e4985aace0c309b688014f7eef4f4f485221c0fb"
 ESCO_ATTRIBUTION: Final[str] = "This service uses the ESCO classification of the European Commission (CC BY 4.0)."
@@ -100,6 +100,8 @@ _AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = {
     "autogen": "orchestration",
 }
 AGENTIC_SKILL_ALIASES: Final[dict[str, str]] = _AGENTIC_SKILL_ALIASES
+PARSER_TECH_TERMS: Final[frozenset[str]] = KNOWN_TECH_TERMS | frozenset(AGENTIC_SKILL_ALIASES.values())
+PARSER_SYNONYM_MAP: Final[dict[str, str]] = {**SYNONYM_MAP, **AGENTIC_SKILL_ALIASES}
 
 # Эвристические веса агентских навыков (opt-in в career-gap --demand-weights; НЕ статистика живого рынка).
 AGENTIC_SKILL_DEMAND_WEIGHTS: Final[dict[str, float]] = {
@@ -111,7 +113,7 @@ AGENTIC_SKILL_DEMAND_WEIGHTS: Final[dict[str, float]] = {
 }
 
 
-def _skill_tokens(raw_skill: str) -> set[str]:
+def skill_tokens(raw_skill: str) -> set[str]:
     low = " ".join(raw_skill.strip().casefold().split())
     if low in _AGENTIC_SKILL_ALIASES:
         return {_AGENTIC_SKILL_ALIASES[low]}
@@ -139,11 +141,11 @@ def build_candidate_skill_trust(profile: CandidateProfile) -> dict[str, str]:
     trust: dict[str, str] = {}
     for slot in profile.resume_slots:
         for sk in slot.key_skills:
-            for tok in _skill_tokens(sk):
+            for tok in skill_tokens(sk):
                 trust[tok] = _best_trust(trust.get(tok), "self_declared")
     for fact in profile.evidence_facts:
         for sk in fact.skills:
-            for tok in _skill_tokens(sk):
+            for tok in skill_tokens(sk):
                 trust[tok] = _best_trust(trust.get(tok), "fact_quoted")
         claim_low = fact.exact_claim.casefold()
         for alias, canon in _AGENTIC_SKILL_ALIASES.items():
@@ -152,7 +154,7 @@ def build_candidate_skill_trust(profile: CandidateProfile) -> dict[str, str]:
         for tok in tokenize_tech(fact.exact_claim):
             trust[tok] = _best_trust(trust.get(tok), "fact_quoted")
     for vs in profile.verified_skills:
-        for tok in _skill_tokens(vs.skill):
+        for tok in skill_tokens(vs.skill):
             trust[tok] = _best_trust(trust.get(tok), "verified_badge")
     return trust
 
