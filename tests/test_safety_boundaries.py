@@ -19,12 +19,14 @@ from hh_agent.application.monetization import (
     issue_commercial_entitlement,
     verify_commercial_entitlement,
 )
+from hh_agent.application.nlp_guard import extract_positive_tech_terms, is_negated
 from hh_agent.application.offer_stage import LEGAL_DISCLAIMER, ContractCompanion, SalaryGapAnalyzer
 from hh_agent.application.pii import PIIRedactor
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine
 from hh_agent.application.radar_tools import TelegramVacancyParser, parse_hh_jobposting_html
 from hh_agent.application.reply_watch import ReplyCategory, ReplyClassification, ReplyClassifier
 from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, verify_holdout_bytes
+from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
 from hh_agent.application.skill_graph import ESCO_RU_SNAPSHOT_SHA256, EscoOntology
 from hh_agent.application.story_bank import StoryBank
 from hh_agent.domain.models import (
@@ -521,3 +523,37 @@ def test_consultant_dossier_escapes_html_and_forbids_scripts():
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in doc_html
     assert "&quot; onmouseover=&quot;alert(2)" in doc_html
     assert meta["zero_external_assets"] is True
+
+
+def test_suffix_negex_blocks_not_required_and_preserves_conjunction_left():
+    sample = "Нужен Python и не требуется PHP. Docker не требуется. Go is not used."
+    assert is_negated(sample, sample.index("Python")) is False
+    assert is_negated(sample, sample.index("PHP")) is True
+    assert is_negated(sample, sample.index("Docker")) is True
+    assert is_negated(sample, sample.index("Go")) is True
+    terms = extract_positive_tech_terms(sample, KNOWN_TECH_TERMS, SYNONYM_MAP)
+    assert "python" in terms
+    assert "docker" not in terms
+    assert "go" not in terms
+    assert "php" not in terms
+
+
+def test_html_jobposting_extracts_agentic_skills():
+    raw = (
+        '<script type="application/ld+json">'
+        '{"@type":"JobPosting","title":"AI Agent Engineer",'
+        '"description":"Python, Model Context Protocol (MCP), RAG, LangGraph.",'
+        '"validThrough":"2099-01-01"}'
+        "</script>"
+    )
+    res = parse_hh_jobposting_html(raw, now=datetime(2027, 1, 1, tzinfo=UTC))
+    assert "mcp" in res["vacancy"].key_skills
+    assert "rag" in res["vacancy"].key_skills
+    assert "orchestration" in res["vacancy"].key_skills
+
+
+def test_negated_list_stops_at_positive_group():
+    vac = TelegramVacancyParser().parse_raw_post(
+        "Разработчик\nНужны Python и Docker, RAG и MCP не требуются."
+    ).vacancy
+    assert set(vac.key_skills) == {"python", "docker"}

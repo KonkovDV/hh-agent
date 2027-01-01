@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_FILES = {"CLAIMS_REGISTRY.md", "BANNED_CLAIMS.txt", "lint_claims.py"}
-SKIP_DIRS = {".git", ".pytest_cache", "__pycache__", "outputs", ".venv", "venv", "build", "dist", "_site"}
+SKIP_DIRS = {".git", ".pytest_cache", "__pycache__", "outputs", ".venv", "venv", "build", "dist", "_site", ".cache", ".mcp-trash"}
 SUFFIXES = {".md", ".py", ".toml", ".txt"}
 TARGET_SUFFIXES = {".md", ".py", ".toml", ".txt", ".html", ".json", ".js", ".css", ".xml", ".svg"}
 
@@ -272,6 +272,54 @@ def check_evidence_tag_sync(evidence_path: Path, tag: str | None = None) -> list
     return errors
 
 
+def check_mutation_counts() -> list[str]:
+    """Сверяем текущие сводки. Исторические результаты в журнале относятся к своим тегам."""
+    count = int(
+        subprocess.check_output(
+            [sys.executable, str(ROOT / "scripts/check_mutations.py"), "--count"],
+            text=True,
+        )
+    )
+    errors: list[str] = []
+    pattern = re.compile(
+        r"\b(?:(\d+)/)?(\d+)[`*]*\s+(?:isolated\s+)?(?:boundary mutations?\b|граничных\s+мутац)",
+        re.I,
+    )
+    for name in ("CITATION.cff", "README.md", "README.en.md"):
+        doc = ROOT / name
+        if not doc.is_file():
+            continue
+        for match in pattern.finditer(doc.read_text(encoding="utf-8")):
+            if any(int(value) != count for value in match.groups() if value):
+                errors.append(f"{name}: число мутаций расходится с check_mutations.py --count ({count})")
+    return errors
+
+
+def check_doc_version_headers() -> list[str]:
+    """Проверяет согласованность версий в шапках docs/05_* и docs/evaluation.md с pyproject.toml."""
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+    if not m_py:
+        return ["Не удалось извлечь версию из pyproject.toml"]
+    expected = m_py.group(1)
+    errors: list[str] = []
+    doc05 = ROOT / "docs" / "05_AUDIT_REDTEAM_MURDER_BOARD.md"
+    if doc05.is_file():
+        text05 = doc05.read_text(encoding="utf-8")
+        m05 = re.search(r'^version:\s*"([^"]+)"', text05, re.MULTILINE)
+        if not m05 or m05.group(1) != expected:
+            errors.append(f"docs/05_AUDIT_REDTEAM_MURDER_BOARD.md: version в frontmatter расходится с {expected}")
+        if "— `hh-agent v0.3.0`" in text05:
+            errors.append("docs/05_AUDIT_REDTEAM_MURDER_BOARD.md: заголовок H1 всё ещё содержит устаревшее v0.3.0")
+    eval_md = ROOT / "docs" / "evaluation.md"
+    if eval_md.is_file():
+        text_eval = eval_md.read_text(encoding="utf-8")
+        meval = re.search(r"Реализация сверена с v([0-9]+\.[0-9]+\.[0-9]+)", text_eval)
+        if not meval or meval.group(1) != expected:
+            errors.append(f"docs/evaluation.md: строка сверки реализации расходится с v{expected}")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -304,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     n_phrases, claim_hits = check_banned_claims()
-    ver_hits = check_version_sync()
+    ver_hits = check_version_sync() + check_mutation_counts() + check_doc_version_headers()
     skip_hits = check_no_skipped_tests()
     range_hits = check_claims_registry_range()
     mcp_hits = check_mcp_tool_count_sync()

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_DIRS = {".git", ".pytest_cache", "__pycache__", "outputs", "_site", ".venv", "venv", "build", "dist"}
+SKIP_DIRS = {".git", ".pytest_cache", "__pycache__", "outputs", "_site", ".venv", "venv", "build", "dist", ".cache", ".mcp-trash"}
 FENCED_BLOCK_RE = re.compile(r"```.*?```", re.DOTALL)
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 WIN_DRIVE_RE = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/][^\s)`\"']+")

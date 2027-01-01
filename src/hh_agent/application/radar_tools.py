@@ -32,11 +32,10 @@ from hh_agent.domain.salary_tax import mrot_info_for_date
 
 from .employer_osint import detect_ai_inflated_vacancy, detect_tk_rf_risk_signals
 from .nlp_guard import extract_positive_tech_terms
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
-from .skill_graph import AGENTIC_SKILL_ALIASES
+from .skill_graph import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS
 
-_PARSER_TECH_TERMS: Final[frozenset[str]] = KNOWN_TECH_TERMS | frozenset(AGENTIC_SKILL_ALIASES.values())
-_PARSER_SYNONYM_MAP: Final[dict[str, str]] = {**SYNONYM_MAP, **AGENTIC_SKILL_ALIASES}
+_PARSER_TECH_TERMS: Final[frozenset[str]] = PARSER_TECH_TERMS
+_PARSER_SYNONYM_MAP: Final[dict[str, str]] = PARSER_SYNONYM_MAP
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _TG_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{3,31}\b")
@@ -357,7 +356,7 @@ def parse_hh_jobposting_html(
             status = "OPEN"
     is_open = status == "OPEN"
 
-    skills = tuple(sorted(extract_positive_tech_terms(f"{title}\n{desc}", KNOWN_TECH_TERMS, SYNONYM_MAP)))
+    skills = tuple(sorted(extract_positive_tech_terms(f"{title}\n{desc}", _PARSER_TECH_TERMS, _PARSER_SYNONYM_MAP)))
     vac = Vacancy(
         vacancy_id=vid,
         employer_id=emp_id,

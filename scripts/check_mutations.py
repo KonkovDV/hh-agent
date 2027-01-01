@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
+import concurrent.futures
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -114,7 +118,7 @@ CASES = (
      "test_console_notifier_redacts_embedded_pii"),
     ("application/radar_tools.py",
      "skills = tuple(sorted(extract_positive_tech_terms(text, _PARSER_TECH_TERMS, _PARSER_SYNONYM_MAP)))",
-     "skills = tuple(sorted(extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)))",
+     'skills = tuple(sorted(extract_positive_tech_terms(text, frozenset({"python", "docker"}), {})))',
      "test_telegram_parser_extracts_agentic_skills_with_negex"),
     ("infrastructure/loaders.py",
      "if lo is None and hi is None and fallback_amt is not None:",
@@ -136,6 +140,18 @@ CASES = (
      "return html.escape(text, quote=True)",
      "return text",
      "test_consultant_dossier_escapes_html_and_forbids_scripts"),
+    ("application/nlp_guard.py",
+     "if not _CONJ_SPLIT_RE.search(gap) and len(_WORD_RE.findall(gap)) <= _NEG_WINDOW_WORDS:",
+     "if False:",
+     "test_suffix_negex_blocks_not_required_and_preserves_conjunction_left"),
+    ("application/radar_tools.py",
+     'skills = tuple(sorted(extract_positive_tech_terms(f"{title}\\n{desc}", _PARSER_TECH_TERMS, _PARSER_SYNONYM_MAP)))',
+     'skills = tuple(sorted(extract_positive_tech_terms(f"{title}\\n{desc}", frozenset({"python", "docker"}), {})))',
+     "test_html_jobposting_extracts_agentic_skills"),
+    ("application/nlp_guard.py",
+     "if not plural or (comma != -1 and end in positive):",
+     "if not plural:",
+     "test_negated_list_stops_at_positive_group"),
 )
 
 
@@ -165,26 +181,138 @@ def check(directory: Path, expected_failure: str | None) -> None:
         raise SystemExit(f"Unexpected result for {expected_failure or 'baseline'}: {messages}\n{result.stdout}\n{result.stderr}")
 
 
-def main() -> None:
-    with tempfile.TemporaryDirectory(prefix="hh-agent-check-") as temp:
-        directory = Path(temp)
-        package = directory / "hh_agent"
-        shutil.copytree(ROOT / "src/hh_agent", package, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        shutil.copyfile(ROOT / "tests" / TEST, directory / TEST)
-        check(directory, None)
-        for module, old, new, test in CASES:
-            source = package / module
-            original = source.read_text(encoding="utf-8")
-            if original.count(old) != 1:
-                raise SystemExit(f"Expected one occurrence of {old!r} in {module}")
-            source.write_text(original.replace(old, new), encoding="utf-8")
-            try:
-                check(directory, test)
-            finally:
-                source.write_text(original, encoding="utf-8")
-            print(f"Detected: {module} ({test})")
-    print(f"Detected {len(CASES)}/{len(CASES)} seeded defects")
+def _resolve_workers(raw: str) -> int:
+    if raw.strip().lower() == "auto":
+        return max(1, min(os.cpu_count() or 1, 8))
+    val = int(raw)
+    if val < 1:
+        raise ValueError("--workers must be >= 1")
+    return val
+
+
+def _changed_modules(base_ref: str | None = None) -> set[str]:
+    changed: set[str] = set()
+    cmds: list[list[str]] = [["git", "status", "--porcelain"]]
+    if base_ref:
+        cmds.append(["git", "diff", "--name-only", base_ref])
+    for cmd in cmds:
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            continue
+        for raw in proc.stdout.splitlines():
+            if not raw.strip():
+                continue
+            rel = raw[3:].strip() if cmd[1] == "status" else raw.strip()
+            if " -> " in rel:
+                rel = rel.split(" -> ", 1)[1].strip()
+            rel = rel.strip('"').replace("\\", "/")
+            if rel.startswith("src/hh_agent/"):
+                changed.add(rel.removeprefix("src/hh_agent/"))
+            elif rel == f"tests/{TEST}":
+                return {module for module, _, _, _ in CASES}
+    return changed
+
+
+def _run_case_isolated(base_dir: Path, case: tuple[str, str, str, str]) -> tuple[str, str]:
+    module, old, new, test = case
+    with tempfile.TemporaryDirectory(prefix="hh-agent-mut-") as tmp:
+        work = Path(tmp)
+        shutil.copytree(base_dir / "hh_agent", work / "hh_agent")
+        shutil.copyfile(base_dir / TEST, work / TEST)
+        source = work / "hh_agent" / module
+        original = source.read_text(encoding="utf-8")
+        if original.count(old) != 1:
+            raise SystemExit(f"Expected one occurrence of {old!r} in {module}")
+        source.write_text(original.replace(old, new), encoding="utf-8")
+        check(work, test)
+    return module, test
+
+
+def _run_case_in_place(base_dir: Path, pkg_dir: Path, case: tuple[str, str, str, str]) -> tuple[str, str]:
+    mod, old_snip, new_snip, test_name = case
+    src_path = pkg_dir / mod
+    orig_src = src_path.read_text(encoding="utf-8")
+    if orig_src.count(old_snip) != 1:
+        raise SystemExit(f"Expected one occurrence of {old_snip!r} in {mod}")
+    src_path.write_text(orig_src.replace(old_snip, new_snip), encoding="utf-8")
+    try:
+        check(base_dir, test_name)
+    finally:
+        src_path.write_text(orig_src, encoding="utf-8")
+    return mod, test_name
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--count", action="store_true", help="Вывести число граничных мутаций и выйти")
+    parser.add_argument("--workers", default="1", help="Число параллельных воркеров (1, N или auto)")
+    parser.add_argument("--changed", action="store_true", help="Запустить только мутации изменённых файлов")
+    parser.add_argument("--base-ref", help="Опорный git ref для --changed")
+    parser.add_argument("--json", action="store_true", help="Вывести компактный JSON-итог")
+    args = parser.parse_args(argv)
+
+    if args.count:
+        print(len(CASES))
+        return 0
+
+    t0 = time.perf_counter()
+    selected = list(CASES)
+    if args.changed:
+        touched = _changed_modules(base_ref=args.base_ref)
+        selected = [c for c in CASES if c[0] in touched]
+
+    workers = _resolve_workers(args.workers)
+    with tempfile.TemporaryDirectory(prefix="hh-agent-check-") as temp_root:
+        base_dir = Path(temp_root)
+        pkg_dir = base_dir / "hh_agent"
+        shutil.copytree(ROOT / "src/hh_agent", pkg_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copyfile(ROOT / "tests" / TEST, base_dir / TEST)
+        check(base_dir, None)
+        if workers == 1 or len(selected) <= 1:
+            for case in selected:
+                mod, tname = _run_case_in_place(base_dir, pkg_dir, case)
+                if not args.json:
+                    print(f"Detected: {mod} ({tname})")
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(selected))) as pool:
+                futures = [pool.submit(_run_case_isolated, base_dir, case) for case in selected]
+                for fut in futures:
+                    mod, tname = fut.result()
+                    if not args.json:
+                        print(f"Detected: {mod} ({tname})")
+    elapsed = round(time.perf_counter() - t0, 2)
+    if args.json:
+        print(
+            json.dumps(
+                {"ok": True, "detected": len(selected), "total": len(CASES), "workers": workers, "elapsed_s": elapsed},
+                separators=(",", ":"),
+            )
+        )
+    else:
+        print(f"Detected {len(selected)}/{len(selected)} seeded defects")
+    return 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
