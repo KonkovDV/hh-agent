@@ -13,6 +13,12 @@ from hh_agent.application.a2a_protocol import A2ASalaryProbeGuard
 from hh_agent.application.followup import FollowupAction, FollowupCadence
 from hh_agent.application.ghost_jobs import detect_repost
 from hh_agent.application.market_intelligence import compute_sector_arbitrage
+from hh_agent.application.monetization import (
+    CommercialTier,
+    build_consultant_client_dossier_html,
+    issue_commercial_entitlement,
+    verify_commercial_entitlement,
+)
 from hh_agent.application.offer_stage import LEGAL_DISCLAIMER, ContractCompanion, SalaryGapAnalyzer
 from hh_agent.application.pii import PIIRedactor
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine
@@ -49,6 +55,7 @@ from hh_agent.safety.mandate_outbox import MandateAuthority
 from hh_agent.safety.notary import NotaryOutcome, compute_package_outcome
 from hh_agent.safety.prompt_guard import spotlight_untrusted_text
 from hh_agent.safety.url_guard import UnsafeUrlError, check_url_syntax
+from hh_agent.safety.vc_eddsa_jcs import ed25519_public_key_from_seed, ed25519_sign
 
 
 def test_one_warning_changes_outcome():
@@ -414,3 +421,103 @@ def test_funnel_diagnostics_excludes_withdrawn_from_submitted_count():
     recs = FunnelDiagnosticsEngine().diagnose({"JUDGE_REJECTED": 3, "WITHDRAWN": 2})
     assert recs[0].code == "INSUFFICIENT_SAMPLE_KEEP_COLLECTING"
     assert recs[0].metric_value == 0.0
+
+
+def test_commercial_entitlement_fails_closed_on_tamper_and_expiry():
+    seed = bytes(range(32))
+    pub_hex = ed25519_public_key_from_seed(seed).hex()
+    issued = datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
+    expires = datetime(2027, 2, 1, 0, 0, tzinfo=UTC)
+    token = issue_commercial_entitlement(
+        seed,
+        entitlement_id="ent_boundary_1",
+        tier=CommercialTier.CONSULTANT_SEAT,
+        holder_label="Career Advisory",
+        issued_at=issued,
+        expires_at=expires,
+    )
+    ok = verify_commercial_entitlement(token, trusted_public_keys_hex=(pub_hex,), now=issued)
+    assert ok.valid is True
+    expired = verify_commercial_entitlement(token, trusted_public_keys_hex=(pub_hex,), now=expires)
+    assert expired.valid is False
+    assert expired.reason == "EXPIRED"
+    assert expired.effective_tier is CommercialTier.OSS_FREE
+
+
+def test_commercial_entitlement_preserves_oss_core_always_free():
+    seed = bytes(range(1, 33))
+    pub_hex = ed25519_public_key_from_seed(seed).hex()
+    issued = datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
+    expires = datetime(2027, 2, 1, 0, 0, tzinfo=UTC)
+    payload = {
+        "schemaVersion": "hh-agent-entitlement/2027-v1",
+        "entitlementId": "ent_bad_oss",
+        "tier": "pro_solo",
+        "holderLabel": "Bad Issuer",
+        "seatsLimit": 1,
+        "activeClientsLimit": 0,
+        "features": ["managed_cloud_sync"],
+        "issuedAt": issued.isoformat(),
+        "expiresAt": expires.isoformat(),
+        "paymentRail": "sbp_yukassa",
+        "offlineOnly": True,
+        "ossCoreAlwaysFree": False,
+    }
+    sig = ed25519_sign(seed, canonicalize_jcs(payload).encode("utf-8"))
+    bad_token = {
+        "payload": payload,
+        "proof": {
+            "type": "Ed25519JcsEntitlementProof",
+            "publicKeyHex": pub_hex,
+            "signatureHex": sig.hex(),
+        },
+    }
+    res = verify_commercial_entitlement(bad_token, trusted_public_keys_hex=(pub_hex,), now=issued)
+    assert res.valid is False
+    assert res.reason == "OSS_INVARIANT_VIOLATED"
+    assert res.oss_core_always_free is True
+
+
+def test_consultant_dossier_escapes_html_and_forbids_scripts():
+    now = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    vac = Vacancy(
+        "v_dos", "e_dos", "Org", "Python Developer", "Москва", "remote",
+        "Разработчик", ("Python",), "Нужен Python разработчик.", now,
+        salary=SalaryRange(250000, 300000, "RUR", False),
+    )
+    prof = CandidateProfile(
+        candidate_id="c1",
+        full_name="Тестовый Кандидат",
+        email="",
+        phone="",
+        telegram="",
+        city="Москва",
+        metro="",
+        education="Высшее",
+        total_years_experience=4.0,
+        gosuslugi_verified=False,
+        verified_skills=(),
+        experience_variants=(),
+        resume_slots=(
+            ResumeSlot("r1", "Python Developer", "Разработчик", True, ("v1",), ("Python",), "remote", 250000, now),
+        ),
+        evidence_facts=(
+            EvidenceFact(
+                fact_id="f1",
+                experience_variant_id="v1",
+                category="experience",
+                exact_claim="Разработал API на Python",
+                personal_role="Backend-разработчик",
+                skills=("Python",),
+                years_of_experience=4.0,
+                verification_status=VerificationLevel.SELF_DECLARED,
+            ),
+        ),
+    )
+    doc_html, meta = build_consultant_client_dossier_html(
+        vac, prof, brand_name='<script>alert(1)</script>', consultant_note='" onmouseover="alert(2)', now=now
+    )
+    assert "<script>" not in doc_html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in doc_html
+    assert "&quot; onmouseover=&quot;alert(2)" in doc_html
+    assert meta["zero_external_assets"] is True

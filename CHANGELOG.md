@@ -8,6 +8,10 @@
   - MCP `verify_with_notary` (`mcp_server.py`) принимает опциональный массив `drafts` для fail-closed проверки писем и ссылок на факты (`OFF == ON`, полная обратная совместимость).
   - `FunnelDiagnosticsEngine` (`precision_strategy.py`) исключает `WITHDRAWN` из `submitted_count`.
   - Обновлены `README.md`, `README.en.md`, `SECURITY.md`, `LIMITS.md`, `docs/05_*` (добавлен 9-ролевой триаж на `2027-01-01`), `docs/27_*`, `docs/release.md`, `site/copy.json` и `scripts/build_site.py` (`activeMrot2027`); `scripts/check_mutations.py` расширен с `32/32` до **`35/35`** мутаций.
+- **Open-Core монетизация, автономные лицензии Ed25519 и OSINT Product Radar 2027 (`C-235`–`C-238`):**
+  - Добавлен чистый stdlib-модуль `src/hh_agent/application/monetization.py`: автономные лицензии RFC 8032 Ed25519/JCS (`issue_commercial_entitlement`, `verify_commercial_entitlement`, fail-closed в `OSS_FREE` без сети с неизменяемым `ossCoreAlwaysFree=True`), каталог 7 каналов и детерминированный симулятор юнит-экономики/ROI консультанта (`model_simulation_not_actual_revenue`), а также печатное white-label HTML-досье консультанта со строгим CSP `default-src 'none'`.
+  - Добавлены CLI-команды `hh-agent monetization-plan`, `hh-agent verify-entitlement`, `hh-agent consultant-dossier`, эндпоинты Web Control Center `GET /api/monetization/overview` и `GET /api/consultant-dossier/{vacancy_id}` и карточка в `#panel-profile` (число MCP-инструментов остаётся `28`).
+  - Добавлено исследование `docs/28_COMPETITOR_OSINT_PRODUCT_RADAR_AND_MONETIZATION_2027.md`, обновлены `docs/market.md`, `docs/sources.csv` (`92–100`), `demo/monetization-plan.json` на GitHub Pages; `scripts/check_mutations.py` расширен до **`38/38`** граничных мутаций.
 
 ## [1.20.0] — 2026-12-31
 
