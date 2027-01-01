@@ -250,9 +250,11 @@ def test_redos_and_csv_formula_injection_guards() -> None:
     assert csv_safe_cell("@alex_smirnov_dev") == "@alex_smirnov_dev"
 
 
-def test_tamper_evident_audit_chain_purge_and_csv_export(tmp_path: Path) -> None:
+def test_tamper_evident_audit_chain_purge_and_csv_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_path = tmp_path / "audit.db"
     now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    # Срок хранения отсчитывается от записи в SQLite, а не от даты публикации вакансии.
+    monkeypatch.setattr("hh_agent.infrastructure.storage_sqlite.utc_now", lambda: now)
     with SQLiteStateRepository(db_path) as repo:
         vac = _dummy_vacancy(employer_name='=HYPERLINK("http://evil")')
         repo.upsert_vacancy(vac)
@@ -263,8 +265,8 @@ def test_tamper_evident_audit_chain_purge_and_csv_export(tmp_path: Path) -> None
                 employer_id=vac.employer_id,
                 state=ApplicationState.DRAFTED,
                 cover_letter="Секретное письмо",
-                created_at=now - timedelta(days=30),
-                updated_at=now - timedelta(days=30),
+                created_at=now,
+                updated_at=now,
             )
         )
         repo.append_event(StateEvent(vac.vacancy_id, ApplicationState.DISCOVERED, ApplicationState.DRAFTED, "ok"))
@@ -277,10 +279,18 @@ def test_tamper_evident_audit_chain_purge_and_csv_export(tmp_path: Path) -> None
         rows = list(csv.reader(csv_path.read_text(encoding="utf-8").splitlines()))
         assert rows[1][1].startswith("'")
 
-        # Purge очищает устаревшие raw_json/cover_letter, НЕ ломая хэш-цепочку
-        purged = repo.purge_expired_data(retention_days=14, now=now + timedelta(days=20))
+        deadline = now + timedelta(days=14)
+        before = repo.purge_expired_data(retention_days=14, now=deadline - timedelta(microseconds=1))
+        assert before["purged_vacancies"] == before["purged_cover_letters"] == 0
+        assert repo.get_vacancy(vac.vacancy_id) is not None
+        assert repo.get_application(vac.vacancy_id).cover_letter == "Секретное письмо"
+        purged = repo.purge_expired_data(retention_days=14, now=deadline)
         assert purged["purged_vacancies"] == 1
         assert purged["purged_cover_letters"] == 1
+        assert repo.get_vacancy(vac.vacancy_id) is None
+        assert repo.get_application(vac.vacancy_id).cover_letter is None
+        again = repo.purge_expired_data(retention_days=14, now=deadline + timedelta(days=1))
+        assert again["purged_vacancies"] == again["purged_cover_letters"] == 0
         assert repo.assert_audit_chain_intact() == 2
 
         # Подмена одной строки в state_events ловится верификатором
