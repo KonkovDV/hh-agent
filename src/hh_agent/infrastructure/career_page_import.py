@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from hh_agent.application.draft_review import pause_changed_draft
 from hh_agent.domain.models import (
     ApplicationState,
     SalaryRange,
@@ -28,14 +29,14 @@ from hh_agent.domain.models import (
     utc_now,
 )
 from hh_agent.domain.state_machine import ApplicationStateMachine
-from hh_agent.safety.jcs_merkle import canonicalize_jcs
 from hh_agent.safety.prompt_guard import safe_slug
 from hh_agent.safety.url_guard import sanitize_external_action_url
 
 from .storage_sqlite import SQLiteStateRepository
 
 _MAX_FEED_BYTES = 16 * 1024 * 1024
-_CLOSED_STATUSES = frozenset({"closed", "archived", "filled", "expired", "inactive", "removed"})
+_CLOSED_STATUSES = frozenset({"closed", "archived", "filled", "expired", "inactive", "removed", "withdrawn"})
+_OPEN_STATUSES = frozenset({"", "open", "active", "published", "live"})
 _WITHDRAWABLE_STATES = frozenset(
     {
         ApplicationState.DISCOVERED,
@@ -99,28 +100,28 @@ def _read_regular_text(path: Path) -> str:
 
 
 def _parse_optional_int(value: Any) -> int | None:
-    if value is None or value == "" or isinstance(value, bool):
+    if value is None or value == "":
         return None
-    if isinstance(value, int):
-        return value if value > 0 else None
     text = str(value).strip().replace(" ", "").replace("\u00a0", "")
     if not text:
         return None
     num = int(text)
-    return num if num > 0 else None
+    if not 0 < num <= 2**63 - 1:
+        raise ValueError("Некорректная сумма")
+    return num
 
 
 def _parse_bool(value: Any, *, default: bool = False) -> bool:
     if isinstance(value, bool):
         return value
-    if value is None:
+    if value is None or value == "":
         return default
     low = str(value).strip().casefold()
     if low in {"1", "true", "yes", "да"}:
         return True
     if low in {"0", "false", "no", "нет"}:
         return False
-    return default
+    raise ValueError("Неизвестное логическое значение в строке вакансии")
 
 
 def _parse_skills(value: Any) -> tuple[str, ...]:
@@ -132,78 +133,88 @@ def _parse_skills(value: Any) -> tuple[str, ...]:
     return ()
 
 
-def _load_feed_rows(path: Path) -> tuple[str, list[dict[str, Any]]]:
-    text = _read_regular_text(path)
-    ext = path.suffix.lower()
+def parse_feed_rows(text: str, ext: str) -> list[dict[str, Any]]:
+    """Одинаковые правила для файла в папке, загрузки в панели и CLI."""
     if ext == ".csv":
-        reader = csv.DictReader(io.StringIO(text))
-        if reader.fieldnames is None:
-            raise ValueError("Пустой CSV-фид")
-        return "career_feed_csv", [dict(row) for row in reader]
-    if ext == ".json":
-        data = json.loads(text)
-        if isinstance(data, list):
-            rows = data
-        elif isinstance(data, dict):
-            candidate = data.get("jobs") if isinstance(data.get("jobs"), list) else data.get("vacancies")
-            if not isinstance(candidate, list):
-                raise ValueError("JSON-фид должен быть массивом или содержать ключ jobs/vacancies")
-            rows = candidate
-        else:
-            raise ValueError("Некорректный корневой формат JSON-фида")
-        return "career_feed_json", [r for r in rows if isinstance(r, dict)]
-    raise ValueError("Поддерживаются только локальные .json и .csv файлы фидов")
+        try:
+            reader = csv.DictReader(io.StringIO(text), strict=True)
+            headers = reader.fieldnames
+            if not headers or len(set(headers)) != len(headers) or not all(headers):
+                raise ValueError("Пустой или неоднозначный заголовок CSV")
+            return [dict(row) if None not in row else {} for row in reader]
+        except csv.Error as exc:
+            raise ValueError("Некорректная структура CSV") from exc
+    if ext != ".json":
+        raise ValueError("Поддерживаются только локальные .json и .csv файлы фидов")
+    try:
+        rows = json.loads(text)
+    except RecursionError as exc:
+        raise ValueError("Слишком глубокая вложенность JSON") from exc
+    if isinstance(rows, dict):
+        rows = rows["jobs"] if isinstance(rows.get("jobs"), list) else rows.get("vacancies")
+    if not isinstance(rows, list):
+        raise ValueError("JSON-фид должен быть массивом или содержать ключ jobs/vacancies")
+    # Учитываем также некорректные элементы в total_rows и invalid_rows.
+    return [row if isinstance(row, dict) else {} for row in rows]
 
 
 def _single_line(value: str) -> str:
     return " ".join(value.replace("\x00", "").splitlines()).strip()
 
 
-def _vacancy_content_hash(vac: Vacancy) -> str:
-    sal = None
-    if vac.salary is not None:
-        sal = {
-            "from": vac.salary.from_amount,
-            "to": vac.salary.to_amount,
-            "currency": vac.salary.currency,
-            "gross": vac.salary.gross,
-        }
-    payload = {
-        "title": vac.title,
-        "employer_name": vac.employer_name,
-        "area": vac.area,
-        "work_format": vac.work_format,
-        "salary": sal,
-        "key_skills": list(vac.key_skills),
-        "description": vac.description,
-        "archived": vac.archived,
-    }
-    return hashlib.sha256(canonicalize_jcs(payload).encode("utf-8")).hexdigest()
+def _feed_date(row: Mapping[str, Any], default: datetime) -> datetime:
+    for key in ("published_at", "updated_at"):
+        raw = row.get(key)
+        if raw is None or raw == "":
+            continue
+        if not isinstance(raw, str):
+            raise ValueError("Ожидается дата в формате ISO 8601")
+        return parse_iso_dt(raw) or default
+    return default
 
 
-def _normalize_row(row: Mapping[str, Any], *, ref_now: datetime, max_age_days: int) -> tuple[Vacancy, bool, bool, str]:
+def _is_closed(row: Mapping[str, Any]) -> bool:
+    status = str(row.get("status", "")).strip().casefold()
+    if status in _CLOSED_STATUSES or _parse_bool(row.get("archived")) or not _parse_bool(row.get("is_open"), default=True):
+        return True
+    if status not in _OPEN_STATUSES:
+        raise ValueError("Неизвестный статус вакансии")
+    return False
+
+
+def normalize_feed_row(row: Mapping[str, Any], *, ref_now: datetime, max_age_days: int) -> tuple[Vacancy, bool, bool, str]:
     """Возвращает `(vacancy, is_closed, is_stale, source_url)`."""
-    title = str(row.get("title") or "").strip()
-    description = str(row.get("description") or row.get("content") or "").strip()
-    if not title or not description:
-        raise ValueError("Отсутствует title или description")
+    closed = _is_closed(row)
     company = str(row.get("company") or row.get("employer_name") or "Unknown Company").strip()
     raw_id = str(row.get("id") or row.get("external_id") or row.get("vacancy_id") or "").strip()
+    title = row.get("title")
+    description = row.get("description") or row.get("content")
+    if not isinstance(title, str) or not isinstance(description, str) or not title.strip() or not description.strip():
+        if not (closed and raw_id and company and company != "Unknown Company"):
+            raise ValueError("Отсутствует title или description")
+        # Для снятия ранее загруженной позиции достаточно компании и устойчивого ID.
+        title, description = "", ""
+    title, description = title.strip(), description.strip()
     source_key = f"{company.casefold()}|{raw_id}" if raw_id else f"{company.casefold()}|{title.casefold()}|{description[:200]}"
     vid = safe_slug("career_" + hashlib.sha256(source_key.encode("utf-8")).hexdigest()[:24], "vacancy_id")
     emp_id = safe_slug("emp_cp_" + hashlib.sha256(company.casefold().encode("utf-8")).hexdigest()[:16], "employer_id")
 
-    location = str(row.get("location") or row.get("area") or "Удалённо").strip()
+    location = str(row.get("location") or row.get("area") or "").strip()
     wf_raw = str(row.get("work_format") or row.get("workplace_type") or "").strip().lower()
-    if "remote" in wf_raw or "удал" in wf_raw or "удал" in location.casefold():
-        work_format = "remote"
-    elif "hybrid" in wf_raw or "гибр" in wf_raw:
+    source = wf_raw or location.casefold()
+    if "hybrid" in source or "гибр" in source:
         work_format = "hybrid"
+    elif "remote" in source or "удал" in source:
+        work_format = "remote"
+    elif wf_raw in {"onsite", "on-site", "офис"}:
+        work_format = "office"
     else:
-        work_format = wf_raw or "office"
+        work_format = wf_raw or ("office" if location else "unknown")
 
     sal_from = _parse_optional_int(row.get("salary_from"))
     sal_to = _parse_optional_int(row.get("salary_to"))
+    if sal_from is not None and sal_to is not None and sal_from > sal_to:
+        raise ValueError("Границы зарплаты перепутаны")
     currency = str(row.get("currency") or "RUR").strip().upper()
     gross = _parse_bool(row.get("gross"), default=False)
     salary = (
@@ -212,15 +223,11 @@ def _normalize_row(row: Mapping[str, Any], *, ref_now: datetime, max_age_days: i
         else None
     )
 
-    pub_dt = parse_iso_dt(row.get("published_at") or row.get("updated_at")) or ref_now
-    status_low = str(row.get("status") or "open").strip().casefold()
-    is_open_raw = row.get("is_open")
-    closed_by_flag = (
-        is_open_raw is not None
-        and str(is_open_raw).strip() != ""
-        and _parse_bool(is_open_raw, default=True) is False
-    )
-    closed = (status_low in _CLOSED_STATUSES) or closed_by_flag
+    pub_dt = _feed_date(row, ref_now)
+    raw_response = str(row.get("response_url") or "").strip()
+    response_url = sanitize_external_action_url(raw_response)
+    if raw_response and not response_url:
+        raise ValueError("Некорректная ссылка для отклика")
     stale = (ref_now - pub_dt) > timedelta(days=max_age_days)
     raw_url = str(row.get("url") or row.get("hosted_url") or "").strip()
     url = sanitize_external_action_url(raw_url) or ""
@@ -230,13 +237,16 @@ def _normalize_row(row: Mapping[str, Any], *, ref_now: datetime, max_age_days: i
         employer_id=emp_id,
         employer_name=company,
         title=title,
-        area=location,
+        area=location or ("Удалённо" if work_format == "remote" else "Не указано"),
         work_format=work_format,
         professional_role=str(row.get("role") or title).strip(),
         key_skills=_parse_skills(row.get("skills") or row.get("key_skills")),
         description=description,
         published_at=pub_dt,
         salary=salary,
+        has_test=_parse_bool(row.get("has_test")),
+        response_url=response_url,
+        response_letter_required=_parse_bool(row.get("response_letter_required")),
         archived=closed or stale,
     )
     return vac, closed, stale, url
@@ -276,20 +286,43 @@ def _write_inbox_markdown(out_dir: Path, vac: Vacancy, *, source_url: str = "") 
     os.replace(tmp, target)
 
 
-def _archive_and_withdraw(
-    repository: SQLiteStateRepository,
-    vac: Vacancy,
-    *,
-    reason: str,
-    now: datetime,
-) -> None:
-    existing_vac = repository.get_vacancy(vac.vacancy_id)
-    archived_vac = replace(existing_vac or vac, archived=True)
-    repository.upsert_vacancy(archived_vac)
-    record = repository.get_application(vac.vacancy_id)
-    if record is not None and record.state in _WITHDRAWABLE_STATES:
-        event = ApplicationStateMachine.transition(record, ApplicationState.WITHDRAWN, reason, now=now)
-        repository.commit_transition_atomic(record, event)
+def _store_row(
+    repository: SQLiteStateRepository, vacancy: Vacancy, *, closed: bool, now: datetime,
+) -> str:
+    """Сравнение, история, актуальные условия и остановка старого отклика фиксируются вместе."""
+    vid = vacancy.vacancy_id
+    with repository.transaction():
+        previous = repository.get_vacancy(vid)
+        if previous is not None and not vacancy.archived and replace(vacancy, published_at=previous.published_at) == previous:
+            return "matched"
+        record = repository.get_application(vid)
+        if vacancy.archived:
+            if previous is None and not vacancy.title:
+                return "archived"
+            current = replace(previous or vacancy, archived=True)
+            repository.upsert_vacancy(current)
+            repository.observe_vacancy(current, now, previous=previous)
+            if record is not None and record.state in _WITHDRAWABLE_STATES:
+                reason = "FEED_VACANCY_CLOSED" if closed else "FEED_VACANCY_STALE"
+                event = ApplicationStateMachine.transition(record, ApplicationState.WITHDRAWN, reason, now=now)
+                repository.commit_transition_atomic(record, event)
+            return "archived"
+
+        repository.upsert_vacancy(vacancy)
+        repository.observe_vacancy(vacancy, now, previous=previous)
+        if record is not None:
+            pause_changed_draft(repository, record, now)
+        return "updated" if previous is not None else "created"
+
+
+def reconcile_inbox_updates(repository: SQLiteStateRepository, updates: list[tuple[Vacancy, bool]]) -> None:
+    """За пределами очереди первичной оценки обновляем только уже известные вакансии."""
+    now = utc_now()
+    with repository.transaction():
+        known = repository.open_vacancy_states([vac.vacancy_id for vac, _ in updates])
+        for vac, closed in updates:
+            if vac.vacancy_id in known:
+                _store_row(repository, vac, closed=closed, now=now)
 
 
 def import_career_feed(
@@ -304,7 +337,9 @@ def import_career_feed(
     if max_age_days < 1:
         raise ValueError("max_age_days должен быть >= 1")
     ref_now = now or utc_now()
-    source_origin, rows = _load_feed_rows(Path(input_path))
+    ext = input_path.suffix.lower()
+    rows = parse_feed_rows(_read_regular_text(input_path), ext)
+    source_origin = "career_feed_csv" if ext == ".csv" else "career_feed_json"
 
     created: list[str] = []
     matched: list[str] = []
@@ -312,49 +347,41 @@ def import_career_feed(
     closed_ids: list[str] = []
     stale_ids: list[str] = []
     invalid_rows = 0
-    seen_in_batch: dict[str, str] = {}
+    seen_in_batch: dict[str, Vacancy] = {}
+    normalized: list[tuple[Vacancy, bool, bool, str]] = []
+    unavailable: set[str] = set()
 
     for row in rows:
         try:
-            vac, is_closed, is_stale, source_url = _normalize_row(row, ref_now=ref_now, max_age_days=max_age_days)
-        except (ValueError, TypeError):
+            item = normalize_feed_row(row, ref_now=ref_now, max_age_days=max_age_days)
+        except (ValueError, TypeError, OverflowError):
             invalid_rows += 1
             continue
+        normalized.append(item)
+        if item[0].archived:
+            unavailable.add(item[0].vacancy_id)
 
-        content_hash = _vacancy_content_hash(vac)
-        prev_hash = seen_in_batch.get(vac.vacancy_id)
-        if prev_hash is not None and prev_hash == content_hash and not is_closed and not is_stale:
-            matched.append(vac.vacancy_id)
+    for vac, is_closed, is_stale, source_url in normalized:
+        vid = vac.vacancy_id
+        if vid in unavailable and not vac.archived:
+            invalid_rows += 1
             continue
-        seen_in_batch[vac.vacancy_id] = content_hash
+        if repository is not None:
+            outcome = _store_row(repository, vac, closed=is_closed, now=ref_now)
+        else:
+            # При отсутствии БД сравниваем только строки в этой выгрузке.
+            previous = seen_in_batch.get(vid)
+            outcome = "matched" if previous == vac else "created"
+            seen_in_batch[vid] = vac
 
         if is_closed:
-            closed_ids.append(vac.vacancy_id)
-            if repository is not None:
-                _archive_and_withdraw(repository, vac, reason="FEED_VACANCY_CLOSED", now=ref_now)
-            continue
-        if is_stale:
-            stale_ids.append(vac.vacancy_id)
-            if repository is not None:
-                _archive_and_withdraw(repository, vac, reason="FEED_VACANCY_STALE", now=ref_now)
-            continue
-
-        if repository is not None:
-            existing = repository.get_vacancy(vac.vacancy_id)
-            if existing is None:
-                repository.upsert_vacancy(vac)
-                created.append(vac.vacancy_id)
-                if out_inbox_dir is not None:
-                    _write_inbox_markdown(out_inbox_dir, vac, source_url=source_url)
-            elif _vacancy_content_hash(existing) == content_hash:
-                matched.append(vac.vacancy_id)
-            else:
-                repository.upsert_vacancy(vac)
-                updated.append(vac.vacancy_id)
-                if out_inbox_dir is not None:
-                    _write_inbox_markdown(out_inbox_dir, vac, source_url=source_url)
+            closed_ids.append(vid)
+        elif is_stale:
+            stale_ids.append(vid)
+        elif outcome == "matched":
+            matched.append(vid)
         else:
-            created.append(vac.vacancy_id)
+            (updated if outcome == "updated" else created).append(vid)
             if out_inbox_dir is not None:
                 _write_inbox_markdown(out_inbox_dir, vac, source_url=source_url)
 

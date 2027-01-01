@@ -113,7 +113,7 @@ from hh_agent.domain.state_machine import ALLOWED_TRANSITIONS, ApplicationStateM
 from hh_agent.infrastructure.agent_connect import connect_all_agents
 from hh_agent.infrastructure.autopilot import AutopilotController
 from hh_agent.infrastructure.backup import export_workspace_backup
-from hh_agent.infrastructure.career_page_import import import_career_feed
+from hh_agent.infrastructure.career_page_import import import_career_feed, reconcile_inbox_updates
 from hh_agent.infrastructure.daily_backups import DailyBackups
 from hh_agent.infrastructure.hh_api_adapter import OfficialHHApiClient, hh_api_access_advisory
 from hh_agent.infrastructure.hh_oauth import HHOAuthClient, HHOAuthConfig
@@ -1561,8 +1561,10 @@ _DASHBOARD_JS: Final = """(() => {
         });
         const res = await apiPost("/api/ingest/career-feed", { filename: file.name, content_b64: b64 });
         const count = Array.isArray(res.processed) ? res.processed.length : 0;
-        if (out) out.textContent = "Импорт (" + res.imported_kind + "): обработано " + count + ", отклонено строк " + (res.invalid_rows || 0) + ". Автоотправка выключена.";
-        setStatus("Фид " + file.name + " импортирован (HITL включён).", "ok");
+        const more = res.remaining_count ? " Без оценки осталось " + res.remaining_count + ". Загрузите этот файл ещё раз." : "";
+        const paused = res.review_count ? " На ручной проверке " + res.review_count + "." : "";
+        if (out) out.textContent = "Обработано " + count + ", отклонено строк " + (res.invalid_rows || 0) + "." + paused + more;
+        setStatus("Файл обработан локально. Отклики не отправлялись.", "ok");
         await refresh();
       } catch (e) {
         if (out) out.textContent = "Ошибка: " + e.message;
@@ -2027,10 +2029,16 @@ class _DashboardRuntime:
             pipeline.process_vacancy(vacancy, self.profile)
             return "processed"
 
+    def _reconcile_inbox(self, updates: list[tuple[Vacancy, bool]]) -> None:
+        with self.lock, SQLiteStateRepository(self.db_path) as repo:
+            reconcile_inbox_updates(repo, updates)
+
     def start_inbox(self, directory: Path) -> None:
         if self.inbox is not None:
             raise ValueError("Папка уже подключена")
-        self.inbox = VacancyInbox(directory, self._ingest_local, profile_ready=self._profile_ready)
+        self.inbox = VacancyInbox(
+            directory, self._ingest_local, profile_ready=self._profile_ready, reconcile=self._reconcile_inbox,
+        )
         self.inbox.start()
 
     def _profile_ready(self) -> bool:
@@ -2337,12 +2345,15 @@ class _DashboardRuntime:
                 tmp_file.write_bytes(raw_bytes)
                 with self.lock, SQLiteStateRepository(self.db_path) as repo:
                     report = import_career_feed(tmp_file, repository=repo, max_age_days=max_age_days)
-                    target_ids = list(dict.fromkeys([*report.created_ids, *report.updated_ids]))[:_MAX_WEB_FEED_PROCESS]
-                    pipeline = self._build_pipeline(repo)
+                    ids = dict.fromkeys((*report.created_ids, *report.updated_ids, *report.matched_unchanged_ids))
+                    states = repo.open_vacancy_states(list(ids))
+                    pending = [vid for vid in ids if vid in states and states[vid] is None]
+                    target_ids = pending[:_MAX_WEB_FEED_PROCESS]
+                    pipeline = self._build_pipeline(repo, local_only=True)
                     processed: list[dict[str, Any]] = []
                     for vid in target_ids:
                         vac = repo.get_vacancy(vid)
-                        if vac is None:
+                        if vac is None or vac.archived:
                             continue
                         res = pipeline.process_vacancy(vac, self.profile)
                         processed.append(
@@ -2354,8 +2365,11 @@ class _DashboardRuntime:
                                 "judge_score": res.judge_score,
                             }
                         )
+                    final_states = repo.open_vacancy_states(list(ids))
             return {
                 "imported_kind": "career_feed",
+                "remaining_count": sum(state is None for state in final_states.values()),
+                "review_count": sum(state is ApplicationState.PAUSED_HUMAN_ACTION for state in final_states.values()),
                 "filename": safe_name,
                 "hitl_enforced": True,
                 "source_origin": report.source_origin,
@@ -2373,7 +2387,7 @@ class _DashboardRuntime:
         parsed = parse_hh_jobposting_html(raw_text)
         vac = parsed["vacancy"]
         with self.lock, SQLiteStateRepository(self.db_path) as repo:
-            res = self._build_pipeline(repo).process_vacancy(vac, self.profile)
+            res = self._build_pipeline(repo, local_only=True).process_vacancy(vac, self.profile)
         return {
             "imported_kind": "hh_html",
             "filename": safe_name,

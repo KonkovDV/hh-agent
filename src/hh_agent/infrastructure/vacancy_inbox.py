@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
-import json
 import os
 import stat
 import threading
@@ -17,13 +14,14 @@ from typing import Any
 from hh_agent.application.radar_tools import TelegramVacancyParser, parse_hh_jobposting_html
 from hh_agent.domain.models import Vacancy, utc_now
 
-from .career_page_import import _normalize_row
+from .career_page_import import normalize_feed_row, parse_feed_rows
 
 _MAX_BYTES = 4 * 1024 * 1024
 _MAX_FEED_VACANCIES = 64
 _BATCH = 8
 _EXTENSIONS = {".html", ".htm", ".txt", ".md", ".json", ".csv"}
 _Stamp = tuple[int, int, int]
+_Updates = list[tuple[Vacancy, bool]]
 
 
 def _stamp(info: os.stat_result) -> _Stamp:
@@ -33,42 +31,30 @@ def _stamp(info: os.stat_result) -> _Stamp:
     return info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def _parse_feed_text(text: str, ext: str, *, max_age_days: int = 30) -> list[Vacancy]:
-    rows: list[dict[str, Any]]
-    if ext == ".csv":
-        reader = csv.DictReader(io.StringIO(text))
-        if reader.fieldnames is None:
-            raise ValueError("Пустой CSV-фид")
-        rows = [dict(row) for row in reader]
-    else:
-        data = json.loads(text)
-        if isinstance(data, list):
-            raw_rows = data
-        elif isinstance(data, dict):
-            candidate = data.get("jobs") if isinstance(data.get("jobs"), list) else data.get("vacancies")
-            if not isinstance(candidate, list):
-                raise ValueError("JSON-фид должен быть массивом или содержать ключ jobs/vacancies")
-            raw_rows = candidate
-        else:
-            raise ValueError("Некорректный корневой формат JSON-фида")
-        rows = [r for r in raw_rows if isinstance(r, dict)]
-
+def _parse_feed_text(text: str, ext: str, *, max_age_days: int = 30) -> tuple[list[Vacancy], _Updates]:
+    """Ограничиваем число новых оценок, но не теряем изменения известных карточек."""
     ref_now = utc_now()
-    parsed: list[Vacancy] = []
-    for row in rows:
+    by_id: dict[str, tuple[Vacancy, bool]] = {}
+    for row in parse_feed_rows(text, ext):
         try:
-            vac, is_closed, is_stale, _url = _normalize_row(row, ref_now=ref_now, max_age_days=max_age_days)
+            vac, closed, _, _url = normalize_feed_row(row, ref_now=ref_now, max_age_days=max_age_days)
         except (ValueError, TypeError, OverflowError):
             continue
-        if is_closed or is_stale:
-            continue
-        if len(parsed) >= _MAX_FEED_VACANCIES:
-            break
         key = hashlib.sha256(f"feed:{vac.vacancy_id}".encode()).hexdigest()[:32]
-        parsed.append(replace(vac, vacancy_id="inbox_" + key))
-    if not parsed:
-        raise ValueError("В фиде нет открытых актуальных вакансий")
-    return parsed
+        previous = by_id.get(key)
+        # При противоречивых строках в одном файле закрытие важнее открытой версии.
+        if previous is None or not previous[0].archived:
+            by_id[key] = (replace(vac, vacancy_id="inbox_" + key), closed)
+    if not by_id:
+        raise ValueError("Нет корректных записей вакансий")
+    active: list[Vacancy] = []
+    updates: _Updates = []
+    for vacancy, closed in by_id.values():
+        if vacancy.archived or len(active) >= _MAX_FEED_VACANCIES:
+            updates.append((vacancy, closed))
+        else:
+            active.append(vacancy)
+    return active, updates
 
 
 def _parse_single_text(path: Path, text: str) -> Vacancy:
@@ -90,7 +76,7 @@ def _parse_single_text(path: Path, text: str) -> Vacancy:
     return replace(vacancy, vacancy_id="inbox_" + key)
 
 
-def _parse_entries(path: Path, stamp: _Stamp) -> list[Vacancy]:
+def _parse_entries(path: Path, stamp: _Stamp) -> tuple[list[Vacancy], _Updates]:
     # Сверяем открытый дескриптор с записью каталога до и после чтения.
     if path.is_symlink() or path.is_junction():
         raise ValueError("Ссылки не поддерживаются")
@@ -106,11 +92,7 @@ def _parse_entries(path: Path, stamp: _Stamp) -> list[Vacancy]:
     ext = path.suffix.lower()
     if ext in {".json", ".csv"}:
         return _parse_feed_text(text, ext)
-    return [_parse_single_text(path, text)]
-
-
-def _parse(path: Path, stamp: _Stamp) -> Vacancy:
-    return _parse_entries(path, stamp)[0]
+    return [_parse_single_text(path, text)], []
 
 
 class VacancyInbox:
@@ -118,8 +100,10 @@ class VacancyInbox:
 
     def __init__(
         self, directory: Path, ingest: Callable[[Vacancy], str], *, profile_ready: Callable[[], bool],
+        reconcile: Callable[[_Updates], None] | None = None,
     ) -> None:
         self._profile_ready = profile_ready
+        self._reconcile = reconcile
         self.directory = directory
         self._ingest = ingest
         self._stop = threading.Event()
@@ -187,7 +171,7 @@ class VacancyInbox:
 
             attempts += 1
             try:
-                vacancies = _parse_entries(path, stamp)
+                vacancies, updates = _parse_entries(path, stamp)
             except (ValueError, OverflowError, TypeError, RecursionError):
                 done[path] = (stamp, ("invalid",))
                 continue
@@ -195,17 +179,16 @@ class VacancyInbox:
                 retries += 1
                 continue
             item_outcomes: list[str] = []
-            failed = False
-            for vacancy in vacancies:
-                try:
+            try:
+                if updates and self._reconcile is not None:
+                    self._reconcile(updates)
+                for vacancy in vacancies:
                     item_outcomes.append(self._ingest(vacancy))
-                except Exception:
-                    # Временный сбой хранилища не должен помечать файл обработанным.
-                    retries += 1
-                    failed = True
-                    break
-            if not failed:
-                done[path] = (stamp, tuple(item_outcomes))
+            except Exception:
+                # Временный сбой хранилища не должен помечать файл обработанным.
+                retries += 1
+                continue
+            done[path] = (stamp, tuple(item_outcomes))
 
         self._pending, self._done = pending, done
         outcomes = [item for entry in done.values() for item in entry[1]]

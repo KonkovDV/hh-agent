@@ -50,6 +50,7 @@ from .draft_review import (
     approval_revision,
     assessment_summary,
     draft_rejection_reason,
+    pause_changed_draft,
     renew_review,
     review_draft,
     serialize_report,
@@ -172,29 +173,9 @@ class ApplicationPipeline:
         event = ApplicationStateMachine.transition(
             record, to_state, reason, metadata=metadata, now=now
         )
-        atomic_fn = getattr(self.repository, "commit_transition_atomic", None)
-        if callable(atomic_fn):
-            atomic_fn(
-                record,
-                event,
-                seen=seen,
-                cooldown=cooldown,
-                outbox=outbox,
-                manual_queue=manual_queue,
-            )
-            return
-        self.repository.save_application(record)
-        self.repository.append_event(event)
-        if seen is not None:
-            self.repository.mark_seen(seen[0], seen[1], seen[2], now=seen[3])
-        if cooldown is not None:
-            self.repository.set_employer_cooldown(cooldown[0], cooldown[1], cooldown[2], reason=cooldown[3])
-        if outbox is not None and hasattr(self.repository, "outbox_enqueue"):
-            self.repository.outbox_enqueue(outbox[0], outbox[1], outbox[2], outbox[3], now=outbox[4])
-        if manual_queue is not None:
-            self.repository.add_manual_queue(
-                manual_queue[0], manual_queue[1], preview=manual_queue[2], action_url=manual_queue[3], now=manual_queue[4]
-            )
+        self.repository.commit_transition_atomic(
+            record, event, seen=seen, cooldown=cooldown, outbox=outbox, manual_queue=manual_queue,
+        )
 
     def _check_budgets(self, now: datetime) -> None:
         day_count = self.repository.count_submitted_since(now - timedelta(days=1))
@@ -415,20 +396,11 @@ class ApplicationPipeline:
         if existing is not None and existing.state != ApplicationState.COOLDOWN_DEFERRED:
             saved = self.repository.get_vacancy(vacancy.vacancy_id)
             changed = saved is not None and dataclasses.replace(vacancy, published_at=saved.published_at) != saved
-            recheckable = existing.state is ApplicationState.PAUSED_HUMAN_ACTION and existing.pause_reason in {
-                "NO_CRITERIA", "QUALIFICATION_UNKNOWN",
-            }
             with self._transaction():
                 if saved is not None:
                     self.repository.observe_vacancy(vacancy, ref_now, previous=saved)
-                if changed and (recheckable or existing.state in {ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED}):
-                    if recheckable:
-                        self._record_transition(existing, ApplicationState.DISCOVERED, "VACANCY_UPDATED", now=ref_now)
-                    self._record_transition(
-                        existing, ApplicationState.PAUSED_HUMAN_ACTION, "VACANCY_CHANGED", now=ref_now,
-                        manual_queue=(vacancy.vacancy_id, "VACANCY_CHANGED",
-                                      "Условия изменились. Перед отправкой сверьте актуальную вакансию.", None, ref_now),
-                    )
+                if changed:
+                    pause_changed_draft(self.repository, existing, ref_now)
             vacancy = saved or vacancy
             return PipelineItemResult(
                 vacancy_id=vacancy.vacancy_id,

@@ -70,6 +70,18 @@ class ApplicationSubmitterPort(Protocol):
 
 
 class StateRepositoryPort(Protocol):
+    def commit_transition_atomic(
+        self,
+        record: ApplicationRecord,
+        event: StateEvent,
+        *,
+        seen: tuple[str, str, float, datetime] | None = None,
+        cooldown: tuple[str, str, datetime, str] | None = None,
+        outbox: tuple[str, str, str, dict[str, Any], datetime] | None = None,
+        manual_queue: tuple[str, str, str, str | None, datetime] | None = None,
+    ) -> None:
+        ...
+
     def upsert_vacancy(self, vacancy: Vacancy) -> None:
         ...
 
