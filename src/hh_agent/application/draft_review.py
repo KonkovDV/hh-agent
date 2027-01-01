@@ -22,11 +22,30 @@ from hh_agent.domain.models import (
     Vacancy,
     Verdict,
 )
+from hh_agent.domain.ports import StateRepositoryPort
+from hh_agent.domain.state_machine import ApplicationStateMachine
 from hh_agent.safety import PalermoVetoGate, verify_application_package
 
 from .local_heuristics import LocalHeuristicLLMProvider
 from .mirror_judge import MirrorHHJudge
 from .scoring import ResumeSlotSelector
+
+
+def pause_changed_draft(repository: StateRepositoryPort, record: ApplicationRecord, now: datetime) -> None:
+    """Вызывать внутри транзакции, которая фиксирует новые условия вакансии."""
+    if record.state is ApplicationState.PAUSED_HUMAN_ACTION and record.pause_reason in {
+        "NO_CRITERIA", "QUALIFICATION_UNKNOWN",
+    }:
+        event = ApplicationStateMachine.transition(record, ApplicationState.DISCOVERED, "VACANCY_UPDATED", now=now)
+        repository.commit_transition_atomic(record, event)
+    elif record.state not in {ApplicationState.DRAFTED, ApplicationState.AWAITING_APPROVAL, ApplicationState.APPROVED}:
+        return
+    event = ApplicationStateMachine.transition(record, ApplicationState.PAUSED_HUMAN_ACTION, "VACANCY_CHANGED", now=now)
+    repository.commit_transition_atomic(
+        record, event,
+        manual_queue=(record.vacancy_id, "VACANCY_CHANGED",
+                      "Условия изменились. Перед отправкой сверьте актуальную вакансию.", None, now),
+    )
 
 
 def draft_rejection_reason(

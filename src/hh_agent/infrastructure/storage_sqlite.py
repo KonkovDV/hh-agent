@@ -9,7 +9,7 @@ import json
 import re
 import secrets
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
@@ -435,6 +435,20 @@ class SQLiteStateRepository:
                           "fields": json.loads(row["changed_fields"])} for row in versions],
             "assessments": assessments,
         }
+
+    def open_vacancy_states(self, ids: Sequence[str]) -> dict[str, ApplicationState | None]:
+        """Состояния открытых карточек, включая ещё не оценённые строки фида."""
+        states: dict[str, ApplicationState | None] = {}
+        for start in range(0, len(ids), 500):
+            batch = ids[start:start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            rows = self._conn.execute(
+                "SELECT v.vacancy_id, a.state FROM vacancies v LEFT JOIN applications a USING (vacancy_id) "
+                f"WHERE v.archived=0 AND v.vacancy_id IN ({placeholders})", batch,
+            )
+            for vid, state in rows:
+                states[vid] = ApplicationState(state) if state is not None else None
+        return states
 
     def get_vacancy(self, vacancy_id: str) -> Vacancy | None:
         row = self._conn.execute(
