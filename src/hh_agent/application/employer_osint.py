@@ -23,10 +23,10 @@ from hh_agent.domain.models import (
 )
 
 from .nlp_guard import extract_positive_tech_terms
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
+from .scoring import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS
 
 # Расширенный словарь инфраструктурных маркеров для OSINT по соседним вакансиям
-_INFRA_TERMS: frozenset[str] = KNOWN_TECH_TERMS | frozenset(
+_INFRA_TERMS: frozenset[str] = PARSER_TECH_TERMS | frozenset(
     {"apptainer", "singularity", "harbor", "vault", "elasticsearch", "victoriametrics", "grafana", "prometheus", "dagster", "s3"}
 )
 
@@ -95,7 +95,7 @@ def detect_ai_inflated_vacancy(vacancy: Vacancy) -> dict[str, Any]:
     чтобы кандидат фокусировался на 3–5 ключевых требованиях вместо самоотсева.
     """
     text = f"{vacancy.title}\n{' '.join(vacancy.key_skills)}\n{vacancy.description}"
-    pos_terms = extract_positive_tech_terms(text, _INFRA_TERMS, SYNONYM_MAP)
+    pos_terms = extract_positive_tech_terms(text, _INFRA_TERMS, PARSER_SYNONYM_MAP)
     for sk in vacancy.key_skills:
         low_sk = sk.strip().lower()
         if low_sk in _INFRA_TERMS:
@@ -110,7 +110,7 @@ def detect_ai_inflated_vacancy(vacancy: Vacancy) -> dict[str, Any]:
     tech_count = len(pos_terms)
     inflated = (tech_count >= 18) or (not is_architect and tech_count >= 12 and len(domains_hit) >= 4)
 
-    title_terms = sorted(extract_positive_tech_terms(vacancy.title, _INFRA_TERMS, SYNONYM_MAP))
+    title_terms = sorted(extract_positive_tech_terms(vacancy.title, _INFRA_TERMS, PARSER_SYNONYM_MAP))
     if inflated:
         hint = (
             f"Вакансия содержит {tech_count} технологий из {len(domains_hit)} доменов "
@@ -176,13 +176,13 @@ class EmployerOSINTEngine:
 
         # 1. Инфра-стек из соседних вакансий (отсутствующий явно в целевой!)
         target_text = f"{target.title}\n{' '.join(target.key_skills)}\n{target.description}"
-        target_terms = extract_positive_tech_terms(target_text, _INFRA_TERMS, SYNONYM_MAP)
+        target_terms = extract_positive_tech_terms(target_text, _INFRA_TERMS, PARSER_SYNONYM_MAP)
 
         sibling_terms: set[str] = set()
         constraints_found: list[str] = []
         for v in siblings:
             v_text = f"{v.title}\n{' '.join(v.key_skills)}\n{v.description}"
-            sibling_terms.update(extract_positive_tech_terms(v_text, _INFRA_TERMS, SYNONYM_MAP))
+            sibling_terms.update(extract_positive_tech_terms(v_text, _INFRA_TERMS, PARSER_SYNONYM_MAP))
             for label, rx in _HIDDEN_CONSTRAINT_PATTERNS:
                 if rx.search(v_text) and label not in constraints_found:
                     constraints_found.append(label)

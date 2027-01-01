@@ -183,7 +183,7 @@ from hh_agent.safety import (
 )
 
 from .attestation_export import build_human_oversight_log, build_in_toto_statement, render_sarif_json
-from .mcp_server import MCPToolRegistry
+from .mcp_server import TOOL_PROFILES, MCPToolRegistry
 from .protocol_2027 import build_a2a_agent_card, build_vc_claim_bundle, redact_public_fields
 
 DEFAULT_POLICY_PATH = "config/config.example.toml"
@@ -814,8 +814,7 @@ def _cmd_redraft(args: argparse.Namespace) -> int:
 
 
 def _cmd_mcp_tools(args: argparse.Namespace) -> int:
-    _ = args
-    registry = MCPToolRegistry()
+    registry = MCPToolRegistry(tool_profile=args.tool_profile)
     print(json.dumps(registry.list_tools(), ensure_ascii=False, indent=2))
     return 0
 
@@ -848,6 +847,7 @@ def _cmd_mcp_serve(args: argparse.Namespace) -> int:
     from .mcp_server import build_registry_from_env
 
     registry = build_registry_from_env(
+        tool_profile=args.tool_profile,
         policy_path=args.policy,
         profile_path=args.profile,
         db_path=args.db,
@@ -1045,8 +1045,14 @@ def _cmd_rank_rrf(args: argparse.Namespace) -> int:
 def _cmd_agent_card(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy) if args.policy and Path(args.policy).exists() else ApplicationPolicy()
     profile = load_candidate_profile(args.profile)
+    seed = None
+    if args.signing_seed_file:
+        with Path(args.signing_seed_file).open("rb") as stream:
+            seed = stream.read(33)
+        if len(seed) != 32:
+            raise ValueError("Expected exactly 32 binary bytes for the Agent Card signing seed")
     payload = {
-        "agentCard": build_a2a_agent_card(profile, policy),
+        "agentCard": build_a2a_agent_card(profile, policy, signing_seed=seed),
         "verifiableCredentials": build_vc_claim_bundle(profile),
     }
     print(json.dumps(redact_public_fields(payload, profile), ensure_ascii=False, indent=2))
@@ -1896,6 +1902,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         host=args.host,
         port=args.port,
         enable_mcp=args.with_mcp,
+        tool_profile=args.tool_profile,
         auth_token=token,
         allowed_origins=tuple(args.allowed_origin),
         allowed_hosts=tuple(args.allowed_host),
@@ -2675,6 +2682,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rd.set_defaults(func=_cmd_redraft)
 
     p_mcp = sub.add_parser("mcp-tools", help="Показать JSON-манифест MCP-инструментов")
+    p_mcp.add_argument("--tool-profile", choices=TOOL_PROFILES, default="full")
     p_mcp.set_defaults(func=_cmd_mcp_tools)
 
     p_va = sub.add_parser("verify-audit", help="Проверить SHA-256 хэш-цепочку state_events")
@@ -2701,6 +2709,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ms.add_argument("--policy")
     p_ms.add_argument("--profile")
     p_ms.add_argument("--db")
+    p_ms.add_argument("--tool-profile", choices=tuple(TOOL_PROFILES), default="full")
     p_ms.set_defaults(func=_cmd_mcp_serve)
 
     p_mc = sub.add_parser("mcp-config", help="Сгенерировать готовый конфиг подключения MCP-клиента")
@@ -2743,6 +2752,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_card = sub.add_parser("agent-card", help="Экспорт zero-PII 2027 A2A Agent Card + W3C VC 2.0")
     p_card.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_card.add_argument("--policy", default="config/config.example.toml")
+    p_card.add_argument("--signing-seed-file", help="Локальный файл с 32 байтами seed Ed25519 только для карточки")
     p_card.set_defaults(func=_cmd_agent_card)
 
     p_bandit = sub.add_parser("bandit-status", help="Показать или инициализировать руки Thompson Sampling")
@@ -2889,7 +2899,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--now", default=FIXTURE_TIME)
     p_prep.set_defaults(func=_cmd_prep_interview)
 
-    p_tg = sub.add_parser("parse-tg", help="Парсинг вакансии из Telegram-поста + 8-факторный Red-Flag анализ")
+    p_tg = sub.add_parser("parse-tg", help="Парсинг вакансии из Telegram-поста + 9-факторный Red-Flag анализ")
     tg_grp = p_tg.add_mutually_exclusive_group(required=True)
     tg_grp.add_argument("--text")
     tg_grp.add_argument("--file")
@@ -2962,6 +2972,7 @@ def build_parser() -> argparse.ArgumentParser:
     inbox.add_argument("--no-inbox", dest="inbox_dir", action="store_const", const=None, help="Отключить импорт из папки")
     p_srv.add_argument("--daily-backup-dir", type=Path, default=os.getenv("HH_AGENT_DAILY_BACKUP_DIR") or None,
                        help="Отдельная папка для семи ежедневных копий")
+    p_srv.add_argument("--tool-profile", choices=tuple(TOOL_PROFILES), default="full")
     p_srv.set_defaults(func=_cmd_serve)
 
     p_bot = sub.add_parser("bot-telegram", help="Запустить интерактивный Telegram HITL-бот (команды + пересылка постов)")
@@ -2984,7 +2995,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_gap.set_defaults(func=_cmd_career_gap)
 
-    p_mp = sub.add_parser("market-pulse", help="Рыночные квартили ЗП (net RUB, МРОТ 2026, fork_span) и пульс воронки")
+    p_mp = sub.add_parser("market-pulse", help="Рыночные квартили ЗП (net RUB, календарный МРОТ (28 935 ₽ с 01.01.2027, 357-ФЗ, 27 093 ₽ в 2026 году), fork_span) и пульс воронки")
     p_mp.add_argument("--vacancies", default="data/fixtures/sample_vacancies_osint.json")
     p_mp.add_argument("--profile", default="data/fixtures/candidate_profile.example.json")
     p_mp.add_argument("--db")

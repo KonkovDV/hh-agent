@@ -230,6 +230,7 @@ class SQLiteStateRepository:
         self._conn.execute("PRAGMA temp_store=MEMORY;")
         self._conn.execute("PRAGMA busy_timeout=5000;")
         self._conn.execute("PRAGMA foreign_keys=ON;")
+        self._conn.execute("PRAGMA secure_delete=ON;")
         self._conn.executescript(SCHEMA_SQL)
         self._migrate_schema()
         self._conn.commit()
@@ -789,45 +790,68 @@ class SQLiteStateRepository:
     ) -> dict[str, int]:
         """152-ФЗ ст. 5 ч. 7, ст. 21: полная очистка данных без ломки audit-цепи."""
         ref = now or utc_now()
-        cutoff = ref - timedelta(days=max(0, retention_days))
-        vac_rows = self._conn.execute("SELECT vacancy_id, ingested_at, raw_json FROM vacancies").fetchall()
-        purged_vac = 0
-        for row in vac_rows:
-            ing = parse_iso_dt(row["ingested_at"])
-            if ing is not None and ing <= cutoff and row["raw_json"] != '{"purged":true}':
-                self._conn.execute(
-                    "UPDATE vacancies SET raw_json = '{\"purged\":true}' WHERE vacancy_id = ?",
-                    (row["vacancy_id"],),
-                )
-                self._conn.execute("DELETE FROM vacancy_versions WHERE vacancy_id=?", (row["vacancy_id"],))
-                purged_vac += 1
-
-        app_rows = self._conn.execute(
-            "SELECT vacancy_id, updated_at, cover_letter, report_json FROM applications"
-        ).fetchall()
-        purged_letters = 0
-        purged_reports = 0
-        for row in app_rows:
-            upd = parse_iso_dt(row["updated_at"])
-            if upd is not None and upd <= cutoff:
-                if row["cover_letter"] is not None:
+        if retention_days < 0:
+            raise ValueError("retention_days must be non-negative")
+        cutoff = ref - timedelta(days=retention_days)
+        if self._in_tx and (review_dir is not None or shred_retention_key):
+            raise RuntimeError("File deletion and key shredding require a top-level purge")
+        with self.transaction():
+            vac_rows = self._conn.execute("SELECT vacancy_id, ingested_at, raw_json FROM vacancies").fetchall()
+            purged_vac = 0
+            for row in vac_rows:
+                ing = parse_iso_dt(row["ingested_at"])
+                if ing is not None and ing <= cutoff and row["raw_json"] != '{"purged":true}':
                     self._conn.execute(
-                        "UPDATE applications SET cover_letter = NULL WHERE vacancy_id = ?",
+                        "UPDATE vacancies SET raw_json = '{\"purged\":true}' WHERE vacancy_id = ?",
                         (row["vacancy_id"],),
                     )
-                    purged_letters += 1
-                if purge_report_json and row["report_json"] is not None:
-                    self._conn.execute(
-                        "UPDATE applications SET report_json = NULL WHERE vacancy_id = ?",
-                        (row["vacancy_id"],),
-                    )
-                    purged_reports += 1
+                    self._conn.execute("DELETE FROM vacancy_versions WHERE vacancy_id=?", (row["vacancy_id"],))
+                    purged_vac += 1
 
-        ref_ts = ref.timestamp()
-        self._conn.execute("DELETE FROM interview_meetings WHERE julianday(start) <= julianday(?)", (cutoff.isoformat(),))
-        cur_cache = self._conn.execute("DELETE FROM llm_cache WHERE expires_at <= ?", (ref_ts,))
-        cur_seen = self._conn.execute("DELETE FROM seen WHERE expires_at <= ?", (ref_ts,))
+            app_rows = self._conn.execute(
+                "SELECT vacancy_id, updated_at, cover_letter, report_json FROM applications"
+            ).fetchall()
+            purged_letters = 0
+            purged_reports = 0
+            for row in app_rows:
+                upd = parse_iso_dt(row["updated_at"])
+                if upd is not None and upd <= cutoff:
+                    if row["cover_letter"] is not None:
+                        self._conn.execute(
+                            "UPDATE applications SET cover_letter = NULL WHERE vacancy_id = ?",
+                            (row["vacancy_id"],),
+                        )
+                        purged_letters += 1
+                    if purge_report_json and row["report_json"] is not None:
+                        self._conn.execute(
+                            "UPDATE applications SET report_json = NULL WHERE vacancy_id = ?",
+                            (row["vacancy_id"],),
+                        )
+                        purged_reports += 1
 
+            ref_ts = ref.timestamp()
+            self._conn.execute("DELETE FROM interview_meetings WHERE julianday(start) <= julianday(?)", (cutoff.isoformat(),))
+            cur_cache = self._conn.execute("DELETE FROM llm_cache WHERE expires_at <= ?", (ref_ts,))
+            cur_seen = self._conn.execute("DELETE FROM seen WHERE expires_at <= ?", (ref_ts,))
+
+            # Compare aware datetimes without julianday's rounding at sub-millisecond boundaries.
+            def expire(query: str, change: str) -> int:
+                rows = self._conn.execute(query).fetchall()
+                ids = [(r[0],) for r in rows if (created := parse_iso_dt(r[1])) is not None and created <= cutoff]
+                return self._conn.executemany(change, ids).rowcount
+
+            messages = expire("SELECT id, created_at FROM chat_messages", "DELETE FROM chat_messages WHERE id=?")
+            previews = expire(
+                "SELECT vacancy_id, created_at FROM manual_queue WHERE preview != ''",
+                "UPDATE manual_queue SET preview='' WHERE vacancy_id=?",
+            )
+            revoked = self._conn.execute("DELETE FROM clarifications WHERE active=0").rowcount
+            answers = revoked + expire(
+                "SELECT clarification_id, created_at FROM clarifications",
+                "DELETE FROM clarifications WHERE clarification_id=?",
+            )
+
+        # External effects cannot participate in SQLite rollback.
         purged_files = 0
         if review_dir is not None:
             rdir = Path(review_dir)
@@ -839,8 +863,10 @@ class SQLiteStateRepository:
                         purged_files += 1
 
         shredded = 1 if (shred_retention_key and self.crypto_shred_retention_key()) else 0
-        self._maybe_commit()
         return {
+            "purged_chat_messages": messages,
+            "purged_manual_previews": previews,
+            "purged_clarifications": answers,
             "purged_vacancies": purged_vac,
             "purged_cover_letters": purged_letters,
             "purged_reports": purged_reports,

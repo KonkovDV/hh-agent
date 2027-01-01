@@ -178,6 +178,9 @@ def test_threshold_sweep_reports_negative_result_without_selecting_a_policy(caps
     result = json.loads(capsys.readouterr().out)
     assert result["items"] == 30 and result["assessments"] == 20
     rows = {r["min_criteria"]: r for r in result["thresholds"]}
-    assert [rows[n]["ndcg"] for n in (0, 3, 5, 7)] == [0.5839, 0.5839, 0.792, 0.8016]
-    assert max(r["ndcg"] for r in rows.values()) == result["baseline"]["ndcg"] == result["filtered_tier1"]["ndcg"]
+    assert [rows[n]["ndcg"] for n in (0, 3, 5, 7)] == [0.5796, 0.5796, 0.8016, 0.8016]
+    # Slash-separated skills and longest aliases change dev ranks. Never tune on the holdout.
+    assert result["baseline"]["ndcg"] == result["filtered_tier1"]["ndcg"] == 0.7226
+    assert result["filtered_tier1"]["tie_averaged_ndcg"] == 0.803
+    assert max(r["ndcg"] for r in rows.values()) == 0.825
     assert all(r["ranked"] == 20 for r in rows.values())

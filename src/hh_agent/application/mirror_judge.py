@@ -21,7 +21,7 @@ from hh_agent.domain.ports import LLMProviderPort
 from .calibration import IsotonicCalibrator
 from .nlp_guard import quote_names_criterion
 from .qualifications import check_qualification
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
+from .scoring import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS
 
 VERIFIED_LEVELS = frozenset(
     {
@@ -168,10 +168,10 @@ class MirrorHHJudge:
                         ev.verbatim_quote = ""
                         ev.reasoning = f"{ev.reasoning} [аудит precision: цитата не найдена дословно]".strip()
                     elif req.required_skills and (
-                        not quote_names_criterion(req.required_skills, ev.verbatim_quote, KNOWN_TECH_TERMS, SYNONYM_MAP)
+                        not quote_names_criterion(req.required_skills, ev.verbatim_quote, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
                         or any(
                             fact.exact_claim != ev.verbatim_quote and not quote_names_criterion(
-                                req.required_skills, fact.exact_claim, KNOWN_TECH_TERMS, SYNONYM_MAP,
+                                req.required_skills, fact.exact_claim, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP,
                                 max_quote_chars=len(fact.exact_claim),
                             )
                             for fact in matching

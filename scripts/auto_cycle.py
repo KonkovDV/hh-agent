@@ -212,6 +212,8 @@ def run_auto_cycle(
     out_path: Path | None = None,
 ) -> dict[str, Any]:
     """Выполняет полный Zero-PII цикл обслуживания без автоодобрения и без автоотправки."""
+    if retention_days < 0:
+        raise ValueError("retention_days must be non-negative")
     self_heal = _ensure_docker_running(port) if ensure_docker else {"attempted": False, "healthy": _probe_health(port)}
     client_mode = "none" if skip_clients else "all"
     runtime = check_runtime.diagnose(port, client_mode, env_file, require_backup=require_backup)
@@ -286,14 +288,14 @@ def run_auto_cycle(
     if purge_expired and not no_docker_exec:
         try:
             proc = subprocess.run(
-                ["docker", "exec", container, "hh-agent", "purge", "--db", _DEFAULT_DB, "--retention-days", str(max(1, retention_days))],
+                ["docker", "exec", container, "hh-agent", "purge", "--db", _DEFAULT_DB, "--retention-days", str(retention_days)],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=60,
             )
-            purge_result = {"executed": True, "ok": proc.returncode == 0, "retention_days": max(1, retention_days)}
+            purge_result = {"executed": True, "ok": proc.returncode == 0, "retention_days": retention_days}
         except (OSError, subprocess.SubprocessError):
             purge_result = {"executed": True, "ok": False, "error": "purge_failed"}
 

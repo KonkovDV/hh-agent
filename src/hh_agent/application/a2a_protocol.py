@@ -51,13 +51,13 @@ A2A_HANDSHAKE_PROTOCOL: Final = "a2a-hiring-handshake/2027-v1"
 _MIN_CHALLENGE_NONCE_LEN: Final = 16
 _ALLOWED_CONTACT_CHANNELS: Final = frozenset({"email", "telegram", "phone"})
 
-_ROLE_SCOUT_TOOLS: Final = (
+ROLE_SCOUT_TOOLS: Final = (
     "parse_telegram_vacancy",
     "rank_vacancies_rrf",
     "osint_employer",
     "get_market_pulse_and_quartiles",
 )
-_ROLE_ANALYST_TOOLS: Final = (
+ROLE_ANALYST_TOOLS: Final = (
     "audit_unified_profile",
     "simulate_hh_8_readers",
     "select_resume_slot",
@@ -70,7 +70,7 @@ _ROLE_ANALYST_TOOLS: Final = (
     "analyze_contract_clauses",
     "compute_salary_gap",
 )
-_ROLE_PREP_TOOLS: Final = (
+ROLE_PREP_TOOLS: Final = (
     "adapt_resume_ats",
     "draft_cover_letter",
     "lint_cover_letter",
@@ -663,9 +663,9 @@ def build_cloud_agent_profile(
             "revokeEnvelopeOn": ["PROFILE_LEDGER_CHANGED", "UNCERTAIN", "HTTP_403", "EMPLOYER_TEST_REQUIRED"],
         },
         "workers": [
-            {"role": "scout", "allowedMcpTools": list(_ROLE_SCOUT_TOOLS)},
-            {"role": "analyst", "allowedMcpTools": list(_ROLE_ANALYST_TOOLS)},
-            {"role": "prep_and_audit", "allowedMcpTools": list(_ROLE_PREP_TOOLS)},
+            {"role": "scout", "allowedMcpTools": list(ROLE_SCOUT_TOOLS)},
+            {"role": "analyst", "allowedMcpTools": list(ROLE_ANALYST_TOOLS)},
+            {"role": "prep_and_audit", "allowedMcpTools": list(ROLE_PREP_TOOLS)},
         ],
     }
     if norm == "claude-duet":

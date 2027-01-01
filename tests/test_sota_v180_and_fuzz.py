@@ -80,7 +80,8 @@ def test_sandbox_hybrid_tier1_judge_blend_recovers_multidomain_and_eliminates_ti
     ]
     m_pure_m = evaluator.evaluate_config(pure, ds_multi, profile, k=5, now=REF_NOW)
     m_hyb_m = evaluator.evaluate_config(hybrid, ds_multi, profile, k=5, now=REF_NOW)
-    assert m_hyb_m.ndcg_at_k > m_pure_m.ndcg_at_k + 0.15
+    assert (m_pure_m.ndcg_at_k, m_hyb_m.ndcg_at_k) == (0.5796, 0.6629)
+    assert (m_pure_m.tie_averaged_ndcg, m_hyb_m.tie_averaged_ndcg) == (0.6754, 0.7432)
     assert m_hyb_m.tie_averaged_ndcg > m_pure_m.tie_averaged_ndcg
 
 

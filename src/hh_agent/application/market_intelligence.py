@@ -4,7 +4,7 @@
 `offer_perks.py`) и `santifer/career-ops` (многомерная рубрика A–F) на чистом Python 3.12+ stdlib:
 - `compute_employer_responsiveness()` — нижняя граница Уилсона (`z=1.64`) за 90 дней с right-censoring `<7д`;
 - `compute_salary_quartiles()` — рыночные квартили net RUB (порог `MIN_CELL=5`), `fork_span > 3.5x`,
-  проверка МРОТ 2026 (`27 093 ₽`, 429-ФЗ) и флагов `below_market` / `suspicious`;
+  проверка календарный МРОТ (28 935 ₽ с 01.01.2027, 357-ФЗ, 27 093 ₽ в 2026 году) и флагов `below_market` / `suspicious`;
 - `compute_funnel_pulse()` — динамика личной воронки кандидата (текущее окно vs предыдущее);
 - `select_contact_scope()` — выборочное раскрытие каналов связи (152-ФЗ ст. 5 ч. 5);
 - `score_vacancy_multidim()` — 6-факторная рубрика `1..5` (`A..F`) с учётом `SKILL_IMPLIES`, `RELOCATION_CITY_CREDIT`

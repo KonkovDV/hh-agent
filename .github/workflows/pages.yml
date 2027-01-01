@@ -40,6 +40,18 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check local parsers and skill files
+        run: |
+          python scripts/check_skill_budget.py
+          python scripts/check_api_pivot.py
+          node scripts/check_try.mjs
+          python scripts/check_markdown_links.py
+          python -m pip install pytest
+          python scripts/check_mutations.py --workers auto --json
       - name: Build evidence-driven site
         env:
           GITHUB_SHA: ${{ github.sha }}

@@ -82,7 +82,7 @@ from hh_agent.application.radar_tools import (
 )
 from hh_agent.application.reply_watch import ReplyClassifier
 from hh_agent.application.resume_adapter import ZeroFabricationResumeAdapter, compute_keyword_gap_diff
-from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, ResumeSlotSelector, Tier1HybridScorer
+from hh_agent.application.scoring import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS, ResumeSlotSelector, Tier1HybridScorer
 from hh_agent.application.search_lab import compare_search
 from hh_agent.application.search_review import calendar_entry, compare_stages, mark_overlaps, meeting_values
 from hh_agent.application.skill_graph import analyze_career_gap
@@ -836,7 +836,7 @@ _DASHBOARD_JS: Final = """(() => {
       inbox.hidden = false;
       inbox.textContent = notes[st.state] || ("Локальная папка · обработано " + st.processed +
         " · повторы " + st.duplicates + " · ожидают " + st.pending + " · не распознано " + st.invalid +
-        " · повторим " + st.retrying + ". Сохраните вакансии в формате TXT, MD или HTML. Отклики отправляете вы.");
+        " · повторим " + st.retrying + ". Сохраните вакансии в формате TXT, MD, HTML, JSON или CSV. Отклики отправляете вы.");
     }
   }
 
@@ -1839,6 +1839,7 @@ class _DashboardRuntime:
         policy_path: str | Path | None = None,
         profile_path: str | Path | None = None,
         enable_mcp: bool = False,
+        tool_profile: str = "full",
         llm_mode: str = "auto",
         hh_client: OfficialHHApiClient | None = None,
     ) -> None:
@@ -1851,6 +1852,7 @@ class _DashboardRuntime:
         self.profile_path = Path(profile_path) if profile_path is not None else None
         self.settings = load_runtime_settings(policy_path)
         self.enable_mcp = enable_mcp
+        self.tool_profile = tool_profile
         self.llm_mode = llm_mode
         self.lock = threading.RLock()
         self.mandate_authority = MandateAuthority(secrets.token_bytes(32))
@@ -1888,7 +1890,7 @@ class _DashboardRuntime:
             oauth_client=self.oauth_client,
             llm_mode=self.llm_mode,
         )
-        self.mcp_registry = MCPToolRegistry(policy=policy, profile=profile, db_path=self.db_path)
+        self.mcp_registry = MCPToolRegistry(policy=policy, profile=profile, db_path=self.db_path, tool_profile=self.tool_profile)
         self.csrf_token = secrets.token_hex(24)
         self._import_key = secrets.token_bytes(32)
         self._profile_file_revision = file_revision(self.profile_path) if self.profile_path else None
@@ -1919,7 +1921,7 @@ class _DashboardRuntime:
                     "comparison": compare_profiles(self.profile, proposed),
                     "revision": revision, "will_persist": target is not None,
                 }
-            registry = MCPToolRegistry(policy=self.policy, profile=proposed, db_path=self.db_path)
+            registry = MCPToolRegistry(policy=self.policy, profile=proposed, db_path=self.db_path, tool_profile=self.tool_profile)
             if target:
                 save_profile_json(proposed, target, expected_revision=self._profile_file_revision)
                 self._profile_file_revision = file_revision(target)
@@ -1991,7 +1993,7 @@ class _DashboardRuntime:
                     "will_persist": target is not None,
                 }
             merged = merge_res.merged_profile
-            registry = MCPToolRegistry(policy=self.policy, profile=merged, db_path=self.db_path)
+            registry = MCPToolRegistry(policy=self.policy, profile=merged, db_path=self.db_path, tool_profile=self.tool_profile)
             if target:
                 save_profile_json(merged, target, expected_revision=self._profile_file_revision)
                 self._profile_file_revision = file_revision(target)
@@ -2014,7 +2016,7 @@ class _DashboardRuntime:
             )
             restored = load_candidate_profile(self.profile_path)
             self.profile = restored
-            self.mcp_registry = MCPToolRegistry(policy=self.policy, profile=restored, db_path=self.db_path)
+            self.mcp_registry = MCPToolRegistry(policy=self.policy, profile=restored, db_path=self.db_path, tool_profile=self.tool_profile)
             self._profile_file_revision = file_revision(self.profile_path)
             self._import_key = secrets.token_bytes(32)
             return info
@@ -2498,7 +2500,7 @@ def _build_jd_vacancy(body: dict[str, Any]) -> Vacancy:
     if isinstance(raw_skills, list) and any(str(s).strip() for s in raw_skills):
         skills = tuple(str(s).strip() for s in raw_skills if str(s).strip())
     else:
-        skills = tuple(sorted(extract_positive_tech_terms(f"{title}\n{desc}", KNOWN_TECH_TERMS, SYNONYM_MAP)))
+        skills = tuple(sorted(extract_positive_tech_terms(f"{title}\n{desc}", PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)))
 
     sal_from_raw = body.get("salary_from")
     sal_to_raw = body.get("salary_to")
@@ -3794,6 +3796,7 @@ def create_web_dashboard_server(
     host: str = "127.0.0.1",
     port: int = 8787,
     enable_mcp: bool = False,
+    tool_profile: str = "full",
     auth_token: str | None = None,
     allowed_origins: Sequence[str] = (),
     allowed_hosts: Sequence[str] = (),
@@ -3815,6 +3818,7 @@ def create_web_dashboard_server(
         policy_path=policy_path,
         profile_path=profile_path,
         enable_mcp=enable_mcp,
+        tool_profile=tool_profile,
         llm_mode=llm_mode,
         hh_client=hh_client,
     )
@@ -3841,6 +3845,7 @@ def serve_web_dashboard(
     host: str = "127.0.0.1",
     port: int = 8787,
     enable_mcp: bool = False,
+    tool_profile: str = "full",
     auth_token: str | None = None,
     allowed_origins: Sequence[str] = (),
     allowed_hosts: Sequence[str] = (),
@@ -3859,6 +3864,7 @@ def serve_web_dashboard(
         host=host,
         port=port,
         enable_mcp=enable_mcp,
+        tool_profile=tool_profile,
         auth_token=auth_token,
         allowed_origins=allowed_origins,
         allowed_hosts=allowed_hosts,

@@ -29,12 +29,19 @@ const salary = field("try-gross");
 salary.value = page.match(/<input id="try-gross"[^>]*\bvalue="(\d+)"/)?.[1] || "";
 field("try-salary-mode").value = "gross";
 const vacancy = field("try-vacancy");
-runInNewContext(source, {
+let extract;
+runInNewContext(source.replace("function extractSkills(raw) {", "expose(extractSkills); function extractSkills(raw) {"), {
+  expose(fn) { extract = fn; },
   document: { documentElement: new Element(), getElementById: field, createElement: () => new Element() },
   matchMedia: () => ({matches: false}),
   performance,
   FileReader: class { readAsText(file) { this.result = file.text; this.onload(); } },
 });
+const parity = JSON.parse(readFileSync(new URL("../tests/negation_parity_cases.json", import.meta.url), "utf8"));
+assert.ok(parity.length >= 71);
+for (const [text, expected] of parity) assert.deepEqual([...extract(text)], expected, text);
+console.log("Negation parity:", parity.length);
+
 function analyze(text) {
   vacancy.value = text;
   vacancy.events.input();
@@ -52,6 +59,9 @@ file.files = [{text: "Создал сервис Python для обработки
   {text: "Создал сервис Python для обработки документов.\nВнедрил C# для внутренней системы."}];
 await file.events.change();
 assert.equal(field("try-resume").value.split("\n").length, 2);
+const sparse = analyze("Вакансия с одним навыком Python для команды разработки.");
+assert.doesNotMatch(sparse, /%совпадениенавыков/);
+assert.match(sparse, /Малоданных/);
 const result = analyze(saved({maxValue: 310000}));
 assert.match(result, /310000/);
 assert.match(result, /потолок/);
@@ -80,6 +90,67 @@ assert.match(negatedSkills, /python/i);
 assert.match(negatedSkills, /docker/i);
 assert.doesNotMatch(negatedSkills, /mcp/i);
 assert.doesNotMatch(negatedSkills, /rag/i);
+const dottedAndSplit = analyze("Нужны Python и Next.js, но MCP не требуется. Node.js без PHP и без Java. Нужны FastAPI и Docker, RAG и A2A не требуются.");
+assert.match(dottedAndSplit, /python/i);
+assert.match(dottedAndSplit, /next\.js/i);
+assert.match(dottedAndSplit, /nodejs/i);
+assert.match(dottedAndSplit, /fastapi/i);
+assert.match(dottedAndSplit, /docker/i);
+assert.doesNotMatch(dottedAndSplit, /mcp/i);
+assert.doesNotMatch(dottedAndSplit, /php/i);
+assert.doesNotMatch(dottedAndSplit, /java/i);
+assert.doesNotMatch(dottedAndSplit, /rag/i);
+assert.doesNotMatch(dottedAndSplit, /a2a/i);
+const mixedList = analyze("Нужен Python, Java, C++ и C# не нужны.");
+assert.match(mixedList, /python/i);
+assert.doesNotMatch(mixedList, /java/i);
+assert.doesNotMatch(mixedList, /c\+\+/i);
+assert.doesNotMatch(mixedList, /c#/i);
+const colonNeg = analyze("Обязательно: Python и Docker: не требуется высшее образование. Python (не требуется знание Java). Нужны Go, FastAPI, PHP is not required.");
+assert.match(colonNeg, /python/i);
+assert.match(colonNeg, /docker/i);
+assert.match(colonNeg, /fastapi/i);
+assert.doesNotMatch(colonNeg, /java/i);
+assert.doesNotMatch(colonNeg, /php/i);
+const conjAndAliasNeg = analyze("Нужен Python и не требуется MCP и RAG. Нужен Docker и Redis не требуется. PHP и Java не актуальны. Без Model Context Protocol.");
+assert.match(conjAndAliasNeg, /python/i);
+assert.match(conjAndAliasNeg, /docker/i);
+assert.doesNotMatch(conjAndAliasNeg, /mcp/i);
+assert.doesNotMatch(conjAndAliasNeg, /rag/i);
+assert.doesNotMatch(conjAndAliasNeg, /redis/i);
+assert.doesNotMatch(conjAndAliasNeg, /php/i);
+assert.doesNotMatch(conjAndAliasNeg, /java/i);
+const bezPair = analyze("Нужен Python, без RAG и MCP.");
+assert.match(bezPair, /python/i);
+assert.doesNotMatch(bezPair, /rag/i);
+assert.doesNotMatch(bezPair, /mcp/i);
+const aliasBoundaryAndNonSkill = analyze("Технический директор, copy paste, без бюрократии и Python, без Model Context Protocol и RAG.");
+assert.match(aliasBoundaryAndNonSkill, /python/i);
+assert.doesNotMatch(aliasBoundaryAndNonSkill, /яндексдирект/i);
+assert.doesNotMatch(aliasBoundaryAndNonSkill, /mcp/i);
+assert.doesNotMatch(aliasBoundaryAndNonSkill, /rag/i);
+const tryEdgeMatrix = analyze(
+  "Java не используется, нужен Python. Python не использовал, Docker знаю. " +
+    "Не требуется знание PHP, Go и Rust. Нужен CrewAI, без LangGraph. " +
+    "Без RAG и Model Context Protocol."
+);
+assert.match(tryEdgeMatrix, /python/i);
+assert.match(tryEdgeMatrix, /docker/i);
+assert.match(tryEdgeMatrix, /orchestration/i);
+assert.doesNotMatch(tryEdgeMatrix, /java/i);
+assert.doesNotMatch(tryEdgeMatrix, /php/i);
+assert.doesNotMatch(tryEdgeMatrix, /rust/i);
+assert.doesNotMatch(tryEdgeMatrix, /rag/i);
+assert.doesNotMatch(tryEdgeMatrix, /mcp/i);
+const singularHeadAndNoLead = analyze(
+  "Опыт работы с Java и Go не требуется. Знание RAG и MCP не требуется. Docker and PHP is not required. Нужен Python."
+);
+assert.match(singularHeadAndNoLead, /python/i);
+assert.doesNotMatch(singularHeadAndNoLead, /java/i);
+assert.doesNotMatch(singularHeadAndNoLead, /rag/i);
+assert.doesNotMatch(singularHeadAndNoLead, /mcp/i);
+assert.doesNotMatch(singularHeadAndNoLead, /docker/i);
+assert.doesNotMatch(singularHeadAndNoLead, /php/i);
 salary.value = "350000";
 salary.events.input();
 assert.match(analyze(saved({minValue: 180000})), /350000/);

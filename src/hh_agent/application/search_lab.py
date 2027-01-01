@@ -22,7 +22,7 @@ from .mirror_judge import MirrorHHJudge, compute_deterministic_score
 from .nlp_guard import extract_positive_tech_terms
 from .requirements import searchable_terms
 from .rrf_ranker import ReciprocalRankFusionRanker
-from .scoring import KNOWN_TECH_TERMS, SYNONYM_MAP, TECH_TOKEN_RE, ResumeSlotSelector
+from .scoring import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS, TECH_TOKEN_RE, ResumeSlotSelector
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ def _literal(title: str) -> set[str]:
 
 
 def _terms(text: str) -> set[str]:
-    return extract_positive_tech_terms(text, KNOWN_TECH_TERMS, SYNONYM_MAP)
+    return extract_positive_tech_terms(text, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
 
 
 def _waves(

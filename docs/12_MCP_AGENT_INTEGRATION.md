@@ -2,7 +2,7 @@
 title: "12. Интеграция внешних ИИ-агентов через MCP"
 doc_id: "12"
 status: active
-version: "1.21.0"
+version: "1.21.1"
 last_updated: "2027-01-01"
 ---
 
@@ -18,7 +18,7 @@ last_updated: "2027-01-01"
 sequenceDiagram
     participant A as "External AI Agent (Claude/Cursor/Codex/etc.)"
     participant T as "Transport (stdio NDJSON/Content-Length or Streamable HTTP)"
-    participant S as "MCPToolRegistry (v1.21.0)"
+    participant S as "MCPToolRegistry (v1.21.1)"
     participant Core as "hh-agent Kernel (Read-Only + Zero-PII)"
 
     A->>T: "initialize (protocolVersion=2025-11-25)"
@@ -57,7 +57,7 @@ sequenceDiagram
 
 - Все **28 инструментов** (с `v1.16.0`; `24` в `v1.2.0`–`v1.15.0`, изначально `21` в `v0.10.0`) помечены `annotations`: `{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}` — ни один инструмент не отправляет реальные отклики на `hh.ru` и не модифицирует внешнее состояние.
 - Все поля `"type": "array"` во входных схемах строго содержат `"items"` (`_VACANCY_SCHEMA`), чтобы строгие валидаторы OpenAI, Gemini, Anthropic и Cursor принимали манифест без отказов.
-- Успешные вызовы возвращают одновременно `content[0].text` и `structuredContent`; ошибки выполнения инструмента возвращают `isError: true` (агент может скорректировать аргументы), а неизвестный инструмент — JSON-RPC `-32602`.
+- Успешные вызовы возвращают одновременно компактный JSON `content[0].text` (`separators=(",", ":")`, экономия токенов контекста Codex/Antigravity) и `structuredContent`; JSON-ресурсы `hh-agent://...` также сериализуются компактно. Ошибки выполнения инструмента возвращают `isError: true` (агент может скорректировать аргументы), а неизвестный инструмент — JSON-RPC `-32602`.
 - Ресурсы `hh-agent://...` не содержат ФИО, `email`, телефон и Telegram-хэндлы (`Zero-PII`).
 - Streamable HTTP привязывается к loopback (`127.0.0.1`) по умолчанию; запуск на не-loopback адресе (`0.0.0.0`) без Bearer-токена (`--auth-token-env HH_AGENT_MCP_TOKEN`) аварийно запрещён (fail-closed). Заголовок `Origin` проверяется против DNS-rebinding (`403 Forbidden` для чужих доменов). Лимит тела запроса — 16 МиБ (`413 Payload Too Large`).
 
@@ -158,7 +158,7 @@ hh-agent mcp-config --client http --host 127.0.0.1 --port 8765
 - `antigravity_mcp.json`
 - `antigravity_live_mcp.json` (живой Docker `/mcp` через `hh-agent mcp-bridge`, без секретов в конфиге)
 - `codex_live_mcp.toml` (живой `/mcp` для OpenAI Codex CLI через `hh-agent mcp-bridge`)
-- [`examples/skills/hh-agent/SKILL.md`](../examples/skills/hh-agent/SKILL.md) — переносимый Agent Skill для Antigravity, Claude Code (`claude mcp add hh-agent -- hh-agent-mcp --transport stdio`), Codex CLI и Cursor с краткой сводкой `hh-agent express --compact`. Для установки в обоих клиентах сохраните файл как `~/.agents/skills/hh-agent/SKILL.md`. На шести синтетических вакансиях из `sample_vacancies_osint.json` краткие ответы CLI занимали на 76–88% меньше байтов UTF-8 при фиксированной дате 29 декабря 2026 года. Доля зависит от входных данных. Расход токенов не измерялся.
+- [`examples/skills/hh-agent/SKILL.md`](../examples/skills/hh-agent/SKILL.md) — переносимый Agent Skill с прогрессивным раскрытием ([`references/cli-recipes.md`](../examples/skills/hh-agent/references/cli-recipes.md) по требованию, автоматическая проверка бюджета метаданных `<= 100` токенов через `python scripts/check_skill_budget.py`) для Antigravity, Claude Code (`claude mcp add hh-agent -- hh-agent-mcp --transport stdio`), Codex CLI и Cursor с краткой сводкой `hh-agent express --compact`. Для установки в обоих клиентах сохраните файл как `~/.agents/skills/hh-agent/SKILL.md`. На шести синтетических вакансиях из `sample_vacancies_osint.json` краткие ответы CLI занимали на 76–88% меньше байтов UTF-8 при фиксированной дате 29 декабря 2026 года. Доля зависит от входных данных. Расход токенов не измерялся.
 - [`streamable_http_client.py`](../examples/mcp/streamable_http_client.py) — запускаемый stdlib-клиент проверки Streamable HTTP.
 
 ### Запуск Streamable HTTP локально и с токеном
@@ -197,3 +197,13 @@ hh-agent a2a-handshake --morning-brief
 
 - [`tests/test_mcp_agents.py`](../tests/test_mcp_agents.py) покрывает согласование версий, уведомления без ответа, `structuredContent`, строгие схемы и `readOnlyHint`, бинарный framing (`Content-Length` + NDJSON), Zero-PII ресурсы и шаблоны, 4 промпта, Streamable HTTP e2e + `/.well-known/agent.json`, Origin/Bearer защиту (fail-closed) и генератор `mcp-config`.
 - [`tests/test_personal_career_os_a2a_2027.py`](../tests/test_personal_career_os_a2a_2027.py) проверяет криптографию RFC 8032 Ed25519 + W3C VC 2.0 `eddsa-jcs-2022`, конверты `PolicyEnvelopeMandate`, профили 4 облачных агентов, эскроу контактов A2A и зарплатный торг Нэша `ZOPA`.
+
+## Профили инструментов
+
+Для ежедневного триажа используйте `hh-agent-mcp --tool-profile core` (7 команд и `discover_tools`). В режиме core каталог показывает имена и роли. Для вызова остальных инструментов перезапустите сервер с профилем scout, analyst, prep или full. По умолчанию full предоставляет 28 инструментов. Профиль ограничивает также прямые вызовы. Флаг поддерживают hh-agent mcp-serve и hh-agent serve.
+
+## Подпись публичной карточки
+
+Команда `hh-agent agent-card --signing-seed-file PATH` принимает отдельный двоичный seed Ed25519 ровно из 32 байтов. Храните его вне репозитория с доступом только владельцу. Ключ релизов SSH для этого не используется. Без флага экспорт и веб-маршрут остаются неподписанными.
+
+В экспортируемом объекте `agentCard` после удаления контактных данных создаётся [отделённая подпись по правилам A2A](https://a2a-protocol.org/v1.0.0/specification/). Вход JWS включает защищённый заголовок и канонический JSON RFC 8785 без `signatures`. Проверяйте `verify_agent_card_signature(card, trusted_public_key)` с заранее известным 32-байтовым открытым ключом. Подпись распространяется только на карточку. Она не подтверждает достоверность опыта, содержимое соседнего массива VC или соответствие всей экспериментальной схемы стандарту A2A v1.0.

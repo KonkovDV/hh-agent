@@ -27,6 +27,15 @@ jobs:
           python-version: "3.12"
       - name: Install dev tools
         run: python -m pip install -e ".[dev]"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check local parsers and skill files
+        run: |
+          python scripts/check_skill_budget.py
+          python scripts/check_api_pivot.py
+          node scripts/check_try.mjs
       - name: Ruff lint
         run: ruff check src tests scripts
       - name: Mypy type check
@@ -58,6 +67,7 @@ jobs:
       - name: Run pytest with coverage gate (Python 3.12)
         if: matrix.python-version == '3.12'
         run: |
+          python scripts/check_mutations.py --workers auto --json
           python -m pip install pytest-cov
           pytest -q --cov=hh_agent --cov-fail-under=82 --cov-report=term-missing:skip-covered
       - name: Build wheel and sdist (Python 3.12)

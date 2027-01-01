@@ -525,6 +525,15 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
             },
         },
     }
+    from check_skill_budget import check_all_skills
+
+    skills = check_all_skills()
+    if not skills["ok"]:
+        raise ValueError("Agent Skills failed safety checks")
+    summary["skill_sha256"] = {
+        item["skill"]: {"SKILL.md": item["sha256"], **{r["path"]: r["sha256"] for r in item["references"]}}
+        for item in skills["skills"]
+    }
     _write_json(out_dir / "evidence-summary.json", summary)
 
     replacements = {

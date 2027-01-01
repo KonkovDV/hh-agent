@@ -47,6 +47,7 @@ REQUIRED_FILES = (
     "demo/holdout-eval.json",
     "demo/oversight-log.json",
     "demo/readiness-2027.json",
+    "demo/monetization-plan.json",
 )
 FORBIDDEN_A2A_PII = (
     "a.smirnov@example.ru",
@@ -155,7 +156,20 @@ def verify_site(site_dir: Path) -> list[str]:
     for json_path in sorted(root.rglob("*.json")):
         rel_json = json_path.relative_to(root).as_posix()
         try:
-            json.loads(json_path.read_text(encoding="utf-8"))
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+            if rel_json == "evidence-summary.json":
+                scripts_dir = str(Path(__file__).resolve().parent)
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                from check_skill_budget import check_all_skills
+
+                checked = check_all_skills()
+                expected = {
+                    item["skill"]: {"SKILL.md": item["sha256"], **{r["path"]: r["sha256"] for r in item["references"]}}
+                    for item in checked["skills"] if item["ok"]
+                }
+                if not checked["ok"] or not expected or not isinstance(payload, dict) or payload.get("skill_sha256") != expected:
+                    errors.append("evidence-summary.json: не совпадают SHA-256 навыков")
         except json.JSONDecodeError as exc:
             errors.append(f"{rel_json}: невалидный JSON ({exc})")
 
@@ -165,6 +179,7 @@ def verify_site(site_dir: Path) -> list[str]:
         "demo/holdout-eval.json",
         "demo/oversight-log.json",
         "demo/readiness-2027.json",
+        "demo/monetization-plan.json",
     ):
         zpath = root / rel_zero_pii
         if zpath.is_file():
