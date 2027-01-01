@@ -2,6 +2,8 @@
 
 ## До следующего релиза
 
+## [1.21.0] — 2027-01-01
+
 - **Закрыты 4 находки живого прогона Codex CLI и синхронизированы реалии 2027 года (`C-231`–`C-234`):**
   - `TelegramVacancyParser` (`radar_tools.py`, `skill_graph.py`) извлекает агентные навыки 2027 года (`mcp`, `rag`, `a2a`, `llm-agents`, `orchestration`) с соблюдением NegEx и без изменения SHA-256 снимка ESCO-RU (`129` узлов).
   - `vacancy_from_dict()` (`loaders.py`) нормализует сокращённое поле `salary.amount`, устраняя контрпример монотонности в `audit_system_seams`.

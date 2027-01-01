@@ -2,8 +2,8 @@
 title: "27. Регуляторная и рыночная готовность к 2027 году"
 doc_id: "27"
 status: active
-version: "1.20.0"
-last_updated: "2026-12-31"
+version: "1.21.0"
+last_updated: "2027-01-01"
 ---
 
 [← Карта документов](README.md) · [README](../README.md) · [← 26](26_POST_APPLICATION_COMPLETENESS.md) · [Ограничения](../LIMITS.md)

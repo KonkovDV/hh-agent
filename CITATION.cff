@@ -8,8 +8,8 @@ authors:
 license: MIT
 repository-code: "https://github.com/KonkovDV/hh-agent"
 url: "https://konkovdv.github.io/hh-agent/"
-version: "1.20.0"
-date-released: "2026-12-31"
+version: "1.21.0"
+date-released: "2027-01-01"
 keywords:
   - hh
   - headhunter
