@@ -108,7 +108,7 @@ CASES = (
      "if not text.isascii():",
      "if False:",
      "test_jcs_fast_string_rejects_lone_surrogate"),
-    ("interfaces/web_dashboard.py",
+    ("interfaces/web/runtime.py",
      'if not raw_bytes or len(raw_bytes) > _MAX_FEED_UPLOAD_BYTES or b"\\x00" in raw_bytes:',
      "if False:",
      "test_web_career_feed_upload_rejects_nul_and_oversized"),

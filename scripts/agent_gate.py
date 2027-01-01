@@ -140,8 +140,10 @@ def select_fast_tests(changed_files: list[str], root: Path = ROOT) -> list[str]:
                 tests.add("tests/test_v1210_monetization_and_consultant.py")
             elif stem == "storage_sqlite":
                 tests.add("tests/test_pipeline_and_storage.py")
-            elif stem == "web_dashboard":
+            elif stem == "web_dashboard" or rel.startswith("src/hh_agent/interfaces/web/"):
                 tests.add("tests/test_v1200_jcs_speedup_and_web_2027.py")
+                if rel.startswith("src/hh_agent/interfaces/web/"):
+                    tests.add("tests/test_feed_integrity.py")
             elif stem == "cli":
                 tests.add("tests/test_local_workflow.py")
             for cand in sorted((root / "tests").glob("test_*.py")):
