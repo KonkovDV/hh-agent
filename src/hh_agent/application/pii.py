@@ -17,7 +17,7 @@ INTL_PHONE_RE = re.compile(rf"(?<![{_ID_CHAR}])\+\d{{1,3}}(?:[\s().\-]*\d){{8,14
 TELEGRAM_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}\b")
 TG_LINK_RE = re.compile(
     r"(?<![\w@.-])(?:https?://)?(?:www\.)?(?:(?:t\.me|telegram\.me|github\.com|gitlab\.com|"
-    r"linkedin\.com|vk\.com)/|(?:[a-z]+\.)?hh\.ru/resume/|habr\.com/(?:ru|en)/users/)\S+",
+    r"linkedin\.com|vk\.com)/|(?:[a-z]{1,24}\.)?hh\.ru/resume/|habr\.com/(?:ru|en)/users/)\S+",
     re.IGNORECASE,
 )
 _NAME_PART = r"[A-ZА-ЯЁ][A-Za-zА-Яа-яёЁ]{1,39}(?:-[A-ZА-ЯЁ][A-Za-zА-Яа-яёЁ]{1,39})?"
@@ -110,7 +110,7 @@ def redact_public_fields(data: dict[str, Any], profile: CandidateProfile | None)
         if isinstance(value, (list, tuple)):
             return [clean(item) for item in value]
         if isinstance(value, dict):
-            return {k: clean(v) for k, v in value.items()}
+            return {k: (v if k == "signatures" else clean(v)) for k, v in value.items()}
         return value
 
-    return {key: clean(value) for key, value in data.items()}
+    return {key: (value if key == "signatures" else clean(value)) for key, value in data.items()}

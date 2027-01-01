@@ -51,11 +51,12 @@ def test_pii_names_links_ids_and_dates_round_trip():
     plain = "Поток данных, токен, Фармацевтика. vac-89991234567 abcd-79991234567 7 2027-01-01 12:34 @abcd"
     assert redactor.redact(plain).text == plain
     for private in ("Алексей", "Анна-Мария Петрова", "t.me/example", "hh.ru/resume/abc",
-                    "vk.com/candidate", "habr.com/ru/users/example", "@abcde", "+7 999 111 22 33"):
+                    "spb.hh.ru/resume/abc", "vk.com/candidate", "habr.com/ru/users/example", "@abcde", "+7 999 111 22 33"):
         text = "Меня зовут " + private if private[0].isupper() else private
         result = redactor.redact(text)
         assert private not in result.text
         assert redactor.restore(result.text, result.mapping) == text
+    assert PIIRedactor().redact("a" * 20000).text == "a" * 20000
 
 
 def test_purge_rolls_back_before_external_cleanup(tmp_path):

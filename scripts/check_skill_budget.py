@@ -61,11 +61,14 @@ def _split_frontmatter(raw: str) -> tuple[str, str]:
     return "\n".join(lines[1:end_idx]), "\n".join(lines[end_idx + 1 :])
 
 
-def _linked(path: Path) -> bool:
+def _linked(path: Path, stop_at: Path = ROOT) -> bool:
+    resolved_stop = stop_at.resolve()
+    if not path.is_relative_to(stop_at) and not path.is_relative_to(resolved_stop):
+        return path.is_symlink() or path.is_junction()
     for entry in (path, *path.parents):
         if entry.is_symlink() or entry.is_junction():
             return True
-        if entry == ROOT:
+        if entry in {stop_at, resolved_stop}:
             break
     return False
 

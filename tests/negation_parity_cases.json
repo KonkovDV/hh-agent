@@ -73,5 +73,7 @@
   ["Docker and PHP is not required.", []],
   ["Без бюрократии и Python, без Model Context Protocol и RAG.", ["python"]],
   ["Нужен Python и не требуется PHP, Go и Rust.", ["python"]],
-  ["Желательно: Python и не требуется Java, Go.", ["go", "python"]]
+  ["Желательно: Python и не требуется Java, Go.", ["go", "python"]],
+  ["PHP и Java не используем. Нужен Python.", ["python"]],
+  ["PHP и Java не применяем. Нужен Docker.", ["docker"]]
 ]

@@ -28,7 +28,14 @@ _LOOKALIKES = str.maketrans(
 
 # Scope rules operate on gaps between non-overlapping mentions, never on a truncated line.
 _BOUNDARY = re.compile(r"[!?;()\n•]|\.(?=\s|$)|\b(?:но|однако|зато|а также|а|but|however)\b", re.I)
-_JOIN = re.compile(r"(?:,|,?\s*(?:и|или|and|or|nor|[&+/]))", re.I)
+_JOIN_WORDS = frozenset({"и", "или", "and", "or", "nor", "&", "+", "/"})
+
+
+def _is_join(gap: str) -> bool:
+    if gap == ",":
+        return True
+    rest = gap[1:].lstrip() if gap.startswith(",") else gap
+    return rest.lower() in _JOIN_WORDS
 _HEAD = re.compile(r"\b(?:опыт(?:\s+работы)?(?:\s+с)?|знани[ея]|владени[ея]|experience(?:\s+(?:with|in))?|knowledge(?:\s+of)?)\s*:?$", re.I)
 _POSITIVE = re.compile(r"\b(?:нуж(?:ен|н[аоы])|требу\w*|обязател\w*|желател\w*|стек|знаю|stack|need|must have|required|preferred)\s*:?$", re.I)
 _PREDICATE = (
@@ -37,7 +44,7 @@ _PREDICATE = (
     r"|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used"
 )
 _SUFFIX = re.compile(r"^[ \t—–-]*(?:" + _PREDICATE + r")\b", re.I)
-_PLURAL = re.compile(r"(?:ются|нужны|актуальны|имеют\s+значения)$|^(?:are|not|no longer)", re.I)
+_PLURAL = re.compile(r"(?:ются|нужны|актуальны|используем|применяем|имеют\s+значения)$|^(?:are|not|no longer)", re.I)
 _PREFIX = re.compile(
     r"\b(?:" + _PREDICATE +
     r"|нет\s+(?:опыта|навыков|знани[йя])|без(?=\s+(?:опыта|знани[йя]|навыков)\b|\s+$)|отсутству\w*\s+опыт\w*|переписыва\w*\s+с|отказыва\w*\s+от|уходим\s+с"
@@ -121,8 +128,8 @@ def _scope(text: str, spans: list[tuple[int, int, str]]) -> tuple[set[int], set[
             gap = text[spans[i][1]:spans[i+1][0]].strip().lower()
             # An inline singular predicate followed by one extra comma item
             # resumes the preceding section. A coordinated list stays together.
-            more = i+2 < len(spans) and _JOIN.fullmatch(text[spans[i+1][1]:spans[i+2][0]].strip())
-            if not _JOIN.fullmatch(gap) or (inline and i == first and gap == "," and not more):
+            more = i+2 < len(spans) and _is_join(text[spans[i+1][1]:spans[i+2][0]].strip())
+            if not _is_join(gap) or (inline and i == first and gap == "," and not more):
                 break
             if gap == ",":
                 # A comma following a completed pair begins another list.

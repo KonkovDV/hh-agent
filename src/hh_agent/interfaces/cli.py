@@ -1053,9 +1053,9 @@ def _cmd_agent_card(args: argparse.Namespace) -> int:
             raise ValueError("Expected exactly 32 binary bytes for the Agent Card signing seed")
     payload = {
         "agentCard": build_a2a_agent_card(profile, policy, signing_seed=seed),
-        "verifiableCredentials": redact_public_fields(build_vc_claim_bundle(profile), profile),
+        "verifiableCredentials": build_vc_claim_bundle(profile),
     }
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(json.dumps(redact_public_fields(payload, profile), ensure_ascii=False, indent=2))
     return 0
 
 

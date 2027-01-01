@@ -158,6 +158,9 @@ def verify_site(site_dir: Path) -> list[str]:
         try:
             payload = json.loads(json_path.read_text(encoding="utf-8"))
             if rel_json == "evidence-summary.json":
+                scripts_dir = str(Path(__file__).resolve().parent)
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
                 from check_skill_budget import check_all_skills
 
                 checked = check_all_skills()
