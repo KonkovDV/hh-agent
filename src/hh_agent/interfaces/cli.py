@@ -71,6 +71,11 @@ from hh_agent.application.market_intelligence import (
     compute_salary_quartiles,
 )
 from hh_agent.application.mirror_judge import MirrorHHJudge
+from hh_agent.application.monetization import (
+    build_consultant_client_dossier_html,
+    build_monetization_overview,
+    verify_commercial_entitlement,
+)
 from hh_agent.application.offer_stage import ContractCompanion, SalaryGapAnalyzer, generate_negotiation_draft
 from hh_agent.application.online_quota import ActionableRecourseEngine, verify_tier1_monotonicity
 from hh_agent.application.pipeline import ApplicationPipeline
@@ -3240,6 +3245,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_ov.add_argument("--out", help="Необязательный путь для сохранения JSON-отчёта")
     p_ov.set_defaults(func=_cmd_export_oversight_log)
 
+    p_mon = sub.add_parser(
+        "monetization-plan",
+        help="Каталог 7 каналов Open-Core монетизации, юнит-экономика (симуляция) и ROI консультанта",
+    )
+    p_mon.add_argument("--oss-users", type=int, default=1000)
+    p_mon.add_argument("--consultant-seats", type=int, default=15)
+    p_mon.add_argument("--clients-per-month", type=int, default=12)
+    p_mon.add_argument("--hourly-rate-rub", type=int, default=3500)
+    p_mon.set_defaults(func=_cmd_monetization_plan)
+
+    p_ent = sub.add_parser(
+        "verify-entitlement",
+        help="Автономная проверка подписанной лицензии Ed25519/JCS без сетевых вызовов",
+    )
+    p_ent.add_argument("--file", required=True, help="Путь к JSON-файлу лицензии")
+    p_ent.add_argument("--public-key-hex", required=True, help="Доверенный 32-байтовый публичный ключ Ed25519 (hex)")
+    p_ent.add_argument("--now", help="Необязательное время проверки ISO-8601")
+    p_ent.set_defaults(func=_cmd_verify_entitlement)
+
+    p_dos = sub.add_parser(
+        "consultant-dossier",
+        help="Сгенерировать печатное white-label HTML-досье по вакансии со строгим CSP",
+    )
+    p_dos.add_argument("--profile", required=True, help="Путь к профилю кандидата")
+    p_dos.add_argument("--out", required=True, help="Путь для сохранения HTML-досье")
+    p_dos.add_argument("--vacancy-file", help="JSON-файл одной вакансии")
+    p_dos.add_argument("--vacancy-id", help="ID вакансии в SQLite-базе")
+    p_dos.add_argument("--db", default=DEFAULT_DEMO_DB_PATH, help="Путь к SQLite-базе")
+    p_dos.add_argument("--brand", default="hh-agent Career Advisory", help="Название бренда консультанта")
+    p_dos.add_argument("--note", default="", help="Краткий комментарий консультанта")
+    p_dos.add_argument("--no-letter", action="store_true", help="Не включать черновик сопроводительного письма")
+    p_dos.set_defaults(func=_cmd_consultant_dossier)
+
     return parser
 
 
@@ -3338,6 +3376,60 @@ def _cmd_export_oversight_log(args: argparse.Namespace) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
+    return 0
+
+
+def _cmd_monetization_plan(args: argparse.Namespace) -> int:
+    payload = build_monetization_overview(
+        monthly_active_oss_users=args.oss_users,
+        consultant_seats=args.consultant_seats,
+        clients_per_month=args.clients_per_month,
+        consultant_hourly_rate_rub=args.hourly_rate_rub,
+    )
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_verify_entitlement(args: argparse.Namespace) -> int:
+    ent_path = Path(args.file)
+    if not ent_path.is_file():
+        raise ConfigValidationError(f"Файл лицензии не найден: {ent_path}")
+    raw_bytes = ent_path.read_bytes()
+    if not raw_bytes or len(raw_bytes) > 65_536 or b"\x00" in raw_bytes:
+        raise ValueError("Файл лицензии пуст, содержит NUL-байты или превышает 64 КиБ")
+    token = json.loads(raw_bytes.decode("utf-8"))
+    ref_now = parse_iso_dt(args.now) if args.now else None
+    result = verify_commercial_entitlement(
+        token,
+        trusted_public_keys_hex=(args.public_key_hex,),
+        now=ref_now,
+    )
+    print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    return 0 if result.valid else 2
+
+
+def _cmd_consultant_dossier(args: argparse.Namespace) -> int:
+    profile = load_candidate_profile(args.profile)
+    vacancy = None
+    if args.vacancy_file:
+        vacancy = vacancy_from_dict(load_json(args.vacancy_file))
+    elif args.vacancy_id and args.db:
+        with SQLiteStateRepository(args.db) as repo:
+            vacancy = repo.get_vacancy(args.vacancy_id)
+    if vacancy is None:
+        raise ConfigValidationError("Укажите --vacancy-file или существующий --vacancy-id в --db")
+    html_text, meta = build_consultant_client_dossier_html(
+        vacancy,
+        profile,
+        brand_name=args.brand,
+        consultant_note=args.note,
+        include_cover_letter_draft=not bool(args.no_letter),
+    )
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html_text, encoding="utf-8")
+    meta["out"] = str(out_path)
+    print(json.dumps(meta, ensure_ascii=False, indent=2))
     return 0
 
 

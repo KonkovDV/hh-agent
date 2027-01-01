@@ -48,6 +48,7 @@ from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin  # noqa: E4
 from hh_agent.application.interview_prep import InterviewPrepEngine  # noqa: E402
 from hh_agent.application.market_intelligence import compute_sector_arbitrage  # noqa: E402
 from hh_agent.application.mirror_judge import MirrorHHJudge  # noqa: E402
+from hh_agent.application.monetization import build_monetization_overview  # noqa: E402
 from hh_agent.application.pipeline import ApplicationPipeline  # noqa: E402
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine, StrategySimulator  # noqa: E402
 from hh_agent.application.radar_tools import KanbanTrackerEngine  # noqa: E402
@@ -368,6 +369,8 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
         "modelProvenanceDemo": classify_model_provenance(None, "local_heuristic"),
     }
     _write_json(demo_dir / "readiness-2027.json", readiness_2027)
+    monetization_plan = build_monetization_overview()
+    _write_json(demo_dir / "monetization-plan.json", monetization_plan)
 
     # 4. Zero-PII A2A Agent Card + W3C VC 2.0 + Personal Career OS / Cloud Agents / Nash ZOPA
     policy = ApplicationPolicy()
@@ -489,6 +492,12 @@ def _render_site(out_dir: Path) -> dict[str, Any]:
             "mrot_2027_gross_rub": mrot_2027_rub,
             "api_pivot_date": "2027-02-08",
             "oversight_events": oversight_log["summary"]["oversight_events_count"],
+        },
+        "monetization": {
+            "channels_count": monetization_plan["channels_count"],
+            "oss_core_always_free": monetization_plan["oss_core_always_free"],
+            "offline_ed25519_entitlements": monetization_plan["offline_ed25519_entitlements"],
+            "data_origin": monetization_plan["data_origin"],
         },
         "hh_twin": {
             "osint_fintech_fresh": {

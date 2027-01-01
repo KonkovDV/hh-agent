@@ -966,5 +966,13 @@
   "readiness_2027_doc_label": {
     "ru": "Готовность к 2027 году и контроль",
     "en": "2027 readiness & oversight guide (RU)"
+  },
+  "file13": {
+    "ru": "Модель Open-Core (7 каналов и ROI, симуляция)",
+    "en": "Open-Core model (7 channels & ROI, simulation)"
+  },
+  "monetization_doc_label": {
+    "ru": "OSINT Product Radar и Open-Core монетизация",
+    "en": "Product Radar OSINT & Open-Core monetization (RU)"
   }
 }

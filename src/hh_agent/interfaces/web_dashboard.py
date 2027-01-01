@@ -58,6 +58,11 @@ from hh_agent.application.market_intelligence import (
     compute_sector_arbitrage,
 )
 from hh_agent.application.mirror_judge import MirrorHHJudge
+from hh_agent.application.monetization import (
+    DOSSIER_CSP,
+    build_consultant_client_dossier_html,
+    build_monetization_overview,
+)
 from hh_agent.application.nlp_guard import extract_positive_tech_terms
 from hh_agent.application.offer_stage import ContractCompanion, SalaryGapAnalyzer, generate_negotiation_draft
 from hh_agent.application.online_quota import ActionableRecourseEngine
@@ -1496,6 +1501,29 @@ _DASHBOARD_JS: Final = """(() => {
 
   bindClick("btn-export-oversight", () => openProtectedBlob("/api/export/oversight-log", "hh_agent_oversight_log.json", true));
   bindClick("btn-wizard-oversight", () => openProtectedBlob("/api/export/oversight-log", "hh_agent_oversight_log.json", true));
+  bindClick("btn-load-monetization", async () => {
+    const out = document.getElementById("monetization-out");
+    try {
+      const data = await apiGet("/api/monetization/overview");
+      if (out) out.textContent = JSON.stringify(data, null, 2);
+      setStatus("Open-Core: " + data.channels_count + " каналов, ядро MIT бесплатно (симуляция).", "ok");
+    } catch (e) {
+      if (out) out.textContent = "Ошибка: " + e.message;
+      setStatus("Ошибка загрузки модели монетизации: " + e.message, "err");
+    }
+  });
+  bindClick("btn-download-dossier", () => {
+    const vidEl = document.getElementById("dossier-vid");
+    const brandEl = document.getElementById("dossier-brand");
+    const vid = vidEl ? vidEl.value.trim() : "";
+    if (!vid) {
+      setStatus("Введите vacancy_id для выгрузки white-label досье.", "warn");
+      return;
+    }
+    const brand = brandEl ? brandEl.value.trim() : "";
+    const qs = brand ? "?brand=" + encodeURIComponent(brand) : "";
+    openProtectedBlob("/api/consultant-dossier/" + encodeURIComponent(vid) + qs, "dossier_" + vid + ".html", true);
+  });
   bindClick("btn-readiness-2027", async () => {
     const out = document.getElementById("readiness-2027-out");
     try {
@@ -1784,6 +1812,15 @@ def _render_dashboard_html(csrf_token: str, *, mcp_enabled: bool, automatic_subm
         '<textarea id="pp-text" placeholder="Вставьте черновик письма или опыта с контактами..."></textarea>'
         '<div class="row"><button type="button" class="primary" id="btn-prompt-preview">Показать результат</button></div>'
         '<pre id="pp-out"></pre></div>'
+        '<div class="card mb"><h3>Open-Core монетизация и досье консультанта</h3>'
+        '<p class="note">Локальное ядро MIT всегда бесплатно. Расчёт ниже — модельная симуляция, а досье собирается локально со строгим CSP без внешних скриптов.</p>'
+        '<div class="row"><button type="button" id="btn-load-monetization">Показать 7 каналов и ROI</button></div>'
+        '<label for="dossier-vid">vacancy_id для white-label HTML-досье</label>'
+        '<input id="dossier-vid" placeholder="например, v_demo_1">'
+        '<label for="dossier-brand">Название бренда консультанта (опционально)</label>'
+        '<input id="dossier-brand" placeholder="hh-agent Career Advisory">'
+        '<div class="row"><button type="button" class="primary" id="btn-download-dossier">Скачать досье (.html)</button></div>'
+        '<pre id="monetization-out"></pre></div>'
         '<div id="profile-view" class="grid"></div></section>'
         '</main><script src="/app.js"></script></body></html>'
     )
@@ -2733,6 +2770,46 @@ def _make_handler(
                     {
                         "Cache-Control": "no-store",
                         "Content-Disposition": 'attachment; filename="hh_agent_oversight_log.json"',
+                    },
+                )
+                return
+            if path == "/api/monetization/overview":
+                if not self._check_origin() or not self._check_auth():
+                    return
+                self._send_json(200, build_monetization_overview(), {"Cache-Control": "no-store"})
+                return
+            if path.startswith("/api/consultant-dossier/"):
+                if not self._check_origin() or not self._check_auth():
+                    return
+                vid = unquote(path[len("/api/consultant-dossier/") :]).strip()
+                if not vid:
+                    self._send_json(400, {"error": "vacancy_id is required"})
+                    return
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=False)
+                brand = str((params.get("brand") or ["hh-agent Career Advisory"])[0]).strip()[:80]
+                note = str((params.get("note") or [""])[0]).strip()[:400]
+                preview = (params.get("preview") or ["0"])[0] == "1"
+                with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
+                    vac = repo.get_vacancy(vid)
+                    prof_snap = runtime.profile
+                if vac is None:
+                    self._send_json(404, {"error": f"Vacancy not found: {vid}"})
+                    return
+                doc_html, _meta = build_consultant_client_dossier_html(
+                    vac,
+                    prof_snap,
+                    brand_name=brand or "hh-agent Career Advisory",
+                    consultant_note=note,
+                )
+                disp = "inline" if preview else f'attachment; filename="dossier_{safe_slug(vid, "id")}.html"'
+                self._send_bytes(
+                    200,
+                    doc_html.encode("utf-8"),
+                    "text/html; charset=utf-8",
+                    {
+                        "Content-Security-Policy": DOSSIER_CSP,
+                        "Content-Disposition": disp,
+                        "Cache-Control": "no-store",
                     },
                 )
                 return

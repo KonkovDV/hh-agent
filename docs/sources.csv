@@ -90,3 +90,12 @@ id,publisher,title,url,accessed
 89,EUR-Lex,Directive (EU) 2023/970 — Pay Transparency,https://eur-lex.europa.eu/eli/dir/2023/970/oj,2026-12-31
 90,EUR-Lex,Regulation (EU) 2024/1689 — EU AI Act (Art. 14 Human Oversight),https://eur-lex.europa.eu/eli/reg/2024/1689/oj,2026-12-31
 91,КонсультантПлюс,Справочная информация: величина МРОТ в Российской Федерации,https://www.consultant.ru/document/cons_doc_LAW_125107/,2026-12-31
+92,Product Radar,Hirify — AI-агрегатор удалённых и международных IT-вакансий,https://productradar.ru/,2027-01-01
+93,Product Radar,Hirehi — агрегатор IT-вакансий СНГ с зарплатной аналитикой,https://productradar.ru/,2027-01-01
+94,Product Radar,Dream offer finder bot — Telegram-бот поиска IT-вакансий,https://productradar.ru/,2027-01-01
+95,Product Radar,К Собесу! — адаптация и проверка резюме под ATS,https://productradar.ru/,2027-01-01
+96,Product Radar,Резюмеха — клиентский конструктор резюме с локальной обработкой,https://productradar.ru/,2027-01-01
+97,Product Radar,RIWO — агрегатор проектной работы и подработок для IT,https://productradar.ru/,2027-01-01
+98,GitHub,santifer/career-ops — локальный CLI/MCP карьерный ассистент (MIT),https://github.com/santifer/career-ops,2027-01-01
+99,GitHub,srbhr/Resume-Matcher — локальный ATS-разбор резюме и вакансий,https://github.com/srbhr/Resume-Matcher,2027-01-01
+100,GitHub,amruthpillai/reactive-resume — открытый конструктор резюме без paywall,https://github.com/amruthpillai/reactive-resume,2027-01-01

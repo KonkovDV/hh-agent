@@ -101,3 +101,7 @@ last_updated: "2026-12-26"
 | **Безопасник / ИБ** | Контроль цепочки поставок, защита Web UI/MCP, изоляция нотариуса `OFF == ON` и проверка писем через MCP. | SLSA Provenance v1 + Immutable Releases + `protect-main`/`protect-release-tags`, HTTP `401`/CSRF/CSP, **`35/35`** граничных мутаций и проверка `drafts` в MCP `verify_with_notary` (`C-233`). |
 | **Технарь** | Узкое место сборки `get_state()` при большом журнале `state_events` и рассинхрон схемы `salary.amount`. | C-ускоренный RFC 8785 JCS + однопроходный `verify_audit_and_merkle()` (`500,9 → 138,2 мс` на `2 000` карточках, `C-228`), поддержка `salary.amount` в `vacancy_from_dict` (`C-232`), `0` runtime-зависимостей. |
 | **HH-спец** | Подготовка к пивоту API `hh.ru` `2027-02-08` (осталось 38 дней на `2027-01-01`), точность разбора агентных вакансий и компенсаций. | Оффлайн-каналы (`VacancyInbox` `.json`/`.csv`/`.html`, Web `POST /api/ingest/career-feed`, `try.html`), извлечение `mcp`/`rag`/`a2a`/`llm-agents`/`orchestration` с NegEx (`C-231`), отделение оклада (`280 000 ₽` net) от премии и ДМС. |
+
+### 7. Дополнение по Open-Core монетизации (`v1.21.0`, `2027-01-01`)
+
+Подробный OSINT GitHub-конкурентов, победителей Product Radar и разбор 5 рисков монетизации (churn подписок, запрет paywall на MIT-ядро, честность модельных симуляций, XSS/ПДн в white-label досье и защита офлайн-лицензий Ed25519/JCS) зафиксированы в [главе 28](28_COMPETITOR_OSINT_PRODUCT_RADAR_AND_MONETIZATION_2027.md) и покрыты граничными мутациями `#36`–`#38` (`38/38`).

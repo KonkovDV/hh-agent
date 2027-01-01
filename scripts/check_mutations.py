@@ -124,6 +124,18 @@ CASES = (
      '_SUBMITTED_STATES = ("SUBMITTED", "VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED")',
      '_SUBMITTED_STATES = ("SUBMITTED", "VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED", "WITHDRAWN")',
      "test_funnel_diagnostics_excludes_withdrawn_from_submitted_count"),
+    ("application/monetization.py",
+     "if ref >= expires_dt:",
+     "if ref > expires_dt:",
+     "test_commercial_entitlement_fails_closed_on_tamper_and_expiry"),
+    ("application/monetization.py",
+     'if payload.get("ossCoreAlwaysFree") is not True:',
+     "if False:",
+     "test_commercial_entitlement_preserves_oss_core_always_free"),
+    ("application/monetization.py",
+     "return html.escape(text, quote=True)",
+     "return text",
+     "test_consultant_dossier_escapes_html_and_forbids_scripts"),
 )
 
 
