@@ -58,20 +58,44 @@ _NEG_SUFFIX_PLURAL_RE = re.compile(
     re.IGNORECASE,
 )
 _AFTER_TERM = re.compile(
-    r"\b(?:не[ \t]+(?:требуется|требуются|потребуется|потребуются|нужен|нужна|нужно|нужны|"
+    r"\b(?:не[ \t]{1,3}(?:требуется|требуются|потребуется|потребуются|нужен|нужна|нужно|нужны|"
     r"используется|используются|применяется|применяются|используем|использую|применяем|применяю|"
     r"знаю|использовал[аи]?|применял[аи]?|владею|изучал[аи]?|работал[аи]?)"
-    r"|(?:is[ \t]+|isn't[ \t]+|are[ \t]+|aren't[ \t]+)?not[ \t]+(?:required|needed|used|necessary)"
-    r"|no[ \t]+longer[ \t]+used)\b",
+    r"|(?:is[ \t]{1,3}|isn't[ \t]{1,3}|are[ \t]{1,3}|aren't[ \t]{1,3})?not[ \t]{1,3}(?:required|needed|used|necessary)"
+    r"|no[ \t]{1,3}longer[ \t]{1,3}used)\b",
     re.IGNORECASE,
 )
-_LIST_JOIN = re.compile(r"(?:[ \t]*,[ \t]*(?:(?:и|или|and|or)[ \t]+)?|[ \t]+(?:и|или|and|or)[ \t]+)", re.IGNORECASE)
-_SUFFIX_GAP = re.compile(r"[ \t]*(?:[-—–:][ \t]*)?")
 _POSITIVE_PREFIX = re.compile(
     r"\b(?:нуж(?:ен|на|ны|но)|требу(?:ется|ются)|обязател(?:ен|ьн\w*)|желател\w*|"
-    r"required|must have|need|preferred)\b[ \t:—-]*$",
+    r"required|must have|need|preferred)\b[ \t:—-]{0,4}$",
     re.IGNORECASE,
 )
+_JOIN_CONJUNCTIONS = frozenset({"и", "или", "and", "or"})
+
+
+def _skip_suffix_gap(text: str, pos: int) -> int:
+    """Линейно пропускает горизонтальные пробелы и одиночный разделитель `-—–:` без backtracking."""
+    n = len(text)
+    while pos < n and text[pos] in " \t":
+        pos += 1
+    if pos < n and text[pos] in "-—–:":
+        pos += 1
+        while pos < n and text[pos] in " \t":
+            pos += 1
+    return pos
+
+
+def _is_list_join(text: str, start: int, end: int) -> bool:
+    """Линейная проверка связки списка навыков (`,`, `, и`, `и`, `или`, `and`, `or`) без regex ReDoS."""
+    if start >= end:
+        return False
+    seg = text[start:end].strip(" \t").lower()
+    if seg == ",":
+        return True
+    if seg.startswith(","):
+        rest = seg[1:].strip(" \t")
+        return not rest or rest in _JOIN_CONJUNCTIONS
+    return seg in _JOIN_CONJUNCTIONS
 _NEG_SUFFIX_DIRECT_ACTIVE_RE = re.compile(
     r"^[\s—–-]*не\s+(?:используем|использую|применяем|применяю)(?![\w-])",
     re.IGNORECASE,
@@ -182,7 +206,7 @@ def negated_lists(
             continue
         if _POSITIVE_PREFIX.search(text[max(0, start - 64) : start]) or (
             previous in positive
-            and _LIST_JOIN.fullmatch(text, previous, start)
+            and _is_list_join(text, previous, start)
             and text.find(",", previous, start) < 0
         ):
             positive.add(end)
@@ -194,11 +218,11 @@ def negated_lists(
     plural = False
     for start in sorted(spans, reverse=True):
         end = spans[start]
-        gap = _SUFFIX_GAP.match(text, end)
-        marker = _AFTER_TERM.match(text, gap.end()) if gap else None
+        gap_end = _skip_suffix_gap(text, end)
+        marker = _AFTER_TERM.match(text, gap_end)
         if marker:
             plural = marker[0].lower().endswith(("требуются", "потребуются", "нужны", "используются", "применяются", "required", "needed"))
-        elif following >= end and _LIST_JOIN.fullmatch(text, end, following):
+        elif following >= end and _is_list_join(text, end, following):
             comma = text.find(",", end, following)
             if not plural or (comma != -1 and end in positive):
                 following = -1
