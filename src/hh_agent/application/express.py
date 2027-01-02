@@ -22,6 +22,7 @@ from hh_agent.domain.salary_tax import normalize_salary_to_rub
 from .cover_letter import AntiSlopLinter, CoverLetterGenerator
 from .draft_review import draft_rejection_reason
 from .employer_osint import detect_ai_inflated_vacancy
+from .evidence_weighted import compute_weighted_skill_coverage
 from .fact_coach import audit_fact_ledger_star_car
 from .filters import Tier0Filter
 from .hh_engine_twin import HH8ReaderDigitalTwin
@@ -211,6 +212,7 @@ def analyze_vacancy_express(
                 "ai_inflated_jd": ai_jd,
             },
             "keyword_gap_diff": gap_diff,
+            "weighted_skill_coverage": dataclasses.asdict(compute_weighted_skill_coverage(vacancy, profile)),
             "fact_coach": {
                 "total_facts": coach["total_facts"],
                 "strong_car_count": coach["strong_car_count"],
