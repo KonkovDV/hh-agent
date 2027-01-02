@@ -79,3 +79,16 @@ python scripts/mutation_score.py --json
 
 Кроме того, DDL-схема SQLite вынесена в `infrastructure/storage_schema.py` (уменьшение
 `storage_sqlite.py`), а покрытие ветвей контролируется в PR-гейте (`--cov-branch`).
+
+## Полная автоматизация проверок
+
+Единая команда для end-to-end аудита локального контура:
+
+```bash
+python scripts/check_all.py --json
+```
+
+Она последовательно запускает `try.js`-паритет, `lint_claims`, проверку ссылок, офлайн-контур,
+API-pivot, skill budget, полный `check_cycle`, `check_runtime`, `check_codex`, benchmark,
+auto-mutation score и полный `agent_gate --tier pr`; для проверок окружения без запущенной
+панели доступен флаг `--skip-live`.
