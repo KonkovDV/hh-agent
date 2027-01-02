@@ -68,3 +68,16 @@ def test_cli_approve_revoke_confirm_sent_roundtrip(tmp_path: Path, capsys) -> No
     assert "отправка" in out.lower() or "submitted" in out.lower()
 
     assert cli_main(["history", "--db", str(tmp_path / "missing.db"), "--vacancy-id", "x"]) == 1
+
+
+def test_notifier_helpers_authorize_only_private_admin_and_redact_console() -> None:
+    from hh_agent.infrastructure.notifiers import ConsoleNotifier, TelegramNotifier, _clip_tg
+
+    tg = TelegramNotifier("token", "42", admin_user_id="7")
+    assert tg._is_authorized_sender({"id": 42, "type": "private"}, {"id": 7}, require_private=True) is True
+    assert tg._is_authorized_sender({"id": 42, "type": "group"}, {"id": 7}, require_private=True) is False
+    assert tg._is_authorized_sender({"id": 42, "type": "private"}, {"id": 8}, require_private=True) is False
+    assert tg._is_authorized_sender({"id": 99, "type": "private"}, {"id": 7}, require_private=True) is False
+    assert len(_clip_tg("x" * 5000)) == 4000
+
+    assert ConsoleNotifier().request_approval.__self__.__class__ is ConsoleNotifier

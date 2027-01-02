@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hh_agent.application.bandit import ThompsonSamplingRouter
 from hh_agent.application.calibration import SplitConformalClassifier
 from hh_agent.application.cover_letter import AntiSlopLinter, CoverLetterGenerator
 from hh_agent.application.filters import Tier0Filter
@@ -22,6 +23,7 @@ from hh_agent.domain.models import (
     ApplicationPolicy,
     ApplicationRecord,
     ApplicationState,
+    BanditArmStats,
     ExecutionMode,
     SalaryRange,
     Vacancy,
@@ -263,3 +265,16 @@ def test_mcp_http_session_idle_ttl_expires_and_cap_returns_429() -> None:
     )
     assert cap_status == 429
     assert cap_payload is not None and "Too many active MCP sessions" in cap_payload["error"]["message"]
+
+
+def test_conformal_unfitted_classifier_abstains_without_raising() -> None:
+    cf = SplitConformalClassifier()
+    assert cf.is_fitted is False
+    assert cf.predict_set(0.5) == {0, 1}
+    assert cf.should_abstain(0.5) is True
+
+
+def test_bandit_zero_delta_outcome_does_not_increment_pulls() -> None:
+    arm = BanditArmStats("arm", "resume", "style", 1.0, 1.0, 0.5, 0)
+    updated = ThompsonSamplingRouter.update_arm(arm, ApplicationState.DISCOVERED)
+    assert updated.pulls == 0
