@@ -149,6 +149,8 @@ def select_fast_tests(changed_files: list[str], root: Path = ROOT) -> list[str]:
             for cand in sorted((root / "tests").glob("test_*.py")):
                 if stem in cand.stem:
                     tests.add(cand.relative_to(root).as_posix())
+            if rel.startswith("src/hh_agent/interfaces/cli_cmd/"):
+                tests.update({"tests/test_local_workflow.py", "tests/test_cli_modularization.py"})
         elif rel == "tests/negation_parity_cases.json":
             tests.add("tests/test_negated_skill_lists.py")
         elif rel.startswith(("site/", "scripts/build_site.py", "scripts/verify_site.py", "scripts/lint_claims.py", "scripts/check_markdown_links.py")):
