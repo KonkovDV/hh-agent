@@ -260,3 +260,21 @@ def test_skill_guard_checks_unlinked_references(tmp_path):
         (refs / "hidden.md").write_text(text, encoding="utf-8")
         assert not budget.check_skill_file(path)["ok"]
     assert not budget._LINK_RE.search("[" * 30000 + "x")
+
+
+def test_lint_claims_test_references_missing_file_and_function_are_detected(tmp_path, monkeypatch) -> None:
+    lint = _load_script("lint_claims")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_present.py").write_text("def test_exists():\n    assert True\n", encoding="utf-8")
+    registry = tmp_path / "CLAIMS_REGISTRY.md"
+    registry.write_text(
+        "| **C-01** | ok | [x](x) | `tests/test_present.py::test_exists` |\n"
+        "| **C-02** | missing file | [x](x) | `tests/test_missing.py` |\n"
+        "| **C-03** | missing fn | [x](x) | `tests/test_present.py::test_absent` |\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lint, "ROOT", tmp_path)
+    errors = lint.check_claims_test_references()
+    assert any("C-02" in e and "отсутствует файл" in e for e in errors)
+    assert any("C-03" in e and "отсутствует тест" in e for e in errors)
+    assert not any("C-01" in e for e in errors)

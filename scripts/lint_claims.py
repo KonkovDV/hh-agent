@@ -274,6 +274,31 @@ def check_evidence_tag_sync(evidence_path: Path, tag: str | None = None) -> list
     return errors
 
 
+
+def check_claims_test_references() -> list[str]:
+    """Каждая ссылка CLAIMS_REGISTRY.md на tests/scripts/src должна существовать (и функция в тесте)."""
+    registry = ROOT / "CLAIMS_REGISTRY.md"
+    if not registry.is_file():
+        return ["CLAIMS_REGISTRY.md не найден"]
+    errors: list[str] = []
+    checked = 0
+    for line_no, line in enumerate(registry.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.startswith("| **C-"):
+            continue
+        claim_id = line.split("|", 2)[1].strip().strip("*")
+        for match in re.finditer(r"`((?:tests|scripts|src)/[^`\n]+?\.py)(?:::([A-Za-z_][A-Za-z0-9_]*))?`", line):
+            rel_path, func_name = match.group(1), match.group(2)
+            target = ROOT / rel_path
+            checked += 1
+            if not target.is_file():
+                errors.append(f"CLAIMS_REGISTRY.md:{line_no} {claim_id}: отсутствует файл {rel_path}")
+                continue
+            if func_name and f"def {func_name}" not in target.read_text(encoding="utf-8"):
+                errors.append(f"CLAIMS_REGISTRY.md:{line_no} {claim_id}: отсутствует тест {func_name} в {rel_path}")
+    if checked == 0:
+        return ["CLAIMS_REGISTRY.md: не найдено проверяемых ссылок на tests/scripts/src"]
+    return errors
+
 def check_mutation_counts() -> list[str]:
     """Сверяем текущие сводки. Исторические результаты в журнале относятся к своим тегам."""
     count = int(
@@ -394,7 +419,8 @@ def main(argv: list[str] | None = None) -> int:
     mcp_hits = check_mcp_tool_count_sync()
     holdout_hits = check_holdout_sha_sync()
     api_pivot_hits = check_api_pivot_claims()
-    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits, *mcp_hits, *holdout_hits, *api_pivot_hits]
+    ref_hits = check_claims_test_references()
+    errors = [*claim_hits, *ver_hits, *skip_hits, *range_hits, *mcp_hits, *holdout_hits, *api_pivot_hits, *ref_hits]
     if errors:
         sys.stderr.write("Ошибки lint_claims:\n" + "\n".join(f"- {e}" for e in errors) + "\n")
         return 1
