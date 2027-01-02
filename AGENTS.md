@@ -16,7 +16,10 @@
 ```bash
 python scripts/agent_gate.py --tier fast --json      # 2–5 с: diff ruff/mypy/pytest/мутации
 python scripts/agent_gate.py --tier pr --json        # 1 раз перед PR: полный параллельный QA + _site
-python scripts/gen_repo_map.py --out outputs/repo_map.txt  # карта символов до чтения кода
+python scripts/gen_repo_map.py --ranges --query <sym>  # карта символов до чтения кода
+python scripts/code_slice.py --outline <path>          # AST-скелет / --symbol / --refs / --diff-symbols
+python scripts/log_distill.py --profile auto --json    # сжатие логов pytest/CI/build/Docker + редакция секретов
+python scripts/check_skill_budget.py --context-audit     # бюджет токенов AGENTS/SKILL/MCP/repo_map
 python scripts/check_mutations.py --workers auto --json    # 47/47 параллельных мутаций
 python scripts/check_runtime.py --require-backup     # единая проверка живого Docker/MCP/бэкапа
 # Ручной запасной прогон: ruff, mypy --strict, pytest --cov>=82, lint_claims, check_markdown_links, check_offline, build_site/verify_site
