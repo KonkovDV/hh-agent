@@ -52,8 +52,8 @@ class SplitConformalClassifier:
             p = min(1.0, max(0.0, float(s)))
             nonconf.append(1.0 - p if int(y) == 1 else p)
         nonconf.sort()
-        rank_idx = min(n - 1, max(0, math.ceil((n + 1) * (1.0 - alpha)) - 1))
-        self._q_hat = nonconf[rank_idx]
+        rank = math.ceil((n + 1) * (1.0 - alpha))
+        self._q_hat = float("inf") if rank > n else nonconf[max(0, rank - 1)]
         self._alpha = alpha
         return {
             "alpha": round(alpha, 4),

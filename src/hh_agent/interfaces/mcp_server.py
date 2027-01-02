@@ -1259,12 +1259,15 @@ class MCPToolRegistry:
 
     def _tool_verify_with_notary(self, args: dict[str, Any]) -> dict[str, Any]:
         vacs = [vacancy_from_dict(v) for v in args.get("vacancies", [])]
+        vac_by_id = {v.vacancy_id: v for v in vacs}
+        raw_drafts = list(args.get("drafts") or ())
+        profile = self._require_profile() if raw_drafts else None
         drafts: list[ApplicationDraft] = []
-        for item in args.get("drafts") or []:
+        for item in raw_drafts:
             cover_letter = str(item.get("cover_letter", ""))
             lint_raw = item.get("lint_result") if isinstance(item.get("lint_result"), dict) else {}
             lint_obj = LintResult(
-                passed=bool(lint_raw.get("passed", item.get("lint_passed", True))),
+                passed=False if "passed" not in lint_raw else bool(lint_raw.get("passed")),
                 issues=[str(x) for x in (lint_raw.get("issues") or ())],
                 ai_slop_hits=[str(x) for x in (lint_raw.get("ai_slop_hits") or ())],
                 jd_overlap_ratio=float(lint_raw.get("jd_overlap_ratio", 0.0)),
@@ -1281,23 +1284,25 @@ class MCPToolRegistry:
                 )
                 for raw_ev in (item.get("evidence") or ())
             )
-            drafts.append(
-                ApplicationDraft(
-                    vacancy_id=str(item.get("vacancy_id", "")),
-                    resume_id=str(item.get("resume_id", "")),
-                    cover_letter=cover_letter,
-                    lint_result=lint_obj,
-                    cited_fact_ids=[str(fid) for fid in (item.get("cited_fact_ids") or ())],
-                    proactive_chat_qa=[],
-                    evidence=ev_list,
-                    letter_style=str(item.get("letter_style", "direct_tech_bullets")),
-                )
+            draft = ApplicationDraft(
+                vacancy_id=str(item.get("vacancy_id", "")),
+                resume_id=str(item.get("resume_id", "")),
+                cover_letter=cover_letter,
+                lint_result=lint_obj,
+                cited_fact_ids=[str(fid) for fid in (item.get("cited_fact_ids") or ())],
+                proactive_chat_qa=[],
+                evidence=ev_list,
+                letter_style=str(item.get("letter_style", "direct_tech_bullets")),
             )
+            target_vacancy = vac_by_id.get(draft.vacancy_id)
+            if profile is not None and target_vacancy is not None:
+                draft.lint_result = self._linter.lint(cover_letter, target_vacancy, profile)
+            drafts.append(draft)
         report = verify_application_package(
             vacs,
             self.policy,
             drafts=drafts,
-            profile=self.profile if drafts else None,
+            profile=profile,
         )
         return {
             "outcome": report.outcome.value,

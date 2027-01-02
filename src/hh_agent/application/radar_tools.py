@@ -28,7 +28,7 @@ from hh_agent.domain.models import (
     parse_iso_dt,
     utc_now,
 )
-from hh_agent.domain.salary_tax import mrot_info_for_date
+from hh_agent.domain.salary_tax import as_gross, mrot_info_for_date
 
 from .employer_osint import detect_ai_inflated_vacancy, detect_tk_rf_risk_signals
 from .nlp_guard import extract_positive_tech_terms
@@ -707,8 +707,9 @@ class VacancyRedFlagDetector:
                     )
                 )
             if vacancy.salary.currency.upper() in {"RUR", "RUB"}:
-                s_lo = vacancy.salary.from_amount
-                s_hi = vacancy.salary.to_amount
+                basis = "gross" if vacancy.salary.gross else "net"
+                s_lo = as_gross(vacancy.salary.from_amount, basis) if vacancy.salary.from_amount is not None else None
+                s_hi = as_gross(vacancy.salary.to_amount, basis) if vacancy.salary.to_amount is not None else None
                 mrot_rub, mrot_year = mrot_info_for_date(as_of if as_of is not None else vacancy.published_at)
                 if (s_lo is not None and 0 < s_lo < mrot_rub) or (s_hi is not None and 0 < s_hi < mrot_rub):
                     raw_score += 0.35

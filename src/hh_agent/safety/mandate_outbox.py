@@ -26,10 +26,11 @@ _MAX_ENVELOPE_TTL_HOURS = 168
 
 
 def compute_profile_ledger_sha256(profile: CandidateProfile) -> str:
-    """Канонический JCS SHA-256 отпечаток Master Fact Ledger и слотов профиля.
+    """Канонический JCS SHA-256 отпечаток Master Fact Ledger и значимых полей слотов профиля.
 
-    Любая правка фактов опыта, личной роли, уровня верификации или слотов меняет хэш
-    и автоматически отзывает ранее выданный `PolicyEnvelopeMandate`.
+    Любая правка фактов опыта, личной роли, уровня верификации или значимых полей слота
+    (роль, видимость, формат работы, желаемая зарплата) меняет хэш и автоматически отзывает
+    ранее выданный `PolicyEnvelopeMandate`. Техническое `updated_at` не входит в отпечаток.
     """
     payload = {
         "candidate_id": profile.candidate_id,
@@ -38,7 +39,11 @@ def compute_profile_ledger_sha256(profile: CandidateProfile) -> str:
         "slots": [
             {
                 "resume_id": s.resume_id,
+                "title": s.title,
                 "professional_role": s.professional_role,
+                "visible_to_all": s.visible_to_all,
+                "work_format": s.work_format,
+                "desired_salary_rub": s.desired_salary_rub,
                 "experience_variant_ids": list(s.experience_variant_ids),
                 "key_skills": sorted(s.key_skills),
             }

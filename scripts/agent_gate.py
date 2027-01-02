@@ -327,7 +327,7 @@ def build_checks(
         GateCheck("mypy", (py, "-m", "mypy", "--strict", "src/hh_agent"), timeout_s=180),
         GateCheck(
             "pytest",
-            (py, "-m", "pytest", "-q", "--tb=short", *pytest_cache_args, *basetemp_args, "--cov=hh_agent", "--cov-fail-under=82"),
+            (py, "-m", "pytest", "-q", "--tb=short", *pytest_cache_args, *basetemp_args, "--cov=hh_agent", "--cov-branch", "--cov-fail-under=82"),
             timeout_s=300,
         ),
         GateCheck(

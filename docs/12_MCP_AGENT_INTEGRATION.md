@@ -12,6 +12,8 @@ last_updated: "2027-01-01"
 
 Документ описывает подключение любых внешних MCP-совместимых хостов и агентов (`Claude Desktop`, `Cursor`, `VS Code Copilot`, `Antigravity`, `Codex`, `Gemini CLI`, `LangGraph`/`CrewAI`, собственные Python/TS-клиенты) к `hh-agent` через протокол **Model Context Protocol** (`2025-11-25`, обратная совместимость с `2025-06-18`, `2025-03-26`, `2024-11-05`) на чистом Python 3.12+ stdlib.
 
+> **Сессии Streamable HTTP:** `Mcp-Session-Id` действует как корреляционный идентификатор, а не как аутентификация. В `hh-agent` сессии истекают после простоя (`_DEFAULT_SESSION_IDLE_TIMEOUT_S = 1800` c) и ограничены 256 активными; при истечении сервер отвечает `404`, клиент должен выполнить `initialize` заново. `DELETE /mcp` закрывает сессию.
+
 ## 1. Архитектура и транспорты
 
 ```mermaid
