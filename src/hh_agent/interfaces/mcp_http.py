@@ -32,6 +32,7 @@ from .mcp_server import (
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = MAX_MESSAGE_BYTES
+_MAX_SESSIONS: Final = 256
 
 
 class AgentHTTPHandler(BaseHTTPRequestHandler):
@@ -115,6 +116,16 @@ def handle_mcp_http_post(
     if resp is None:
         return 202, None, extra_headers
     if parsed.get("method") == "initialize" and "result" in resp:
+        if len(sessions) >= _MAX_SESSIONS:
+            return (
+                429,
+                {
+                    "jsonrpc": "2.0",
+                    "id": parsed.get("id"),
+                    "error": {"code": -32000, "message": "Too many active MCP sessions"},
+                },
+                extra_headers,
+            )
         sid = secrets.token_hex(16)
         sessions.add(sid)
         extra_headers["Mcp-Session-Id"] = sid
