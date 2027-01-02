@@ -1,5 +1,13 @@
 # История изменений
 
+## До следующего релиза
+
+- **Психометрика `C1`, парный вывод, честная TOST-абстенция и гигиена CodeQL (`C-242`–`C-244`, `47/47` мутаций):**
+  - В `blind_eval.py` добавлены коэффициенты Gwet's AC1 (`_gwet_ac1`) и интервальный α Криппендорфа (`_krippendorff_alpha_interval`), детерминированный шлюз готовности `C1` (`c1_gate_status`, диагностика `PREVALENCE_PARADOX_SUSPECTED`, `pilot_sample_adequacy`), а в `ProfessionPromotionDecision` — парный бутстрэп-интервал `delta_ndcg_ci95`, `sign_flip_p_value` и `c1_diagnostic_verdict` (`PROFILE_EXTRACTION_BOTTLENECK` vs `ELIGIBLE_FOR_EMPIRICAL_COMPARISON`).
+  - В `sandbox_eval.py::TostEquivalenceResult` добавлены поля `informative_judge_test` и `interpretation_code`, явно отличающие вырожденное совпадение при `100%` отказе от пересортировки (`zero_variance_trivial_equivalence_check_abstention`) от содержательной проверки судьи (`docs/evaluation.md`, `model_cards/judge.md`).
+  - В `notifiers.py::ConsoleNotifier._format_card` название организации пропущено через `redact_public_fields()` (снятие остаточных алертов CodeQL `#27`/`#32`); обновлён `docs/codeql-triage.md` (`21 → 6 → 4` открытых алертов); `scripts/check_mutations.py` расширен с `44/44` до **`47/47`** граничных мутаций.
+  - В `main` после подписанного релиза `v1.21.1` также влиты декомпозиции монолитов `PR #61` (`web_dashboard.py` → `interfaces/web/`) и `PR #62` (`cli.py` → `interfaces/cli_cmd/`).
+
 ## [1.21.1] — 2027-01-01
 
 - При повторном импорте вакансий изменение условий приостанавливает старое одобрение. Карточка, история, очередь и событие обновляются в одной транзакции. Закрытие позиции сохраняет историю уже отправленных откликов.
