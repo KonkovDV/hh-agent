@@ -6,6 +6,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -166,27 +167,73 @@ CASES = (
      "test_c1_agreement_gate_rejects_low_kappa"),
     ("application/sandbox_eval.py", "informative = not is_trivial_zero", "informative = True",
      "test_tost_zero_variance_marks_non_informative_abstention"),
+    ("interfaces/mcp_server.py",
+     "self._handlers = {name: self._handlers[name] for name in TOOL_PROFILES[tool_profile]}",
+     "pass",
+     "test_mcp_tool_profile_blocks_out_of_profile_tools"),
+    ("interfaces/protocol_2027.py",
+     "and ed25519_verify(trusted_public_key, message, signature)",
+     "and True",
+     "test_agent_card_signature_rejects_forged_bytes"),
+    ("infrastructure/storage_sqlite.py",
+     'self._conn.execute("PRAGMA secure_delete=ON;")',
+     'self._conn.execute("PRAGMA secure_delete=OFF;")',
+     "test_sqlite_enables_secure_delete_pragma"),
+    ("scripts/log_distill.py",
+     r"""[ \t]*=[ \t]*[\"']?)""",
+     r"[ \t]*=[ \t]*)",
+     "test_log_distill_redacts_quoted_env_secrets"),
+    ("scripts/check_skill_budget.py",
+     "if detect_prompt_injection(text):",
+     "if False:",
+     "test_skill_budget_blocks_prompt_injection"),
 )
 
 
-def check(directory: Path, expected_failure: str | None) -> None:
+def _target_path(work_dir: Path, module: str) -> Path:
+    return work_dir / module if module.startswith("scripts/") else work_dir / "hh_agent" / module
+
+
+def _clear_pyc(src_path: Path) -> None:
+    cache_dir = src_path.parent / "__pycache__"
+    if cache_dir.is_dir():
+        for pyc in cache_dir.glob(f"{src_path.stem}.*.pyc"):
+            pyc.unlink(missing_ok=True)
+
+
+def check(directory: Path, expected_failure: str | None, *, targeted: bool = False) -> None:
     report = directory / "results.xml"
     report.unlink(missing_ok=True)
     basetemp = directory / ".pytest_tmp"
     shutil.rmtree(basetemp, ignore_errors=True)
+    cmd = [
+        sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+        "--basetemp", str(basetemp), "--junitxml", str(report),
+    ]
+    if targeted and expected_failure is not None:
+        cmd.extend(["-k", expected_failure])
+    cmd.append(TEST)
     result = subprocess.run(
-        [
-            sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-            "--basetemp", str(basetemp), "--junitxml", str(report), TEST,
-        ],
+        cmd,
         cwd=directory, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-        env={**os.environ, "PYTHONPATH": str(directory), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": ""},
+        env={
+            **os.environ,
+            "PYTHONPATH": str(directory),
+            "HH_AGENT_SCRIPTS_DIR": str(directory / "scripts"),
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            "PYTEST_ADDOPTS": "",
+        },
     )
     cases = ElementTree.parse(report).findall(".//testcase") if report.exists() else []
     failures = {case.get("name"): case.find("failure") for case in cases if case.find("failure") is not None}
+    expected_present = (
+        {expected_failure}
+        if targeted and expected_failure is not None
+        else {item[-1] for item in CASES}
+    )
     if (
         result.returncode != int(expected_failure is not None)
-        or not {item[-1] for item in CASES} <= {case.get("name") for case in cases}
+        or not expected_present <= {case.get("name") for case in cases}
         or any(case.find("error") is not None or case.find("skipped") is not None for case in cases)
         or set(failures) != ({expected_failure} if expected_failure else set())
         or any(not f.get("message", "").startswith(("assert ", "AssertionError: assert ", "Failed: DID NOT RAISE")) for f in failures.values())
@@ -227,38 +274,45 @@ def _changed_modules(base_ref: str | None = None) -> set[str]:
             rel = rel.strip('"').replace("\\", "/")
             if rel.startswith("src/hh_agent/"):
                 changed.add(rel.removeprefix("src/hh_agent/"))
+            elif rel in {"scripts/log_distill.py", "scripts/check_skill_budget.py"}:
+                changed.add(rel)
             elif rel in {f"tests/{TEST}", "scripts/check_mutations.py"}:
                 return {module for module, _, _, _ in CASES}
     return changed
 
 
-def _run_case_isolated(base_dir: Path, case: tuple[str, str, str, str]) -> tuple[str, str]:
-    module, old, new, test = case
-    with tempfile.TemporaryDirectory(prefix="hh-agent-mut-") as tmp:
-        work = Path(tmp)
-        shutil.copytree(base_dir / "hh_agent", work / "hh_agent")
-        shutil.copyfile(base_dir / TEST, work / TEST)
-        source = work / "hh_agent" / module
-        original = source.read_text(encoding="utf-8")
-        if original.count(old) != 1:
-            raise SystemExit(f"Expected one occurrence of {old!r} in {module}")
-        source.write_text(original.replace(old, new), encoding="utf-8")
-        check(work, test)
-    return module, test
-
-
-def _run_case_in_place(base_dir: Path, pkg_dir: Path, case: tuple[str, str, str, str]) -> tuple[str, str]:
+def _run_case_in_place(
+    work_dir: Path,
+    case: tuple[str, str, str, str],
+    *,
+    targeted: bool = False,
+) -> tuple[str, str]:
     mod, old_snip, new_snip, test_name = case
-    src_path = pkg_dir / mod
+    src_path = _target_path(work_dir, mod)
     orig_src = src_path.read_text(encoding="utf-8")
     if orig_src.count(old_snip) != 1:
         raise SystemExit(f"Expected one occurrence of {old_snip!r} in {mod}")
+    _clear_pyc(src_path)
     src_path.write_text(orig_src.replace(old_snip, new_snip), encoding="utf-8")
     try:
-        check(base_dir, test_name)
+        check(work_dir, test_name, targeted=targeted)
     finally:
         src_path.write_text(orig_src, encoding="utf-8")
+        _clear_pyc(src_path)
     return mod, test_name
+
+
+def _run_case_pooled(
+    dir_pool: queue.Queue[Path],
+    case: tuple[str, str, str, str],
+    *,
+    targeted: bool = False,
+) -> tuple[str, str]:
+    work_dir = dir_pool.get()
+    try:
+        return _run_case_in_place(work_dir, case, targeted=targeted)
+    finally:
+        dir_pool.put(work_dir)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -267,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", default="1", help="Число параллельных воркеров (1, N или auto)")
     parser.add_argument("--changed", action="store_true", help="Запустить только мутации изменённых файлов")
     parser.add_argument("--base-ref", help="Опорный git ref для --changed")
+    parser.add_argument("--targeted", action="store_true", help="Гонять только целевой тест мутации (-k) для fast-цикла")
     parser.add_argument("--json", action="store_true", help="Вывести компактный JSON-итог")
     args = parser.parse_args(argv)
 
@@ -294,19 +349,32 @@ def main(argv: list[str] | None = None) -> int:
 
     workers = _resolve_workers(args.workers)
     with tempfile.TemporaryDirectory(prefix="hh-agent-check-") as temp_root:
-        base_dir = Path(temp_root)
+        root_tmp = Path(temp_root)
+        base_dir = root_tmp / "base"
+        base_dir.mkdir()
         pkg_dir = base_dir / "hh_agent"
         shutil.copytree(ROOT / "src/hh_agent", pkg_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        scripts_dst = base_dir / "scripts"
+        scripts_dst.mkdir()
+        for script_name in ("log_distill.py", "check_skill_budget.py"):
+            shutil.copyfile(ROOT / "scripts" / script_name, scripts_dst / script_name)
         shutil.copyfile(ROOT / "tests" / TEST, base_dir / TEST)
         check(base_dir, None)
         if workers == 1 or len(selected) <= 1:
             for case in selected:
-                mod, tname = _run_case_in_place(base_dir, pkg_dir, case)
+                mod, tname = _run_case_in_place(base_dir, case, targeted=args.targeted)
                 if not args.json:
                     print(f"Detected: {mod} ({tname})")
         else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(selected))) as pool:
-                futures = [pool.submit(_run_case_isolated, base_dir, case) for case in selected]
+            n_workers = min(workers, len(selected))
+            dir_pool: queue.Queue[Path] = queue.Queue()
+            dir_pool.put(base_dir)
+            for idx in range(1, n_workers):
+                wdir = root_tmp / f"worker_{idx}"
+                shutil.copytree(base_dir, wdir, ignore=shutil.ignore_patterns("results.xml", ".pytest_tmp"))
+                dir_pool.put(wdir)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as pool:
+                futures = [pool.submit(_run_case_pooled, dir_pool, case, targeted=args.targeted) for case in selected]
                 for fut in futures:
                     mod, tname = fut.result()
                     if not args.json:

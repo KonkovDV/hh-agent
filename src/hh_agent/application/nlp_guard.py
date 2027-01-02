@@ -43,16 +43,33 @@ _PREDICATE = (
     r"|работа\w*|знаю|знаком\w*|владею|пробовал\w*|умею|изучал\w*|сталкивал\w*|писал\w*|имею\s+опыта)"
     r"|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used"
 )
-_SUFFIX = re.compile(r"^[ \t—–-]*(?:" + _PREDICATE + r")\b", re.I)
+_GAP_WORD = (
+    r"(?!(?:и|или|а|но|однако|зато|не|без|нуж(?:ен|н[аоы])|требу\w*|обязател\w*|желател\w*|"
+    r"is|are|isn['’]t|aren['’]t|and|or|nor|but|however|not|no|without|need|required)\b)[A-Za-zА-Яа-яёЁ]{1,20}"
+)
+_SUFFIX = re.compile(rf"^[ \t—–-]*(?:{_GAP_WORD}[ \t—–-]+){{0,2}}?(" + _PREDICATE + r")\b", re.I)
 _PLURAL = re.compile(r"(?:ются|нужны|актуальны|используем|применяем|имеют\s+значения)$|^(?:are|not|no longer)", re.I)
 _PREFIX = re.compile(
     r"\b(?:" + _PREDICATE +
-    r"|нет\s+(?:опыта|навыков|знани[йя])|без(?=\s+(?:опыта|знани[йя]|навыков)\b|\s+$)|отсутству\w*\s+опыт\w*|переписыва\w*\s+с|отказыва\w*\s+от|уходим\s+с"
-    r"|хочу\s+(?:изучить|освоить|попробовать)|планирую|without(?=\s+(?:experience|knowledge|exposure)\b|\s+$)|no\s+(?:experience|knowledge|exposure)"
+    r"|нет\s+(?:опыта|навыков|знани[йя])"
+    r"|без\s+(?:(?:коммерческ\w*|глубок\w*|предварительн\w*|промышленн\w*|практическ\w*|прям\w*|обязательн\w*)\s+)?(?:опыта|знани[йя]|навыков|использован\w*|применен\w*)"
+    r"|без(?=\s+$)|отсутству\w*\s+опыт\w*|переписыва\w*\s+с|отказыва\w*\s+от|уходим\s+с"
+    r"|хочу\s+(?:изучить|освоить|попробовать)|планирую"
+    r"|without\s+(?:(?:prior|deep|commercial|hands-on|direct|previous)\s+)?(?:experience|knowledge|exposure|using|use)"
+    r"|without(?=\s+$)|no\s+(?:experience|knowledge|exposure)"
     r"|not\s+(?:familiar|experienced|using)|never\s+(?:used|worked|tried)|(?:do\s+not|don['’]t)\s+use|neither"
     r")\b[ \t:—–-]+(?:(?:\w+)[ \t:—–-]+){0,3}$", re.I,
 )
+_INLINE_SINGULAR = re.compile(
+    r"\b(?:и|and)\s+(?:не\s+(?:требуется|потребуется|нуж(?:ен|на|но)|используется|применяется)|"
+    r"(?:is\s+not|isn['’]t)\s+(?:required|needed|used|necessary))\s+$",
+    re.I,
+)
 _TOKEN = re.compile(r"[\w+#./-]+")
+_LIST_STOP_TOKENS = frozenset({
+    "не", "без", "нет", "нужен", "нужна", "нужно", "нужны", "требуется", "требуются",
+    "знаю", "not", "no", "without", "never", "need", "required",
+})
 
 
 _SENIORITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -80,31 +97,49 @@ def fold_lookalikes(text: str) -> str:
 @lru_cache(maxsize=64)
 def _vocabulary(
     terms: frozenset[str], synonyms: tuple[tuple[str, str], ...],
-) -> tuple[dict[str, str], re.Pattern[str]]:
+) -> tuple[dict[str, str], re.Pattern[str] | None, re.Pattern[str] | None]:
     names = {term: term for term in terms}
     names.update((alias, term) for alias, term in synonyms if term in terms and alias)
-    choices = "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True))
-    return names, re.compile(r"(?<![\w+#])(?:" + choices + r")(?![\w+#])", re.I)
+    ascii_keys = sorted((k for k in names if k.isascii()), key=len, reverse=True)
+    non_ascii_keys = sorted((k for k in names if not k.isascii()), key=len, reverse=True)
+    pat_ascii = (
+        re.compile(r"(?<![\w+#])(?:" + "|".join(re.escape(x) for x in ascii_keys) + r")(?![\w+#])", re.I)
+        if ascii_keys else None
+    )
+    pat_non_ascii = (
+        re.compile(r"(?<![\w+#])(?:" + "|".join(re.escape(x) for x in non_ascii_keys) + r")(?![\w+#])", re.I)
+        if non_ascii_keys else None
+    )
+    return names, pat_ascii, pat_non_ascii
 
 
 def _mentions(text: str, terms: frozenset[str], synonyms: dict[str, str]) -> list[tuple[int, int, str]]:
-    if not terms:
+    if not terms or not text:
         return []
-    names, pattern = _vocabulary(terms, tuple(synonyms.items()))
+    names, pat_ascii, pat_non_ascii = _vocabulary(terms, tuple(synonyms.items()))
     starts: dict[int, tuple[int, int, str]] = {}
-    folded = fold_lookalikes(text)
-    for source in (text, folded) if folded != text else (text,):
-        for match in pattern.finditer(source):
+    is_ascii = text.isascii()
+    if pat_ascii is not None:
+        folded = text if is_ascii else fold_lookalikes(text)
+        for match in pat_ascii.finditer(folded):
             token = match[0].lower()
-            if token not in names or (source is not text and not token.isascii()):
+            if token not in names:
                 continue
             i, j = match.span()
             if i not in starts or j > starts[i][1]:
                 starts[i] = i, j, names[token]
-    ordered = []
+    if pat_non_ascii is not None and not is_ascii:
+        for match in pat_non_ascii.finditer(text):
+            token = match[0].lower()
+            if token not in names:
+                continue
+            i, j = match.span()
+            if i not in starts or j > starts[i][1]:
+                starts[i] = i, j, names[token]
+    ordered: list[tuple[int, int, str]] = []
     stop = 0
-    for i in range(len(text)):
-        if i >= stop and i in starts:
+    for i in sorted(starts):
+        if i >= stop:
             ordered.append(starts[i])
             stop = starts[i][1]
     return ordered
@@ -121,7 +156,7 @@ def _scope(text: str, spans: list[tuple[int, int, str]]) -> tuple[set[int], set[
         lead = _BOUNDARY.split(left)[-1]
         head, positive = _HEAD.search(lead.rstrip()), _POSITIVE.search(lead.rstrip())
         prefix = _PREFIX.search(lead)
-        inline = bool(re.search(r"\b(?:и|and)\s+не\s+требуется\s+$", lead, re.I))
+        inline = bool(_INLINE_SINGULAR.search(lead))
         completed = False
         suffix_start = first
         while i+1 < len(spans):
@@ -145,9 +180,10 @@ def _scope(text: str, spans: list[tuple[int, int, str]]) -> tuple[set[int], set[
         if prefix:
             start = first
         elif suffix:
-            plural = _PLURAL.search(suffix[0].strip(" \t—–-"))
+            pred = suffix.group(1)
+            plural = _PLURAL.search(pred)
             # Some listings use singular English agreement for a bare pair.
-            bare_pair = not lead.strip() and completed and suffix[0].lstrip().lower().startswith("is")
+            bare_pair = not lead.strip() and completed and pred.lower().startswith("is")
             start = suffix_start if plural or head or bare_pair else i
         else:
             i += 1
@@ -162,10 +198,48 @@ def _scope(text: str, spans: list[tuple[int, int, str]]) -> tuple[set[int], set[
     return negative, joined
 
 
+def _local_list_spans(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
+    """Собирает соседние элементы сочинительного списка вокруг (start, end) в пределах клаузы."""
+    spans: list[tuple[int, int, str]] = [(start, end, "")]
+    cur_end = end
+    for _ in range(6):
+        tail = text[cur_end:]
+        m_next = _TOKEN.search(tail)
+        if m_next is None:
+            break
+        gap_raw = tail[: m_next.start()]
+        if _BOUNDARY.search(gap_raw):
+            break
+        tok = m_next.group(0)
+        tok_low = tok.lower()
+        if _is_join(gap_raw.strip()):
+            if tok_low in _LIST_STOP_TOKENS:
+                break
+            nxt_start = cur_end + m_next.start()
+            nxt_end = cur_end + m_next.end()
+            spans.append((nxt_start, nxt_end, ""))
+            cur_end = nxt_end
+            continue
+        if _is_join(f"{gap_raw.strip()} {tok_low}".strip()):
+            after = tail[m_next.end() :]
+            m_after = _TOKEN.search(after)
+            if m_after is None or _BOUNDARY.search(after[: m_after.start()]):
+                break
+            if m_after.group(0).lower() in _LIST_STOP_TOKENS:
+                break
+            nxt_start = cur_end + m_next.end() + m_after.start()
+            nxt_end = cur_end + m_next.end() + m_after.end()
+            spans.append((nxt_start, nxt_end, ""))
+            cur_end = nxt_end
+            continue
+        break
+    return spans
+
+
 def is_negated(text: str, start: int, end: int | None = None) -> bool:
     match = _TOKEN.match(text, start)
     end = end if end is not None else match.end() if match else start
-    return start in _scope(text, [(start, end, "")])[0]
+    return start in _scope(text, _local_list_spans(text, start, end))[0]
 
 
 def negated_lists(text: str, known_terms: frozenset[str], synonym_map: dict[str, str]) -> tuple[set[int], set[int]]:
@@ -177,6 +251,9 @@ def _classify(text: str, terms: frozenset[str], synonyms: dict[str, str]) -> tup
     negative, _ = _scope(text, spans)
     kept = {term for i, _, term in spans if i not in negative}
     return kept, {term for i, _, term in spans if i in negative} - kept
+
+
+classify_tech_terms = _classify
 
 
 def extract_negated_tech_terms(text: str, known_terms: frozenset[str], synonym_map: dict[str, str]) -> set[str]:

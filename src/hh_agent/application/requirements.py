@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 from hh_agent.domain.models import Vacancy, VacancyRequirement
 
-from .nlp_guard import extract_negated_tech_terms, extract_positive_tech_terms, negated_lists
+from .nlp_guard import classify_tech_terms, extract_positive_tech_terms, negated_lists
 from .skill_graph import PARSER_SYNONYM_MAP, PARSER_TECH_TERMS, skill_tokens
 
 _BOUNDARY = re.compile(r"(?:[.!?;](?=\s|$)|[\n•()]|(?<!\w)(?:но|однако|зато|а также|а|but|however)(?!\w))", re.I)
@@ -86,26 +86,31 @@ def _clauses(text: str) -> Iterator[tuple[str, bool]]:
             yield clause, optional or bool(marker)
 
 
-def _active_clauses(text: str, excluded: set[str]) -> Iterator[tuple[str, bool]]:
+def _active_clauses_with_terms(text: str, excluded: set[str]) -> Iterator[tuple[str, bool, set[str]]]:
     for clause, optional in _clauses(text):
-        excluded.update(extract_negated_tech_terms(clause, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP))
+        surviving, negated_only = classify_tech_terms(clause, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
+        excluded.update(negated_only)
         if _NOT_NEEDED.search(clause):
             positive = _NOT_NEEDED.sub(" ", clause)
-            surviving = extract_positive_tech_terms(clause, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
             all_terms = extract_positive_tech_terms(positive, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
             excluded.update(all_terms - surviving)
             if surviving:
-                yield clause, optional
+                yield clause, optional, surviving
         else:
-            yield clause, optional
+            yield clause, optional, surviving
+
+
+def _active_clauses(text: str, excluded: set[str]) -> Iterator[tuple[str, bool]]:
+    for clause, optional, _ in _active_clauses_with_terms(text, excluded):
+        yield clause, optional
 
 
 def searchable_terms(vacancy: Vacancy) -> tuple[set[str], set[str]]:
     """Поля индекса следуют тем же отрицаниям, что и оценка требований."""
     excluded: set[str] = set()
     body = {
-        term for clause, _ in _active_clauses(vacancy.description, excluded)
-        for term in extract_positive_tech_terms(clause, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP)
+        term for _, _, clause_terms in _active_clauses_with_terms(vacancy.description, excluded)
+        for term in clause_terms
     }
     labels = (vacancy.reviewed_requirement,) if vacancy.reviewed_requirement else vacancy.key_skills
     header = {
@@ -119,7 +124,7 @@ def extract_requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
     rules: dict[str, VacancyRequirement] = {}
     terms: dict[str, tuple[bool, str]] = {}
     excluded: set[str] = set()
-    for clause, optional in _active_clauses(vacancy.description, excluded):
+    for clause, optional, clause_terms in _active_clauses_with_terms(vacancy.description, excluded):
         required = not optional
         has_not_needed = bool(_NOT_NEEDED.search(clause))
         degree = None if has_not_needed else _DEGREE.search(clause)
@@ -142,7 +147,7 @@ def extract_requirements(vacancy: Vacancy) -> list[VacancyRequirement]:
                     key, clause, required, required, min_years=years,
                     qualification="leadership" if leadership else "tenure", vacancy_quote=clause,
                 )
-        for term in extract_positive_tech_terms(clause, PARSER_TECH_TERMS, PARSER_SYNONYM_MAP):
+        for term in clause_terms:
             if required or term not in terms:
                 terms[term] = (required, clause)
 

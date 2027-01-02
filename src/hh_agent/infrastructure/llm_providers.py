@@ -410,7 +410,10 @@ class OpenAICompatibleLLMProvider:
             )
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
+                    raw = resp.read(8 * 1024 * 1024 + 1)
+                    if len(raw) > 8 * 1024 * 1024:
+                        raise RuntimeError("LLM response body exceeds 8 MiB limit")
+                    data = json.loads(raw.decode("utf-8"))
                 content = data["choices"][0]["message"]["content"]
                 self._consecutive_failures = 0
                 self._stats["calls_sent"] = int(self._stats["calls_sent"]) + 1

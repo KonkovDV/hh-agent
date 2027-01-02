@@ -31,7 +31,7 @@ from hh_agent.application.express import analyze_vacancy_express
 from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.followup import FollowupCadence
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
-from hh_agent.application.ghost_jobs import detect_repost
+from hh_agent.application.ghost_jobs import detect_reposts_batch
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.interview_prep import InterviewPrepEngine, MockInterviewQuestion
 from hh_agent.application.market_intelligence import (
@@ -91,6 +91,7 @@ from hh_agent.safety import safe_slug
 from .attestation_export import render_sarif_json
 from .mcp_http import (
     AgentHTTPHandler,
+    SessionStore,
     handle_mcp_http_delete,
     handle_mcp_http_post,
     is_host_allowed,
@@ -161,7 +162,7 @@ def _make_handler(
     auth_token: str | None,
     allowed_origins: tuple[str, ...],
     allowed_hosts: tuple[str, ...],
-    mcp_sessions: set[str],
+    mcp_sessions: SessionStore | set[str],
 ) -> type[BaseHTTPRequestHandler]:
     class _WebHandler(AgentHTTPHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -189,7 +190,7 @@ def _make_handler(
             self.wfile.write(body)
 
         def _send_json(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
-            raw = json.dumps(payload, ensure_ascii=False, default=_json_default).encode("utf-8")
+            raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=_json_default).encode("utf-8")
             self._send_bytes(status, raw, "application/json; charset=utf-8", extra_headers)
 
         def _check_host(self) -> bool:
@@ -528,7 +529,7 @@ def _make_handler(
                 with runtime.lock, SQLiteStateRepository(runtime.db_path) as repo:
                     vacs = repo.list_vacancies(limit=500)
                 now = utc_now()
-                reports = [detect_repost(v, vacs, now=now).to_dict() for v in vacs]
+                reports = [r.to_dict() for r in detect_reposts_batch(vacs, now=now)]
                 self._send_json(
                     200,
                     {
@@ -560,8 +561,7 @@ def _make_handler(
                     )
                     return
                 state = runtime.oauth_client.issue_state()
-                with runtime.lock:
-                    runtime._oauth_states.add(state)
+                runtime.register_oauth_state(state)
                 self._send_json(
                     200,
                     {
@@ -578,13 +578,7 @@ def _make_handler(
                 if err:
                     self._send_json(400, {"error": f"OAuth hh.ru отклонён: {err}"})
                     return
-                matched_state: str | None = None
-                with runtime.lock:
-                    for expected in list(runtime._oauth_states):
-                        if runtime.oauth_client.verify_state(expected, state):
-                            matched_state = expected
-                            runtime._oauth_states.discard(expected)
-                            break
+                matched_state = runtime.consume_oauth_state(state)
                 if matched_state is None or not code:
                     self._send_json(400, {"error": "Недействительный или устаревший OAuth state/code"})
                     return
@@ -699,6 +693,7 @@ def _make_handler(
                     session_id=self.headers.get("Mcp-Session-Id"),
                     sessions=mcp_sessions,
                     max_body_bytes=_MAX_BODY_BYTES,
+                    protocol_version=self.headers.get("MCP-Protocol-Version"),
                 )
                 if payload is None:
                     self._send_bytes(status, b"", "application/json", headers)
@@ -1111,35 +1106,36 @@ def _make_handler(
                         if target_state not in ALLOWED_TRANSITIONS.get(from_state, frozenset()):
                             self._send_json(400, {"error": f"Illegal transition: {from_state.value} -> {target_state.value}"})
                             return
-                        event = ApplicationStateMachine.transition(
-                            rec,
-                            target_state,
-                            f"WEB_OUTCOME:{target_state.value}",
-                            now=utc_now(),
-                        )
-                        pull_already = rec.bandit_pull_counted
-                        if rec.resume_id and target_state in {
-                            ApplicationState.VIEWED,
-                            ApplicationState.CHAT_AI_FOLLOWUP,
-                            ApplicationState.INVITED,
-                            ApplicationState.REJECTED,
-                        }:
-                            arm_id = ThompsonSamplingRouter.make_arm_id(
-                                rec.resume_id, rec.letter_style or "direct_tech_bullets"
+                        with repo.transaction():
+                            event = ApplicationStateMachine.transition(
+                                rec,
+                                target_state,
+                                f"WEB_OUTCOME:{target_state.value}",
+                                now=utc_now(),
                             )
-                            arms = {a.arm_id: a for a in repo.bandit_get_arms()}
-                            if arm_id in arms:
-                                router = ThompsonSamplingRouter()
-                                updated_arm = router.update_arm_incremental(
-                                    arms[arm_id],
-                                    prev_outcome=from_state,
-                                    outcome=target_state,
-                                    pull_already_counted=pull_already,
+                            pull_already = rec.bandit_pull_counted
+                            if rec.resume_id and target_state in {
+                                ApplicationState.VIEWED,
+                                ApplicationState.CHAT_AI_FOLLOWUP,
+                                ApplicationState.INVITED,
+                                ApplicationState.REJECTED,
+                            }:
+                                arm_id = ThompsonSamplingRouter.make_arm_id(
+                                    rec.resume_id, rec.letter_style or "direct_tech_bullets"
                                 )
-                                repo.bandit_upsert_arm(updated_arm)
-                                if updated_arm.pulls > arms[arm_id].pulls:
-                                    rec.bandit_pull_counted = True
-                        repo.commit_transition_atomic(rec, event)
+                                arms = {a.arm_id: a for a in repo.bandit_get_arms()}
+                                if arm_id in arms:
+                                    router = ThompsonSamplingRouter()
+                                    updated_arm = router.update_arm_incremental(
+                                        arms[arm_id],
+                                        prev_outcome=from_state,
+                                        outcome=target_state,
+                                        pull_already_counted=pull_already,
+                                    )
+                                    repo.bandit_upsert_arm(updated_arm)
+                                    if updated_arm.pulls > arms[arm_id].pulls:
+                                        rec.bandit_pull_counted = True
+                            repo.commit_transition_atomic(rec, event)
                     self._send_json(200, {"vacancy_id": vid, "from": from_state.value, "state": target_state.value})
                     return
 
@@ -1451,7 +1447,7 @@ def create_web_dashboard_server(
         auth_token=auth_token,
         allowed_origins=tuple(allowed_origins),
         allowed_hosts=tuple(effective_hosts),
-        mcp_sessions=set(),
+        mcp_sessions=SessionStore(),
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True

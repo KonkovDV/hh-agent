@@ -13,6 +13,8 @@ import io
 import json
 import secrets
 import sys
+import threading
+import time
 from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Final
@@ -32,6 +34,56 @@ from .mcp_server import (
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = MAX_MESSAGE_BYTES
+_DEFAULT_SESSION_TTL_SEC: Final = 3600.0
+_DEFAULT_MAX_SESSIONS: Final = 256
+
+
+class SessionStore:
+    """Потокобезопасное хранилище MCP-сессий с TTL и ограничением размера (LRU-вытеснение)."""
+
+    def __init__(self, *, ttl_sec: float = _DEFAULT_SESSION_TTL_SEC, max_size: int = _DEFAULT_MAX_SESSIONS) -> None:
+        self._ttl_sec = max(1.0, float(ttl_sec))
+        self._max_size = max(1, int(max_size))
+        self._lock = threading.Lock()
+        self._sessions: dict[str, float] = {}
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [sid for sid, ts in self._sessions.items() if now - ts > self._ttl_sec]
+        for sid in expired:
+            del self._sessions[sid]
+
+    def add(self, session_id: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            self._sessions[session_id] = now
+            while len(self._sessions) > self._max_size:
+                oldest = min(self._sessions, key=self._sessions.__getitem__)
+                del self._sessions[oldest]
+
+    def discard(self, session_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(session_id, None)
+
+    def __contains__(self, session_id: object) -> bool:
+        if not isinstance(session_id, str):
+            return False
+        now = time.monotonic()
+        with self._lock:
+            ts = self._sessions.get(session_id)
+            if ts is None:
+                return False
+            if now - ts > self._ttl_sec:
+                del self._sessions[session_id]
+                return False
+            self._sessions[session_id] = now
+            return True
+
+    def __len__(self) -> int:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            return len(self._sessions)
 
 
 class AgentHTTPHandler(BaseHTTPRequestHandler):
@@ -47,7 +99,7 @@ class AgentHTTPHandler(BaseHTTPRequestHandler):
 
 def handle_mcp_http_delete(
     session_id: str | None,
-    sessions: set[str],
+    sessions: SessionStore | set[str],
 ) -> tuple[int, dict[str, Any] | None]:
     """Общий обработчик `DELETE /mcp` (Streamable HTTP 2025-11-25)."""
     if not session_id or session_id not in sessions:
@@ -62,10 +114,23 @@ def handle_mcp_http_post(
     raw_content_length: str | None,
     rfile: io.BufferedIOBase,
     session_id: str | None,
-    sessions: set[str],
+    sessions: SessionStore | set[str],
     max_body_bytes: int = _MAX_BODY_BYTES,
+    protocol_version: str | None = None,
 ) -> tuple[int, dict[str, Any] | None, dict[str, str]]:
     """Общий обработчик `POST /mcp` для standalone MCP HTTP и совмещённого Web Control Center."""
+    if protocol_version is not None:
+        pv = protocol_version.strip()
+        if pv and pv not in SUPPORTED_MCP_PROTOCOL_VERSIONS:
+            return (
+                400,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": f"Unsupported MCP-Protocol-Version: {pv}"},
+                },
+                {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION},
+            )
     if raw_content_length is None:
         return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Missing Content-Length"}}, {}
     try:
@@ -175,14 +240,14 @@ def _make_handler(
     auth_token: str | None,
     allowed_origins: tuple[str, ...],
     allowed_hosts: tuple[str, ...],
-    sessions: set[str],
+    sessions: SessionStore | set[str],
 ) -> type[BaseHTTPRequestHandler]:
     class _MCPHTTPHandler(AgentHTTPHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             sys.stderr.write(f"[hh-agent-mcp] {self.address_string()} {format % args}\n")
 
         def _send_json(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -297,6 +362,7 @@ def _make_handler(
                 session_id=self.headers.get("Mcp-Session-Id"),
                 sessions=sessions,
                 max_body_bytes=_MAX_BODY_BYTES,
+                protocol_version=self.headers.get("MCP-Protocol-Version"),
             )
             if payload is None:
                 self._send_empty(status, extra_headers)
@@ -322,7 +388,7 @@ def create_mcp_http_server(
     clean_host = host.strip().lower().strip("[]")
     if clean_host not in {"0.0.0.0", "::", ""} and not is_loopback_host(clean_host):
         effective_hosts.append(clean_host)
-    sessions: set[str] = set()
+    sessions = SessionStore()
     handler = _make_handler(
         registry,
         auth_token=auth_token,

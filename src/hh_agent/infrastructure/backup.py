@@ -50,9 +50,9 @@ def _check_database(db: Path) -> dict[str, Any]:
             if conn.execute("PRAGMA quick_check").fetchone() != ("ok",) or conn.execute("PRAGMA foreign_key_check").fetchone():
                 raise ValueError("Не пройдена проверка целостности SQLite")
         with SQLiteStateRepository(db) as repo:
-            chain_ok, count, _ = repo.verify_audit_chain()
+            chain_ok, count, _, root, size = repo.verify_audit_and_merkle()
             consistent, mismatches = repo.verify_state_event_consistency()
-            root, size = repo.get_audit_merkle_root()
+            _ = root, size
     except sqlite3.Error as exc:
         raise ValueError("Не удалось прочитать базу резервной копии") from exc
     if not chain_ok or not consistent:

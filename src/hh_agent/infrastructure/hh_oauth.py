@@ -86,9 +86,12 @@ class HHOAuthClient:
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
+                raw = resp.read(4 * 1024 * 1024 + 1)
+                if len(raw) > 4 * 1024 * 1024:
+                    raise RuntimeError("Ответ OAuth hh.ru превышает лимит 4 МиБ")
+                payload = json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
+            body = exc.read(4096).decode("utf-8", errors="replace")[:300]
             raise RuntimeError(f"OAuth hh.ru HTTP {exc.code}: {body}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"Сетевая ошибка OAuth hh.ru: {exc}") from exc

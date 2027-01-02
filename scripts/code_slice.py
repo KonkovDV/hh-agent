@@ -117,6 +117,8 @@ def find_references(symbol: str, *, base_dir: Path, root: Path = ROOT, max_hits:
     for py_file in sorted(base_dir.rglob("*.py")):
         try:
             src = py_file.read_text(encoding="utf-8")
+            if symbol not in src:
+                continue
             tree = ast.parse(src, filename=str(py_file))
         except (OSError, SyntaxError, UnicodeDecodeError):
             continue
@@ -159,9 +161,11 @@ def _parse_diff_changed_lines(diff_text: str) -> dict[str, list[int]]:
 
 def map_diff_symbols(base_ref: str | None = None, *, root: Path = ROOT) -> list[dict[str, Any]]:
     """Отображает изменённые строки `git diff -U0` в конкретные AST-символы."""
-    cmd = ["git", "diff", "-U0"]
+    cmd = ["git", "-c", "core.quotepath=false", "diff", "-U0"]
     if base_ref:
-        cmd.append(base_ref)
+        if base_ref.startswith("-"):
+            raise ValueError(f"Invalid base_ref: {base_ref!r}")
+        cmd.extend([base_ref, "--"])
     diff_text = subprocess.run(
         cmd,
         cwd=root,

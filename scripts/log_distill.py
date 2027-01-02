@@ -20,7 +20,14 @@ ROOT = Path(__file__).resolve().parents[1]
 _ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]{0,32}[ -/]{0,4}[@-~]")
 _ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]{0,256}(?:\x07|\x1b\\)")
 _ISO_TS_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z?[ \t]+")
+_REDACT_MARK = "[" + "REDACTED" + "]"
+_REDACT_PEM_MARK = "[" + "REDACTED_PRIVATE_KEY" + "]"
 _BEARER_RE = re.compile(r"(?i)\bBearer[ \t]+[A-Za-z0-9._\-+/=]{8,512}")
+_BASIC_AUTH_RE = re.compile(r"(?i)\b(Authorization[ \t]*:[ \t]*Basic[ \t]+)[A-Za-z0-9+/=]{8,512}")
+_PEM_BLOCK_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----[\s\S]{0,8192}?-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----"
+)
+_PEM_HEADER_RE = re.compile(r"-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----")
 _GH_TOKEN_RE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,120}|github_pat_[A-Za-z0-9_]{20,160})\b")
 _API_KEY_RE = re.compile(
     r"\b(?:sk-[A-Za-z0-9_\-]{20,160}|AIza[0-9A-Za-z_\-]{20,120}|AQ\.Ab[0-9A-Za-z_\-]{16,160}|"
@@ -28,11 +35,15 @@ _API_KEY_RE = re.compile(
 )
 _ENV_SECRET_RE = re.compile(
     r"(?i)\b((?:HH_AGENT_MCP_TOKEN|TG_BOT_TOKEN|HH_ACCESS_TOKEN|HH_REFRESH_TOKEN|HH_CLIENT_SECRET|"
-    r"[A-Z0-9_]{0,32}(?:API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SECRET|TOKEN))[ \t]*=[ \t]*)"
-    r"([^\s\"']{6,512})"
+    r"[A-Z0-9_]{0,32}(?:API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SECRET|TOKEN|PASSWORD|PASSWD))[ \t]*=[ \t]*[\"']?)"
+    r"([^\s\"']{6,512})([\"']?)"
 )
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,120}\.[A-Za-z]{2,12}\b")
-_PHONE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:\+7|8)[ \t\-()]{0,2}\d{3}[ \t\-()]{0,2}\d{3}[ \t\-]{0,2}\d{2}[ \t\-]{0,2}\d{2}(?![A-Za-z0-9_])")
+_PHONE_RE = re.compile(
+    r"(?<![A-Za-zА-Яа-яЁё0-9_])(?<![A-Za-zА-Яа-яЁё0-9_]-)"
+    r"(?:\+\d{1,3}(?:[ \t\-()]{0,2}\d){8,13}|[78][ \t\-()]{0,2}\d{3}[ \t\-()]{0,2}\d{3}[ \t\-]{0,2}\d{2}[ \t\-]{0,2}\d{2})"
+    r"(?![A-Za-zА-Яа-яЁё0-9_])"
+)
 _WATCH_HEADER_RE = re.compile(r"^Refreshing (?:run|checks) status every \d{1,4} seconds\.")
 _PYTEST_SUMMARY_RE = re.compile(r"\b\d+\s+(?:passed|failed|error|errors|skipped|xfailed|xpassed)\b")
 _BUILD_CHATTER_PREFIXES = (
@@ -68,13 +79,16 @@ def strip_ansi_and_cr(text: str) -> str:
 
 
 def redact_log_secrets(text: str) -> str:
-    """Fail-closed маскировка токенов, `.env`-присваиваний, email и телефонов в логах."""
-    out = _BEARER_RE.sub("Bearer [REDACTED]", text)
-    out = _GH_TOKEN_RE.sub("[REDACTED_GH_TOKEN]", out)
-    out = _API_KEY_RE.sub("[REDACTED_API_KEY]", out)
-    out = _ENV_SECRET_RE.sub(r"\1[REDACTED]", out)
-    out = _EMAIL_RE.sub("[REDACTED_EMAIL]", out)
-    out = _PHONE_RE.sub("[REDACTED_PHONE]", out)
+    """Fail-closed маскировка токенов, `.env`-присваиваний, PEM-ключей, Basic Auth, email и телефонов в логах."""
+    out = _PEM_BLOCK_RE.sub(_REDACT_PEM_MARK, text)
+    out = _PEM_HEADER_RE.sub(_REDACT_PEM_MARK, out)
+    out = _BEARER_RE.sub(f"Bearer {_REDACT_MARK}", out)
+    out = _BASIC_AUTH_RE.sub(rf"\1{_REDACT_MARK}", out)
+    out = _GH_TOKEN_RE.sub("[" + "REDACTED_GH_TOKEN" + "]", out)
+    out = _API_KEY_RE.sub("[" + "REDACTED_API_KEY" + "]", out)
+    out = _ENV_SECRET_RE.sub(rf"\1{_REDACT_MARK}\3", out)
+    out = _EMAIL_RE.sub("[" + "REDACTED_EMAIL" + "]", out)
+    out = _PHONE_RE.sub("[" + "REDACTED_PHONE" + "]", out)
     return out
 
 
@@ -279,14 +293,19 @@ def distill_log(
 ) -> dict[str, Any]:
     """Сжимает лог и возвращает компактную статистику экономии байт/токенов."""
     bytes_in = len(text.encode("utf-8"))
-    raw_lines = strip_ansi_and_cr(text).splitlines()
+    cleaned_text = strip_ansi_and_cr(text)
+    if redact:
+        cleaned_text = _PEM_BLOCK_RE.sub(_REDACT_PEM_MARK, cleaned_text)
+    raw_lines = cleaned_text.splitlines()
     lines_in = len(raw_lines)
 
     work = [redact_log_secrets(ln) for ln in raw_lines] if redact else list(raw_lines)
     chosen = _detect_profile(work) if profile == "auto" else profile
 
+    stat_lines = work
     if chosen == "ci":
         work = collapse_watch_frames(work)
+        stat_lines = work
     elif chosen == "pytest":
         work = distill_pytest_log(work)
     elif chosen == "build":
@@ -303,8 +322,8 @@ def distill_log(
     tokens_out = (bytes_out + 3) // 4 if bytes_out else 0
     savings_pct = round((1.0 - (bytes_out / bytes_in)) * 100.0, 1) if bytes_in > 0 else 0.0
 
-    error_count = sum(1 for ln in raw_lines if _ERROR_RE.search(ln))
-    warning_count = sum(1 for ln in raw_lines if _WARN_RE.search(ln))
+    error_count = sum(1 for ln in stat_lines if _ERROR_RE.search(ln))
+    warning_count = sum(1 for ln in stat_lines if _WARN_RE.search(ln))
     return {
         "profile": chosen,
         "lines_in": lines_in,

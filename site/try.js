@@ -93,8 +93,9 @@
   const joinRe = /^(?:,|,?\s*(?:и|или|and|or|nor|[&+\/]))$/i;
   const headRe = /(?<![a-zа-яё0-9_])(?:опыт(?:\s+работы)?(?:\s+с)?|знани[ея]|владени[ея]|experience(?:\s+(?:with|in))?|knowledge(?:\s+of)?)\s*:?$/i;
   const positiveRe = /(?<![a-zа-яё0-9_])(?:нуж(?:ен|н[аоы])|требу[a-zа-яё0-9_]*|обязател[a-zа-яё0-9_]*|желател[a-zа-яё0-9_]*|стек|знаю|stack|need|must have|required|preferred)\s*:?$/i;
-  const prefixRe = /(?<![a-zа-яё0-9_])(?:не\s+(?:требу[a-zа-яё0-9_]*|потребу[a-zа-яё0-9_]*|нуж(?:ен|н[аоы])|использ[a-zа-яё0-9_]*|примен[a-zа-яё0-9_]*|актуал[a-zа-яё0-9_]*|име(?:ет|ют)\s+значения|работа[a-zа-яё0-9_]*|знаю|знаком[a-zа-яё0-9_]*|владею|пробовал[a-zа-яё0-9_]*|умею|изучал[a-zа-яё0-9_]*|сталкивал[a-zа-яё0-9_]*|писал[a-zа-яё0-9_]*|имею\s+опыта)|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used|нет\s+(?:опыта|навыков|знани[йя])|без(?=\s+(?:опыта|знани[йя]|навыков)(?![a-zа-яё0-9_])|\s+$)|отсутству[a-zа-яё0-9_]*\s+опыт[a-zа-яё0-9_]*|переписыва[a-zа-яё0-9_]*\s+с|отказыва[a-zа-яё0-9_]*\s+от|уходим\s+с|хочу\s+(?:изучить|освоить|попробовать)|планирую|without(?=\s+(?:experience|knowledge|exposure)(?![a-zа-яё0-9_])|\s+$)|no\s+(?:experience|knowledge|exposure)|not\s+(?:familiar|experienced|using)|never\s+(?:used|worked|tried)|(?:do\s+not|don['’]t)\s+use|neither)(?![a-zа-яё0-9_])[ \t:—–-]+(?:(?:[a-zа-яё0-9_]+)[ \t:—–-]+){0,3}$/i;
-  const suffixRe = /^[ \t—–-]*(?:не\s+(?:требу[a-zа-яё0-9_]*|потребу[a-zа-яё0-9_]*|нуж(?:ен|н[аоы])|использ[a-zа-яё0-9_]*|примен[a-zа-яё0-9_]*|актуал[a-zа-яё0-9_]*|име(?:ет|ют)\s+значения|работа[a-zа-яё0-9_]*|знаю|знаком[a-zа-яё0-9_]*|владею|пробовал[a-zа-яё0-9_]*|умею|изучал[a-zа-яё0-9_]*|сталкивал[a-zа-яё0-9_]*|писал[a-zа-яё0-9_]*|имею\s+опыта)|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used)(?![a-zа-яё0-9_])/i;
+  const prefixRe = /(?<![a-zа-яё0-9_])(?:не\s+(?:требу[a-zа-яё0-9_]*|потребу[a-zа-яё0-9_]*|нуж(?:ен|н[аоы])|использ[a-zа-яё0-9_]*|примен[a-zа-яё0-9_]*|актуал[a-zа-яё0-9_]*|име(?:ет|ют)\s+значения|работа[a-zа-яё0-9_]*|знаю|знаком[a-zа-яё0-9_]*|владею|пробовал[a-zа-яё0-9_]*|умею|изучал[a-zа-яё0-9_]*|сталкивал[a-zа-яё0-9_]*|писал[a-zа-яё0-9_]*|имею\s+опыта)|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used|нет\s+(?:опыта|навыков|знани[йя])|без\s+(?:(?:коммерческ[a-zа-яё0-9_]*|глубок[a-zа-яё0-9_]*|предварительн[a-zа-яё0-9_]*|промышленн[a-zа-яё0-9_]*|практическ[a-zа-яё0-9_]*|прям[a-zа-яё0-9_]*|обязательн[a-zа-яё0-9_]*)\s+)?(?:опыта|знани[йя]|навыков|использован[a-zа-яё0-9_]*|применен[a-zа-яё0-9_]*)|без(?=\s+$)|отсутству[a-zа-яё0-9_]*\s+опыт[a-zа-яё0-9_]*|переписыва[a-zа-яё0-9_]*\s+с|отказыва[a-zа-яё0-9_]*\s+от|уходим\s+с|хочу\s+(?:изучить|освоить|попробовать)|планирую|without\s+(?:(?:prior|deep|commercial|hands-on|direct|previous)\s+)?(?:experience|knowledge|exposure|using|use)|without(?=\s+$)|no\s+(?:experience|knowledge|exposure)|not\s+(?:familiar|experienced|using)|never\s+(?:used|worked|tried)|(?:do\s+not|don['’]t)\s+use|neither)(?![a-zа-яё0-9_])[ \t:—–-]+(?:(?:[a-zа-яё0-9_]+)[ \t:—–-]+){0,3}$/i;
+  const suffixRe = /^[ \t—–-]*(?:(?!(?:и|или|а|но|однако|зато|не|без|нуж(?:ен|н[аоы])|требу[a-zа-яё0-9_]*|обязател[a-zа-яё0-9_]*|желател[a-zа-яё0-9_]*|is|are|isn['’]t|aren['’]t|and|or|nor|but|however|not|no|without|need|required)(?![a-zа-яё0-9_]))[a-zа-яё]{1,20}[ \t—–-]+){0,2}?(не\s+(?:требу[a-zа-яё0-9_]*|потребу[a-zа-яё0-9_]*|нуж(?:ен|н[аоы])|использ[a-zа-яё0-9_]*|примен[a-zа-яё0-9_]*|актуал[a-zа-яё0-9_]*|име(?:ет|ют)\s+значения|работа[a-zа-яё0-9_]*|знаю|знаком[a-zа-яё0-9_]*|владею|пробовал[a-zа-яё0-9_]*|умею|изучал[a-zа-яё0-9_]*|сталкивал[a-zа-яё0-9_]*|писал[a-zа-яё0-9_]*|имею\s+опыта)|(?:(?:is|are)\s+not|isn['’]t|aren['’]t|not)\s+(?:required|needed|used|necessary)|no\s+longer\s+used)(?![a-zа-яё0-9_])/i;
+  const inlineSingularRe = /(?:^|[^а-яёa-z])(?:и|and)\s+(?:не\s+(?:требуется|потребуется|нуж(?:ен|на|но)|используется|применяется)|(?:is\s+not|isn['’]t)\s+(?:required|needed|used|necessary))\s+$/i;
   const pluralRe = /(?:ются|нужны|актуальны|используем|применяем|имеют\s+значения)$|^(?:are|not|no longer)/i;
   const lookalikes = {"А": "A", "а": "a", "В": "B", "С": "C", "с": "c", "Е": "E", "е": "e", "Н": "H", "К": "K", "к": "k", "М": "M", "О": "O", "о": "o", "Р": "P", "р": "p", "Т": "T", "Х": "X", "х": "x", "У": "y"};
   const names = new Map(KNOWN_SKILLS.map(name => [name, name]));
@@ -233,11 +234,12 @@
       }
     }
     const spans = [];
-    for (let i = 0; i < text.length; i++) {
-      if (starts.has(i)) {
-        const span = starts.get(i);
+    let stopPos = 0;
+    for (const pos of Array.from(starts.keys()).sort((a, b) => a - b)) {
+      if (pos >= stopPos) {
+        const span = starts.get(pos);
         spans.push(span);
-        i = span.end - 1;
+        stopPos = span.end;
       }
     }
     const found = new Set();
@@ -245,7 +247,7 @@
       const first = i;
       const lead = text.slice(i ? spans[i-1].end : 0, spans[i].start).split(boundaryRe).at(-1);
       const positive = positiveRe.test(lead.trimEnd());
-      const inline = /(?:^|[^а-яёa-z])(?:и|and)\s+не\s+требуется\s+$/i.test(lead);
+      const inline = inlineSingularRe.test(lead);
       let completed = false, suffixStart = first;
       while (i+1 < spans.length) {
         const gap = text.slice(spans[i].end, spans[i+1].start).trim();
@@ -259,8 +261,9 @@
       }
       if (prefixRe.test(lead)) continue;
       const suffix = text.slice(spans[i].end, spans[i+1]?.start).match(suffixRe);
-      const barePair = !lead.trim() && completed && suffix && /^is/i.test(suffix[0].trimStart());
-      const many = suffix && (barePair || headRe.test(lead.trimEnd()) || pluralRe.test(suffix[0].replace(/^[ \t—–-]*/, "")));
+      const pred = suffix ? suffix[1] : "";
+      const barePair = !lead.trim() && completed && suffix && /^is/i.test(pred);
+      const many = suffix && (barePair || headRe.test(lead.trimEnd()) || pluralRe.test(pred));
       const stop = suffix ? (many ? suffixStart : i) : i+1;
       for (let j = first; j < stop; j++) found.add(spans[j].term);
     }
@@ -300,14 +303,32 @@
   function calcGrossFromNet2026(targetNetMonthly) {
     const target = Math.max(0, Number(targetNetMonthly) || 0);
     if (!target) return calcNetMonthly2026(0);
-    let lo = target;
-    let hi = target / 0.75;
-    for (let i = 0; i < 40; i += 1) {
-      const mid = (lo + hi) / 2;
-      if (calcNetMonthly2026(mid).netMonthly < target) lo = mid;
-      else hi = mid;
+    const brackets = [
+      [2400000, 0.13],
+      [5000000, 0.15],
+      [20000000, 0.18],
+      [50000000, 0.20],
+      [Infinity, 0.22]
+    ];
+    let remNet = target * 12;
+    let grossAnnual = 0;
+    let prevCap = 0;
+    for (const [cap, rate] of brackets) {
+      const keep = 1 - rate;
+      if (cap === Infinity) {
+        grossAnnual += remNet / keep;
+        break;
+      }
+      const maxBandNet = (cap - prevCap) * keep;
+      if (remNet <= maxBandNet) {
+        grossAnnual += remNet / keep;
+        break;
+      }
+      grossAnnual += cap - prevCap;
+      remNet -= maxBandNet;
+      prevCap = cap;
     }
-    return calcNetMonthly2026(hi);
+    return calcNetMonthly2026(grossAnnual / 12);
   }
 
   function computeSalary(amount, mode) {
@@ -339,21 +360,23 @@
 
   function stripHtmlLinear(raw) {
     const s = String(raw || "");
-    let out = "";
+    const chunks = [];
     let inTag = false;
+    let segStart = 0;
     for (let i = 0; i < s.length; i += 1) {
       const ch = s[i];
       if (ch === "<") {
+        if (!inTag && i > segStart) chunks.push(s.slice(segStart, i));
         inTag = true;
-        out += " ";
+        chunks.push(" ");
       } else if (ch === ">" && inTag) {
         inTag = false;
-        out += " ";
-      } else if (!inTag) {
-        out += ch;
+        segStart = i + 1;
+        chunks.push(" ");
       }
     }
-    return out.replace(/\s+/g, " ").trim();
+    if (!inTag && segStart < s.length) chunks.push(s.slice(segStart));
+    return chunks.join("").replace(/\s+/g, " ").trim();
   }
 
   function extractLdJsonBlocks(src) {
@@ -394,8 +417,8 @@
       try {
         const obj = JSON.parse(block.trim());
         const stack = Array.isArray(obj) ? obj.slice() : [obj];
-        while (stack.length) {
-          const cur = stack.shift();
+        for (let qi = 0; qi < stack.length; qi += 1) {
+          const cur = stack[qi];
           if (!cur || typeof cur !== "object") continue;
           const t = cur["@type"];
           if (t === "JobPosting" || (Array.isArray(t) && t.includes("JobPosting"))) {
@@ -525,8 +548,9 @@
       .map((s) => s.replace(/^[\s•\-–—*]+/, "").trim())
       .filter((s) => s.length >= 24 && s.length <= 220);
     const matched = exact.concat(implied);
+    const matchedSet = new Set(matched);
     const factLines = lines
-      .filter((line) => matched.some((s) => line.toLowerCase().includes(s)))
+      .filter((line) => extractSkills(line).some((s) => matchedSet.has(s)))
       .slice(0, 2);
     const chosen = factLines.length ? factLines : lines.slice(0, 2);
     const skillsLine = matched.length
@@ -568,8 +592,13 @@
     }
   }
 
+  const _NON_PAY_CLAUSE_RX = /(?:преми[а-яё]*|бонус[а-яё]*|дмс|обучени[а-яё]*|питани[а-яё]*|в\s+год|\/year|за\s+год|годов[а-яё]*|за\s+час|за\s+смену)/i;
+  const _BASE_OR_LOWER_RX = /(?:^|\s)от\s+\d{2,3}|(?:^|[^a-zа-яё0-9_])(?:оклад|зарплат[а-яё]*|з\/п)\s*[:—-]?\s*(?:от\s+)?\d{2,3}|(?:^|\s)\d{2,3}(?:[\s_\u00a0\u202f]?\d{3})?\s*(?:к|k|тыс\.?)?\s*[-–—]\s*\d{2,3}/i;
+  const _CEILING_CLAUSE_RX = /(?:^|\s)до\s+\d{2,3}(?:[\s_\u00a0\u202f]?\d{3})?\s*(?:к|k|тыс\.?)?\s*(?:₽|руб|р\.|rub|rur|на\s+руки|gross|net)/i;
+  const _MAX_TEXT_ANALYZE_CHARS = 50000;
+
   function analyze() {
-    const resumeText = document.getElementById("try-resume").value.trim();
+    const resumeText = document.getElementById("try-resume").value.trim().slice(0, _MAX_TEXT_ANALYZE_CHARS);
     const vacText = document.getElementById("try-vacancy").value.trim();
     const salaryInput = document.getElementById("try-gross");
     let salVal = Number(salaryInput.value) || 0;
@@ -601,7 +630,7 @@
       out.appendChild(warning);
       return;
     }
-    const effectiveVacText = htmlParsed ? htmlParsed.text : vacText;
+    const effectiveVacText = (htmlParsed ? htmlParsed.text : vacText).slice(0, _MAX_TEXT_ANALYZE_CHARS);
     if (!salaryInput.value && htmlParsed && htmlParsed.salary && ["RUR", "RUB"].includes(htmlParsed.currency)) {
       salVal = htmlParsed.salary;
       salaryInput.value = String(salVal);
@@ -644,12 +673,9 @@
     const payClauses = effectiveVacText
       .toLowerCase()
       .split(/[;\n,!?]+|\s+\+\s+|\s+и\s+/);
-    const nonPayClauseRx = /(?:преми[а-яё]*|бонус[а-яё]*|дмс|обучени[а-яё]*|питани[а-яё]*|в\s+год|\/year|за\s+год|годов[а-яё]*|за\s+час|за\s+смену)/i;
-    const baseOrLowerRx = /(?:^|\s)от\s+\d{2,3}|(?:^|[^a-zа-яё0-9_])(?:оклад|зарплат[а-яё]*|з\/п)\s*[:—-]?\s*(?:от\s+)?\d{2,3}|(?:^|\s)\d{2,3}(?:[\s_\u00a0\u202f]?\d{3})?\s*(?:к|k|тыс\.?)?\s*[-–—]\s*\d{2,3}/i;
-    const ceilingClauseRx = /(?:^|\s)до\s+\d{2,3}(?:[\s_\u00a0\u202f]?\d{3})?\s*(?:к|k|тыс\.?)?\s*(?:₽|руб|р\.|rub|rur|на\s+руки|gross|net)/i;
-    const relevantPayClauses = payClauses.filter((c) => !nonPayClauseRx.test(c));
-    const ceilingTextHit = relevantPayClauses.some((c) => ceilingClauseRx.test(c)) &&
-      !relevantPayClauses.some((c) => baseOrLowerRx.test(c));
+    const relevantPayClauses = payClauses.filter((c) => !_NON_PAY_CLAUSE_RX.test(c));
+    const ceilingTextHit = relevantPayClauses.some((c) => _CEILING_CLAUSE_RX.test(c)) &&
+      !relevantPayClauses.some((c) => _BASE_OR_LOWER_RX.test(c));
     if ((htmlParsed && htmlParsed.ceilingOnly) || ceilingTextHit) {
       flags.push({
         level: "WARN",
@@ -699,8 +725,9 @@
       explanation = "Слишком много пробелов по требованиям — лучше сфокусироваться на более близких ролях.";
     }
 
-    const slopHits = letterText
-      ? AI_SLOP.filter((p) => letterText.toLowerCase().includes(p))
+    const letterLow = letterText ? letterText.toLowerCase() : "";
+    const slopHits = letterLow
+      ? AI_SLOP.filter((p) => letterLow.includes(p))
       : [];
     const elapsedMs = Math.max(0.1, performance.now() - t0).toFixed(1);
 
@@ -724,7 +751,7 @@
       bar.setAttribute("aria-label", "Процент совпадения навыков: " + scorePct + "%");
       shell.appendChild(bar);
     }
-    if (ndfl.grossMonthly > 0 && new Date().getFullYear() === 2027) {
+    if (ndfl.grossMonthly > 0 && mrotNow.year >= 2027) {
       shell.appendChild(el("p", "muted", "Проверен федеральный МРОТ (28 935 ₽, 357-ФЗ). " +
         "Ориентиры по региональным соглашениям на 2027 год (ст. 133.1 ТК РФ) — Москва 43 107 ₽, " +
         "Санкт-Петербург 33 550 ₽. Уточните применимость соглашения и районные коэффициенты."));

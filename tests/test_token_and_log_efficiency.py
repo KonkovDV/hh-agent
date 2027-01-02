@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -146,3 +148,66 @@ def test_context_audit_and_agent_gate_distilled_failure() -> None:
     err_text = rep["failures"][0]["err"]
     assert "AssertionError: boom" in err_text
     assert "ghp_1234567890" not in err_text
+
+
+def test_aud01_aud02_aud08_run_check_distill_quoted_secrets_and_code_slice_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gate = _load_script("agent_gate")
+    log_distill = _load_script("log_distill")
+    code_slice = _load_script("code_slice")
+
+    long_stdout = "\n".join(
+        [
+            "=== FAILURES ===",
+            "___ test_deep_failure ___",
+            *[f'  File "/usr/lib/python3.12/site-packages/_pytest/runner.py", line {i}, in run' for i in range(25)],
+            '  File "src/hh_agent/application/scoring.py", line 10, in score',
+            'E   AssertionError: deep_boom HH_AGENT_MCP_TOKEN="quoted_tok_123456"',
+            "=== short test summary info ===",
+            "FAILED tests/test_scoring.py::test_deep_failure - AssertionError: deep_boom",
+            "." * 450,
+        ]
+    )
+    assert len(long_stdout) > 1000
+    monkeypatch.setattr(
+        gate.subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(returncode=1, stdout=long_stdout, stderr=""),
+    )
+    outcome = gate._run_check(gate.GateCheck("pytest_fast", ("pytest",)), root=ROOT, env={})
+    assert outcome.ok is False
+    assert "AssertionError: deep_boom" in outcome.snippet
+    assert "quoted_tok_123456" not in outcome.snippet
+
+    watch_frames: list[str] = []
+    for i in range(10):
+        watch_frames.append("Refreshing checks status every 5 seconds.")
+        watch_frames.append(f"X ci-job failed attempt {i}")
+    watch_frames.extend(
+        [
+            "Refreshing checks status every 5 seconds.",
+            "X ci-job failed final",
+            'HH_AGENT_MCP_TOKEN="quoted_tok_123456"',
+            "OPENAI_API_KEY='quoted_key_abcdef1234'",
+            "Authorization: Basic dXNlcjpzZWNyZXRwYXNz",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIE_FAKE_KEY_BODY_123456\n-----END RSA PRIVATE KEY-----",
+            "id=vac-89991234567 phone=79991234567 intl=+49 170 5556677",
+        ]
+    )
+    rep = log_distill.distill_log("\n".join(watch_frames), profile="auto")
+    assert rep["profile"] == "ci"
+    assert rep["error_count"] == 1
+    for secret in (
+        "quoted_tok_123456",
+        "quoted_key_abcdef1234",
+        "dXNlcjpzZWNyZXRwYXNz",
+        "MIIE_FAKE_KEY_BODY_123456",
+        "79991234567",
+        "5556677",
+    ):
+        assert secret not in rep["text"]
+    assert "id=vac-89991234567" in rep["text"]
+
+    with pytest.raises(ValueError, match="Invalid base_ref"):
+        code_slice.map_diff_symbols("--output=evil", root=ROOT)

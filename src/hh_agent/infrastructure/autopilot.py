@@ -153,7 +153,11 @@ class AutopilotController:
         cooldown = ChallengeCooldown()
         initial_stamps = repo.counted_timestamps_since(ref - timedelta(days=1))
         notifier = (
-            TelegramNotifier(settings.tg_bot_token, settings.tg_admin_chat_id)
+            TelegramNotifier(
+                settings.tg_bot_token,
+                settings.tg_admin_chat_id,
+                admin_user_id=settings.tg_admin_user_id or None,
+            )
             if settings.tg_enabled and settings.tg_bot_token and settings.tg_admin_chat_id
             else ConsoleNotifier()
         )

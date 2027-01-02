@@ -38,7 +38,7 @@ runInNewContext(source.replace("function extractSkills(raw) {", "expose(extractS
   FileReader: class { readAsText(file) { this.result = file.text; this.onload(); } },
 });
 const parity = JSON.parse(readFileSync(new URL("../tests/negation_parity_cases.json", import.meta.url), "utf8"));
-assert.ok(parity.length >= 71);
+assert.ok(parity.length >= 86);
 for (const [text, expected] of parity) assert.deepEqual([...extract(text)], expected, text);
 console.log("Negation parity:", parity.length);
 
@@ -154,6 +154,17 @@ assert.doesNotMatch(singularHeadAndNoLead, /php/i);
 salary.value = "350000";
 salary.events.input();
 assert.match(analyze(saved({minValue: 180000})), /350000/);
+field("try-resume").value =
+  "Разработал много сервисов и алгоритмов для внутренней аналитики.\n" +
+  "Написал микросервис на Go и Docker для биллинга с 99.9% SLA.";
+const draftOut = analyze("Требуется Go и Docker для высоконагруженного биллинга.");
+const draftPart = draftOut.split("Чистыйчерновикписьмаповашимфактам")[1] || "";
+assert.match(draftPart, /микросервис/i);
+assert.doesNotMatch(draftPart, /многосервисов/i);
+for (const presetId of ["preset-it", "preset-pm", "preset-risk"]) {
+  field(presetId).events.click();
+  assert.ok(field("try-results").textContent.length > 50, "Preset " + presetId + " produced empty output");
+}
 field("try-clear-btn").events.click();
 assert.equal(salary.value, "");
-console.log("OK: file merge, salary, vacancy changes, validity and reset");
+console.log("OK: file merge, salary, vacancy changes, validity, presets, draft grounding and reset");

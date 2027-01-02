@@ -21,9 +21,13 @@ TG_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 _NAME_PART = r"[A-ZА-ЯЁ][A-Za-zА-Яа-яёЁ]{1,39}(?:-[A-ZА-ЯЁ][A-Za-zА-Яа-яёЁ]{1,39})?"
+_NAME_STOP = (
+    r"(?:на|по|из|от|до|для|или|но|не|мы|вы|он|она|они|мой|моя|моё|мое|"
+    r"живу|работаю|пишу|ищу|and|or|from|with|for|the|am|is|working|based)\b"
+)
 CALLED_NAME_RE = re.compile(
     r"(?i:\b(меня\s+зовут|мо[её]\s+имя|my\s+name\s+is))\s+"
-    rf"((?i:{_NAME_PART})(?:[ \t]+{_NAME_PART}){{0,2}})\b"
+    rf"((?i:{_NAME_PART}(?:[ \t]+(?!{_NAME_STOP}){_NAME_PART}){{0,2}}))\b"
 )
 
 ANONYMIZATION_DISCLAIMER = (
@@ -43,6 +47,23 @@ class PIIRedactor:
 
     def __init__(self, extra_names: list[str] | tuple[str, ...] = ()) -> None:
         self.extra_names = [name.strip() for name in extra_names if name and name.strip()]
+        self._extra_name_pattern = self._compile_name_pattern(self.extra_names)
+
+    @staticmethod
+    def _compile_name_pattern(names: list[str] | tuple[str, ...]) -> re.Pattern[str] | None:
+        candidates: list[str] = []
+        for full_name in names:
+            clean = full_name.strip()
+            if not clean:
+                continue
+            candidates.append(clean)
+            parts = clean.split()
+            if len(parts) >= 2:
+                candidates.extend(p for p in parts if len(p) >= 3)
+        if not candidates:
+            return None
+        ordered = sorted(set(candidates), key=len, reverse=True)
+        return re.compile(rf"(?<!\w)(?:{'|'.join(re.escape(n) for n in ordered)})(?!\w)", re.IGNORECASE)
 
     def redact(self, text: str, known_names: list[str] | tuple[str, ...] = ()) -> RedactionResult:
         mapping: dict[str, str] = {}
@@ -61,19 +82,15 @@ class PIIRedactor:
         redacted = text
 
         # 1. Явно переданные ФИО (и отдельные имя/фамилия длиной >= 3)
-        all_names = list(self.extra_names) + [n.strip() for n in known_names if n and n.strip()]
-        candidates: list[str] = []
-        for full_name in all_names:
-            candidates.append(full_name)
-            parts = full_name.split()
-            if len(parts) >= 2:
-                candidates.extend(p for p in parts if len(p) >= 3)
-        # Сортируем от длинных к коротким, чтобы сначала заменить полное ФИО.
-        for name in sorted(set(candidates), key=len, reverse=True):
-            pattern = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.IGNORECASE)
+        name_pat = (
+            self._compile_name_pattern([*self.extra_names, *known_names])
+            if known_names
+            else self._extra_name_pattern
+        )
+        if name_pat is not None:
             def _sub_name(match: re.Match[str]) -> str:
                 return _replace_with_token("NAME", match.group(0))
-            redacted = pattern.sub(_sub_name, redacted)
+            redacted = name_pat.sub(_sub_name, redacted)
 
         # 2. Фраза самопредставления, ссылки профилей, email, Telegram и телефоны
         redacted = CALLED_NAME_RE.sub(

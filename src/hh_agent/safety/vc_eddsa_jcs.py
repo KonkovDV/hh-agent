@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -31,24 +32,107 @@ DATA_INTEGRITY_PROOF_TYPE: Final = "DataIntegrityProof"
 # Параметры скрученной кривой Эдвардса Curve25519 по RFC 8032 Section 5.1
 _P: Final = (1 << 255) - 19
 _L: Final = (1 << 252) + 27742317777372353535851937790883648493
-_D: Final = (-121665 * pow(121666, _P - 2, _P)) % _P
-_TWO_D: Final = (2 * _D) % _P
-_SQRT_M1: Final = pow(2, (_P - 1) // 4, _P)
+# Параметры кривой (_D, _TWO_D, _SQRT_M1, _BASE_POINT) инициализируются лениво в _get_curve_params().
+# (см. _get_curve_params)
+# (см. _get_curve_params)
 
 _B58_ALPHABET: Final = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _B58_INDEX: Final = {ch: idx for idx, ch in enumerate(_B58_ALPHABET)}
 _ED25519_MULTICODEC_PREFIX: Final = b"\xed\x01"
 
 _ExtPoint = tuple[int, int, int, int]
+_CURVE_LOCK = threading.Lock()
+_CURVE_PARAMS: tuple[int, int, int, _ExtPoint] | None = None
+_BASE_WINDOWS: tuple[tuple[_ExtPoint, ...], ...] | None = None
+
+
+def _get_curve_params() -> tuple[int, int, int, _ExtPoint]:
+    global _CURVE_PARAMS
+    params = _CURVE_PARAMS
+    if params is not None:
+        return params
+    with _CURVE_LOCK:
+        if _CURVE_PARAMS is None:
+            d = (-121665 * pow(121666, _P - 2, _P)) % _P
+            two_d = (2 * d) % _P
+            sqrt_m1 = pow(2, (_P - 1) // 4, _P)
+            base_pt = _make_base_point(d=d, sqrt_m1=sqrt_m1)
+            _CURVE_PARAMS = (d, two_d, sqrt_m1, base_pt)
+        return _CURVE_PARAMS
+
+
+def _get_base_windows() -> tuple[tuple[_ExtPoint, ...], ...]:
+    global _BASE_WINDOWS
+    windows = _BASE_WINDOWS
+    if windows is not None:
+        return windows
+    _, two_d, _, base_pt = _get_curve_params()
+    with _CURVE_LOCK:
+        if _BASE_WINDOWS is None:
+            built: list[tuple[_ExtPoint, ...]] = []
+            cur = base_pt
+            for _ in range(64):
+                row: list[_ExtPoint] = [_NEUTRAL_POINT, cur]
+                for _ in range(14):
+                    row.append(_point_add(row[-1], cur, two_d))
+                built.append(tuple(row))
+                cur = _point_double(_point_double(_point_double(_point_double(cur))))
+            _BASE_WINDOWS = tuple(built)
+        return _BASE_WINDOWS
+
+
+def _point_double(p: _ExtPoint) -> _ExtPoint:
+    x1, y1, z1, _ = p
+    a = (x1 * x1) % _P
+    b = (y1 * y1) % _P
+    c = (2 * z1 * z1) % _P
+    h = (a + b) % _P
+    s = (x1 + y1) % _P
+    e = (h - s * s) % _P
+    g = (a - b) % _P
+    f = (c + g) % _P
+    return ((e * f) % _P, (g * h) % _P, (f * g) % _P, (e * h) % _P)
+
+
+def _points_equal(p1: _ExtPoint, p2: _ExtPoint) -> bool:
+    return ((p1[0] * p2[2] - p2[0] * p1[2]) % _P == 0) and ((p1[1] * p2[2] - p2[1] * p1[2]) % _P == 0)
+
+
+def _is_neutral(p: _ExtPoint) -> bool:
+    return (p[0] % _P == 0) and ((p[1] - p[2]) % _P == 0)
+
+
+def _scalar_mult_base(scalar: int) -> _ExtPoint:
+    k = scalar
+    if k <= 0:
+        return _NEUTRAL_POINT
+    if k >= (1 << 256):
+        k %= _L
+    _, two_d, _, _ = _get_curve_params()
+    windows = _get_base_windows()
+    acc = _NEUTRAL_POINT
+    idx = 0
+    while k > 0:
+        nib = k & 0xF
+        if nib:
+            pt = windows[idx][nib]
+            acc = pt if acc is _NEUTRAL_POINT else _point_add(acc, pt, two_d)
+        k >>= 4
+        idx += 1
+    return acc
+
+
 _NEUTRAL_POINT: Final[_ExtPoint] = (0, 1, 1, 0)
 
 
-def _recover_x(y: int, sign: int) -> int:
+def _recover_x(y: int, sign: int, *, d: int | None = None, sqrt_m1: int | None = None) -> int:
+    if d is None or sqrt_m1 is None:
+        d, _, sqrt_m1, _ = _get_curve_params()
     if y < 0 or y >= _P:
         raise ValueError("Координата y вне поля F_p")
     y2 = (y * y) % _P
     u = (y2 - 1) % _P
-    v = (_D * y2 + 1) % _P
+    v = (d * y2 + 1) % _P
     v3 = (v * v * v) % _P
     v7 = (v3 * v3 * v) % _P
     x = (u * v3 * pow(u * v7 % _P, (_P - 5) // 8, _P)) % _P
@@ -56,7 +140,7 @@ def _recover_x(y: int, sign: int) -> int:
     if check == u:
         pass
     elif check == (-u) % _P:
-        x = (x * _SQRT_M1) % _P
+        x = (x * sqrt_m1) % _P
     else:
         raise ValueError("Точка не лежит на кривой Ed25519")
     if x == 0 and sign == 1:
@@ -66,21 +150,23 @@ def _recover_x(y: int, sign: int) -> int:
     return x
 
 
-def _make_base_point() -> _ExtPoint:
+def _make_base_point(*, d: int | None = None, sqrt_m1: int | None = None) -> _ExtPoint:
     by = (4 * pow(5, _P - 2, _P)) % _P
-    bx = _recover_x(by, 0)
+    bx = _recover_x(by, 0, d=d, sqrt_m1=sqrt_m1)
     return (bx, by, 1, (bx * by) % _P)
 
 
-_BASE_POINT: Final[_ExtPoint] = _make_base_point()
+# _BASE_POINT инициализируется лениво в _get_curve_params()
 
 
-def _point_add(p1: _ExtPoint, p2: _ExtPoint) -> _ExtPoint:
+def _point_add(p1: _ExtPoint, p2: _ExtPoint, two_d: int | None = None) -> _ExtPoint:
+    if two_d is None:
+        _, two_d, _, _ = _get_curve_params()
     x1, y1, z1, t1 = p1
     x2, y2, z2, t2 = p2
     a = ((y1 - x1) * (y2 - x2)) % _P
     b = ((y1 + x1) * (y2 + x2)) % _P
-    c = (t1 * _TWO_D * t2) % _P
+    c = (t1 * two_d * t2) % _P
     d = (2 * z1 * z2) % _P
     e = (b - a) % _P
     f = (d - c) % _P
@@ -90,15 +176,31 @@ def _point_add(p1: _ExtPoint, p2: _ExtPoint) -> _ExtPoint:
 
 
 def _scalar_mult(scalar: int, point: _ExtPoint) -> _ExtPoint:
-    acc = _NEUTRAL_POINT
-    addend = point
     k = scalar
-    while k > 0:
-        if k & 1:
-            acc = _point_add(acc, addend)
-        addend = _point_add(addend, addend)
-        k >>= 1
+    if k <= 0:
+        return _NEUTRAL_POINT
+    _, two_d, _, _ = _get_curve_params()
+    table: list[_ExtPoint] = [_NEUTRAL_POINT, point]
+    for _ in range(14):
+        table.append(_point_add(table[-1], point, two_d))
+    acc = _NEUTRAL_POINT
+    shift = ((k.bit_length() - 1) // 4) * 4
+    while shift >= 0:
+        if acc is not _NEUTRAL_POINT:
+            acc = _point_double(_point_double(_point_double(_point_double(acc))))
+        nib = (k >> shift) & 0xF
+        if nib:
+            acc = table[nib] if acc is _NEUTRAL_POINT else _point_add(acc, table[nib], two_d)
+        shift -= 4
     return acc
+
+
+
+
+
+
+
+
 
 
 def _encode_point(point: _ExtPoint) -> bytes:
@@ -139,15 +241,15 @@ def generate_ed25519_seed() -> bytes:
 def ed25519_public_key_from_seed(seed_32: bytes) -> bytes:
     """Вычисляет 32-байтовый публичный ключ Ed25519 из 32-байтового seed по RFC 8032."""
     secret_scalar, _ = _clamp_seed(seed_32)
-    return _encode_point(_scalar_mult(secret_scalar, _BASE_POINT))
+    return _encode_point(_scalar_mult_base(secret_scalar))
 
 
 def ed25519_sign(seed_32: bytes, message: bytes) -> bytes:
     """Формирует детерминированную 64-байтовую подпись Ed25519 по RFC 8032."""
     secret_scalar, prefix = _clamp_seed(seed_32)
-    pub_bytes = _encode_point(_scalar_mult(secret_scalar, _BASE_POINT))
+    pub_bytes = _encode_point(_scalar_mult_base(secret_scalar))
     r_scalar = int.from_bytes(hashlib.sha512(prefix + message).digest(), "little") % _L
-    r_bytes = _encode_point(_scalar_mult(r_scalar, _BASE_POINT))
+    r_bytes = _encode_point(_scalar_mult_base(r_scalar))
     k_scalar = int.from_bytes(hashlib.sha512(r_bytes + pub_bytes + message).digest(), "little") % _L
     s_scalar = (r_scalar + k_scalar * secret_scalar) % _L
     return r_bytes + s_scalar.to_bytes(32, "little")
@@ -167,12 +269,12 @@ def ed25519_verify(public_key_32: bytes, message: bytes, signature_64: bytes) ->
     except ValueError:
         return False
     # Отклоняем публичные ключи малого порядка (8 * A == O)
-    if _encode_point(_scalar_mult(8, a_pt)) == _encode_point(_NEUTRAL_POINT):
+    if _is_neutral(_point_double(_point_double(_point_double(a_pt)))):
         return False
     k_scalar = int.from_bytes(hashlib.sha512(r_bytes + public_key_32 + message).digest(), "little") % _L
-    lhs = _scalar_mult(s_scalar, _BASE_POINT)
+    lhs = _scalar_mult_base(s_scalar)
     rhs = _point_add(r_pt, _scalar_mult(k_scalar, a_pt))
-    return _encode_point(lhs) == _encode_point(rhs)
+    return _points_equal(lhs, rhs)
 
 
 def encode_multibase_b58btc(data: bytes) -> str:

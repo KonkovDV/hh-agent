@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final
+from weakref import WeakKeyDictionary
 
 from hh_agent.domain.models import CandidateProfile, ResumeSlot, Vacancy, utc_now
 
@@ -218,6 +219,50 @@ class SlotSelection:
     candidates: list[dict[str, float | str]]
 
 
+_PROFILE_TOKENS_CACHE: WeakKeyDictionary[CandidateProfile, tuple[frozenset[str], frozenset[str]]] = WeakKeyDictionary()
+_SLOT_TOKENS_CACHE: WeakKeyDictionary[
+    CandidateProfile,
+    dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]],
+] = WeakKeyDictionary()
+
+
+def _profile_tokens(profile: CandidateProfile) -> tuple[frozenset[str], frozenset[str]]:
+    cached = _PROFILE_TOKENS_CACHE.get(profile)
+    if cached is not None:
+        return cached
+    cand_skill_tokens: set[str] = set()
+    for skill in profile.all_known_skills():
+        cand_skill_tokens.update(canonicalize_skill_phrase(skill))
+    cand_text_tokens: set[str] = set(cand_skill_tokens)
+    for fact in profile.evidence_facts:
+        cand_text_tokens.update(tokenize_tech(fact.exact_claim))
+    for slot in profile.resume_slots:
+        cand_text_tokens.update(tokenize_tech(slot.title))
+    result = (frozenset(cand_skill_tokens), frozenset(cand_text_tokens))
+    _PROFILE_TOKENS_CACHE[profile] = result
+    return result
+
+
+def _slot_tokens_map(profile: CandidateProfile) -> dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]]:
+    cached = _SLOT_TOKENS_CACHE.get(profile)
+    if cached is not None:
+        return cached
+    mapping: dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]] = {}
+    for slot in profile.resume_slots:
+        slot_skill_tokens: set[str] = set()
+        for skill in slot.key_skills:
+            slot_skill_tokens.update(canonicalize_skill_phrase(skill))
+        slot_fact_tokens: set[str] = set(slot_skill_tokens)
+        for fact in profile.facts_for_slot(slot):
+            slot_fact_tokens.update(tokenize_tech(fact.exact_claim))
+            for skill in fact.skills:
+                slot_fact_tokens.update(canonicalize_skill_phrase(skill))
+        slot_title_tokens = frozenset(tokenize_tech(slot.title))
+        mapping[slot.resume_id] = (frozenset(slot_skill_tokens), frozenset(slot_fact_tokens), slot_title_tokens)
+    _SLOT_TOKENS_CACHE[profile] = mapping
+    return mapping
+
+
 class Tier1HybridScorer:
     """Быстрый локальный гибридный ранкер (точка замены на Cross-Encoder в Phase 2)."""
 
@@ -229,15 +274,7 @@ class Tier1HybridScorer:
     ) -> Tier1Breakdown:
         ref_now = now or utc_now()
 
-        cand_skill_tokens: set[str] = set()
-        for skill in profile.all_known_skills():
-            cand_skill_tokens.update(canonicalize_skill_phrase(skill))
-
-        cand_text_tokens: set[str] = set(cand_skill_tokens)
-        for fact in profile.evidence_facts:
-            cand_text_tokens.update(tokenize_tech(fact.exact_claim))
-        for slot in profile.resume_slots:
-            cand_text_tokens.update(tokenize_tech(slot.title))
+        cand_skill_tokens, cand_text_tokens = _profile_tokens(profile)
 
         # 1. Покрытие key_skills
         vac_skills = list(vacancy.key_skills)
@@ -383,16 +420,9 @@ class ResumeSlotSelector:
         best_slot = profile.resume_slots[0]
         best_score = -10.0
 
+        slot_tokens = _slot_tokens_map(profile)
         for slot in profile.resume_slots:
-            slot_skill_tokens: set[str] = set()
-            for skill in slot.key_skills:
-                slot_skill_tokens.update(canonicalize_skill_phrase(skill))
-
-            slot_fact_tokens: set[str] = set(slot_skill_tokens)
-            for fact in profile.facts_for_slot(slot):
-                slot_fact_tokens.update(tokenize_tech(fact.exact_claim))
-                for skill in fact.skills:
-                    slot_fact_tokens.update(canonicalize_skill_phrase(skill))
+            slot_skill_tokens, slot_fact_tokens, slot_title_tokens = slot_tokens[slot.resume_id]
 
             # Покрытие контекста вакансии именно этим слотом
             vac_tech = vac_context_tokens & PARSER_TECH_TERMS
@@ -415,7 +445,7 @@ class ResumeSlotSelector:
 
             role_bonus = 0.12 if vac_role and slot.professional_role.strip().lower() == vac_role else 0.0
 
-            slot_title_tokens = set(tokenize_tech(slot.title))
+            # slot_title_tokens precomputed via _slot_tokens_map(profile)
             title_bonus = (
                 0.15 * (len(vac_title_tokens & slot_title_tokens) / len(slot_title_tokens))
                 if vac_title_tokens and slot_title_tokens

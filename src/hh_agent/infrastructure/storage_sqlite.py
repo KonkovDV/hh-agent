@@ -30,8 +30,8 @@ from hh_agent.domain.models import (
     utc_now,
 )
 from hh_agent.safety.jcs_merkle import (
+    _encode_jcs_string,
     build_journal_merkle,
-    canonicalize_jcs,
     inclusion_proof,
     leaf_hash,
     merkle_root,
@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS interview_meetings (
     details TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_meetings_start ON interview_meetings(start);
+CREATE INDEX IF NOT EXISTS idx_meetings_vacancy ON interview_meetings(vacancy_id);
 
 CREATE TABLE IF NOT EXISTS applications (
     vacancy_id TEXT PRIMARY KEY REFERENCES vacancies(vacancy_id) ON DELETE CASCADE,
@@ -120,6 +121,7 @@ CREATE TABLE IF NOT EXISTS state_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_vacancy_id ON state_events(vacancy_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_events_vac_id_to_state ON state_events(vacancy_id, id DESC, to_state);
 
 CREATE TABLE IF NOT EXISTS employer_cooldowns (
     employer_id TEXT PRIMARY KEY,
@@ -138,6 +140,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     escalated INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_chat_messages_vacancy ON chat_messages(vacancy_id);
 
 CREATE TABLE IF NOT EXISTS eval_runs (
     run_id TEXT PRIMARY KEY,
@@ -155,6 +158,7 @@ CREATE TABLE IF NOT EXISTS seen (
     reason TEXT NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_seen_expires_at ON seen(expires_at);
 
 CREATE TABLE IF NOT EXISTS manual_queue (
     vacancy_id TEXT PRIMARY KEY,
@@ -176,6 +180,7 @@ CREATE TABLE IF NOT EXISTS llm_cache (
     response_json TEXT NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_llm_cache_expires_at ON llm_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS bandit_arms (
     arm_id TEXT PRIMARY KEY,
@@ -198,6 +203,7 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     created_at TEXT NOT NULL,
     dispatched_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_events(status, created_at);
 
 CREATE TABLE IF NOT EXISTS clarifications (
     clarification_id TEXT PRIMARY KEY,
@@ -207,6 +213,7 @@ CREATE TABLE IF NOT EXISTS clarifications (
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_clarifications_active_created ON clarifications(active, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS consumed_nonces (
     nonce TEXT PRIMARY KEY,
@@ -225,15 +232,20 @@ class SQLiteStateRepository:
         self._conn.row_factory = sqlite3.Row
         self._in_tx = False
         self._pii_redactor = PIIRedactor()
-        self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._conn.execute("PRAGMA temp_store=MEMORY;")
-        self._conn.execute("PRAGMA busy_timeout=5000;")
+        self._conn.execute("PRAGMA busy_timeout=15000;")
         self._conn.execute("PRAGMA foreign_keys=ON;")
         self._conn.execute("PRAGMA secure_delete=ON;")
-        self._conn.executescript(SCHEMA_SQL)
-        self._migrate_schema()
-        self._conn.commit()
+        self._conn.execute("PRAGMA journal_size_limit=33554432;")
+        self._conn.execute("PRAGMA cache_size=-16000;")
+        ver_row = self._conn.execute("PRAGMA user_version").fetchone()
+        user_version = int(ver_row[0]) if ver_row else 0
+        if user_version < 3:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.executescript(SCHEMA_SQL)
+            self._migrate_schema()
+            self._conn.commit()
 
     def _maybe_commit(self) -> None:
         if not self._in_tx:
@@ -300,6 +312,13 @@ class SQLiteStateRepository:
                     "ALTER TABLE applications ADD COLUMN bandit_pull_counted INTEGER NOT NULL DEFAULT 0"
                 )
             self._conn.execute("PRAGMA user_version = 2")
+        if user_version < 3:
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_apps_limit_time "
+                "ON applications(counts_toward_limit, submitted_at, updated_at) "
+                "WHERE counts_toward_limit = 1"
+            )
+            self._conn.execute("PRAGMA user_version = 3")
 
     def close(self) -> None:
         if self._conn is not None:
@@ -517,6 +536,43 @@ class SQLiteStateRepository:
             if not result.rowcount:
                 raise DraftChangedError("Встречу уже изменили или удалили. Обновите список.")
 
+    def get_vacancies_by_ids(self, vacancy_ids: Sequence[str]) -> dict[str, Vacancy]:
+        unique = list(dict.fromkeys(str(v) for v in vacancy_ids if v))
+        if not unique:
+            return {}
+        result: dict[str, Vacancy] = {}
+        for start in range(0, len(unique), 500):
+            batch = unique[start : start + 500]
+            marks = ",".join("?" for _ in batch)
+            rows = self._conn.execute(
+                f"SELECT vacancy_id, salary_from, salary_to, salary_currency, salary_gross, raw_json "
+                f"FROM vacancies WHERE vacancy_id IN ({marks})",
+                batch,
+            ).fetchall()
+            for row in rows:
+                vac = self._decode_vacancy(row)
+                if vac is not None:
+                    result[vac.vacancy_id] = vac
+        return result
+
+    def list_vacancy_summaries(self, limit: int = 100) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT vacancy_id, title, employer_name, area, work_format "
+            "FROM vacancies WHERE raw_json IS NOT NULL AND raw_json != '{\"purged\":true}' "
+            "ORDER BY ingested_at DESC, rowid DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [
+            {
+                "vacancy_id": str(row["vacancy_id"]),
+                "title": str(row["title"]),
+                "employer_name": str(row["employer_name"]),
+                "area": str(row["area"]),
+                "work_format": str(row["work_format"]),
+            }
+            for row in rows
+        ]
+
     def list_vacancies(self, limit: int = 100, *, employer_id: str | None = None) -> list[Vacancy]:
         query = ("SELECT salary_from, salary_to, salary_currency, salary_gross, raw_json "
                  "FROM vacancies WHERE raw_json IS NOT NULL")
@@ -711,16 +767,19 @@ class SQLiteStateRepository:
         """Проверяет отсутствие split-brain: applications.state == последнему state_events.to_state."""
         # Один снимок базы. У новой записи до первого перехода нет события для сравнения.
         rows = self._conn.execute("""
-            SELECT a.vacancy_id, a.state, last.to_state
-            FROM applications AS a
-            JOIN state_events AS last ON last.id = (
-                SELECT e.id FROM state_events AS e
-                WHERE e.vacancy_id = a.vacancy_id ORDER BY e.id DESC LIMIT 1
+            SELECT vacancy_id, state, last_state
+            FROM (
+                SELECT a.vacancy_id, a.state, (
+                    SELECT e.to_state FROM state_events AS e
+                    WHERE e.vacancy_id = a.vacancy_id ORDER BY e.id DESC LIMIT 1
+                ) AS last_state
+                FROM applications AS a
             )
-            WHERE last.to_state <> a.state ORDER BY a.vacancy_id
+            WHERE last_state IS NOT NULL AND last_state <> state
+            ORDER BY vacancy_id
         """)
         mismatches = [
-            f"{row['vacancy_id']}: applications.state={row['state']} != last_event.to_state={row['to_state']}"
+            f"{row['vacancy_id']}: applications.state={row['state']} != last_event.to_state={row['last_state']}"
             for row in rows
         ]
         return not mismatches, mismatches
@@ -830,7 +889,6 @@ class SQLiteStateRepository:
                         purged_reports += 1
 
             ref_ts = ref.timestamp()
-            self._conn.execute("DELETE FROM interview_meetings WHERE julianday(start) <= julianday(?)", (cutoff.isoformat(),))
             cur_cache = self._conn.execute("DELETE FROM llm_cache WHERE expires_at <= ?", (ref_ts,))
             cur_seen = self._conn.execute("DELETE FROM seen WHERE expires_at <= ?", (ref_ts,))
 
@@ -839,6 +897,8 @@ class SQLiteStateRepository:
                 rows = self._conn.execute(query).fetchall()
                 ids = [(r[0],) for r in rows if (created := parse_iso_dt(r[1])) is not None and created <= cutoff]
                 return self._conn.executemany(change, ids).rowcount
+
+            expire("SELECT id, start FROM interview_meetings", "DELETE FROM interview_meetings WHERE id=?")
 
             messages = expire("SELECT id, created_at FROM chat_messages", "DELETE FROM chat_messages WHERE id=?")
             previews = expire(
@@ -942,8 +1002,11 @@ class SQLiteStateRepository:
         self._maybe_commit()
 
     def counted_timestamps_since(self, since: datetime) -> list[float]:
+        prefilter = (since - timedelta(days=1)).isoformat()
         rows = self._conn.execute(
-            "SELECT submitted_at, updated_at FROM applications WHERE counts_toward_limit = 1"
+            "SELECT submitted_at, updated_at FROM applications "
+            "WHERE counts_toward_limit = 1 AND COALESCE(NULLIF(submitted_at, ''), updated_at) >= ?",
+            (prefilter,),
         ).fetchall()
         stamps: list[float] = []
         for row in rows:
@@ -959,6 +1022,28 @@ class SQLiteStateRepository:
     def list_applications(self) -> list[ApplicationRecord]:
         rows = self._conn.execute(
             "SELECT * FROM applications ORDER BY vacancy_id ASC"
+        ).fetchall()
+        return [self._row_to_application(r) for r in rows]
+
+    def list_application_summaries(self) -> list[ApplicationRecord]:
+        """Возвращает карточки откликов без тяжёлых BLOB-полей `cover_letter` и `report_json`."""
+        rows = self._conn.execute(
+            "SELECT vacancy_id, employer_id, state, resume_id, tier1_score, judge_score, "
+            "fit_bucket, cutoff_failed, NULL AS cover_letter, lint_passed, pause_reason, "
+            "review_artifact_path, NULL AS report_json, created_at, updated_at, submitted_at, "
+            "counts_toward_limit, letter_style, bandit_pull_counted "
+            "FROM applications ORDER BY vacancy_id ASC"
+        ).fetchall()
+        return [self._row_to_application(r) for r in rows]
+
+    def list_applications_by_states(self, states: Sequence[ApplicationState]) -> list[ApplicationRecord]:
+        values = [s.value for s in states]
+        if not values:
+            return []
+        marks = ",".join("?" for _ in values)
+        rows = self._conn.execute(
+            f"SELECT * FROM applications WHERE state IN ({marks}) ORDER BY vacancy_id ASC",
+            values,
         ).fetchall()
         return [self._row_to_application(r) for r in rows]
 
@@ -1001,7 +1086,7 @@ class SQLiteStateRepository:
             return False
         if float(row["expires_at"]) <= ref.timestamp():
             self._conn.execute("DELETE FROM seen WHERE vacancy_id = ?", (vacancy_id,))
-            self._conn.commit()
+            self._maybe_commit()
             return False
         return True
 
@@ -1041,7 +1126,7 @@ class SQLiteStateRepository:
 
     def mark_manual_viewed(self, vacancy_id: str) -> None:
         self._conn.execute("UPDATE manual_queue SET viewed = 1 WHERE vacancy_id = ?", (vacancy_id,))
-        self._conn.commit()
+        self._maybe_commit()
 
     def remove_manual_queue(self, vacancy_id: str) -> bool:
         cur = self._conn.execute("DELETE FROM manual_queue WHERE vacancy_id = ?", (vacancy_id,))
@@ -1054,7 +1139,7 @@ class SQLiteStateRepository:
 
     def kv_set(self, key: str, value: str) -> None:
         self._conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?)", (key, value))
-        self._conn.commit()
+        self._maybe_commit()
 
     def llm_cache_get(self, cache_key: str, now: datetime | None = None) -> str | None:
         ref = now or utc_now()
@@ -1066,7 +1151,7 @@ class SQLiteStateRepository:
             return None
         if float(row["expires_at"]) <= ref.timestamp():
             self._conn.execute("DELETE FROM llm_cache WHERE cache_key = ?", (cache_key,))
-            self._conn.commit()
+            self._maybe_commit()
             return None
         return str(row["response_json"])
 
@@ -1083,7 +1168,7 @@ class SQLiteStateRepository:
             "INSERT OR REPLACE INTO llm_cache(cache_key, model, response_json, expires_at) VALUES (?, ?, ?, ?)",
             (cache_key, model, response_json, ref.timestamp() + ttl_sec),
         )
-        self._conn.commit()
+        self._maybe_commit()
 
     def bandit_get_arms(self) -> list[BanditArmStats]:
         rows = self._conn.execute("SELECT * FROM bandit_arms ORDER BY arm_id ASC").fetchall()
@@ -1108,7 +1193,7 @@ class SQLiteStateRepository:
             """,
             (arm.arm_id, arm.resume_id, arm.letter_style, arm.alpha, arm.beta, arm.pulls, utc_now().isoformat()),
         )
-        self._conn.commit()
+        self._maybe_commit()
 
     def save_chat_message(
         self,
@@ -1132,7 +1217,7 @@ class SQLiteStateRepository:
                 utc_now().isoformat(),
             ),
         )
-        self._conn.commit()
+        self._maybe_commit()
 
     def save_eval_run(
         self,
@@ -1162,7 +1247,7 @@ class SQLiteStateRepository:
                 utc_now().isoformat(),
             ),
         )
-        self._conn.commit()
+        self._maybe_commit()
 
     def _merkle_records(self) -> list[dict[str, Any]]:
         rows = self._conn.execute("SELECT * FROM state_events ORDER BY id ASC").fetchall()
@@ -1192,70 +1277,74 @@ class SQLiteStateRepository:
 
     def verify_audit_and_merkle(self) -> tuple[bool, int, str | None, str, int]:
         """За один проход по `state_events` проверяет хэш-цепочку и вычисляет корень дерева Меркла."""
-        rows = self._conn.execute(
-            "SELECT id, vacancy_id, from_state, to_state, reason, metadata_json, created_at, prev_hash, event_hash "
-            "FROM state_events ORDER BY id ASC"
-        )
         expected_prev = "GENESIS"
         count = 0
         chain_ok = True
         first_bad_id = 0
         first_reason: str | None = None
         leaves: list[bytes] = []
-        for row in rows:
-            count += 1
-            row_id = int(row["id"])
-            vacancy_id = str(row["vacancy_id"])
-            from_state = row["from_state"]
-            to_state = str(row["to_state"])
-            reason = str(row["reason"])
-            metadata_json = str(row["metadata_json"])
-            created_at = str(row["created_at"])
-            actual_prev = str(row["prev_hash"])
-            actual_hash = str(row["event_hash"])
-            leaves.append(
-                leaf_hash(
-                    canonicalize_jcs(
-                        {
-                            "id": row_id,
-                            "vacancy_id": vacancy_id,
-                            "from_state": from_state,
-                            "to_state": to_state,
-                            "reason": reason,
-                            "metadata_json": metadata_json,
-                            "created_at": created_at,
-                            "prev_hash": actual_prev,
-                            "event_hash": actual_hash,
-                        }
-                    ).encode("utf-8")
-                )
+        enc = _encode_jcs_string
+        prev_factory = self._conn.row_factory
+        self._conn.row_factory = None
+        try:
+            rows = self._conn.execute(
+                "SELECT id, vacancy_id, from_state, to_state, reason, metadata_json, created_at, prev_hash, event_hash "
+                "FROM state_events ORDER BY id ASC"
             )
-            if chain_ok:
-                if not actual_hash:
-                    chain_ok = False
-                    first_bad_id = row_id
-                    first_reason = "MISSING_EVENT_HASH"
-                elif actual_prev != expected_prev:
-                    chain_ok = False
-                    first_bad_id = row_id
-                    first_reason = (
-                        f"PREV_HASH_MISMATCH (got={actual_prev[:12]}, exp={expected_prev[:12]})"
-                    )
-                else:
-                    recomputed = self._compute_event_hash(
-                        actual_prev,
-                        vacancy_id,
-                        from_state,
-                        to_state,
-                        reason,
-                        metadata_json,
-                        created_at,
-                    )
-                    if recomputed != actual_hash:
+            for (
+                raw_id,
+                raw_vac,
+                from_state,
+                raw_to,
+                raw_reason,
+                raw_meta,
+                raw_created,
+                raw_prev,
+                raw_hash,
+            ) in rows:
+                count += 1
+                row_id = int(raw_id)
+                j_vac = enc(str(raw_vac))
+                j_from = "null" if from_state is None else enc(str(from_state))
+                j_to = enc(str(raw_to))
+                j_reason = enc(str(raw_reason))
+                j_meta = enc(str(raw_meta))
+                j_created = enc(str(raw_created))
+                actual_prev = str(raw_prev)
+                actual_hash = str(raw_hash)
+                j_prev = enc(actual_prev)
+                j_hash = enc(actual_hash)
+                leaf_jcs = (
+                    f'{{"created_at":{j_created},"event_hash":{j_hash},"from_state":{j_from},'
+                    f'"id":{row_id},"metadata_json":{j_meta},"prev_hash":{j_prev},'
+                    f'"reason":{j_reason},"to_state":{j_to},"vacancy_id":{j_vac}}}'
+                )
+                leaves.append(leaf_hash(leaf_jcs.encode("utf-8")))
+                if chain_ok:
+                    if not actual_hash:
                         chain_ok = False
                         first_bad_id = row_id
-                        first_reason = "EVENT_HASH_MISMATCH"
-                expected_prev = actual_hash
+                        first_reason = "MISSING_EVENT_HASH"
+                    elif actual_prev != expected_prev:
+                        chain_ok = False
+                        first_bad_id = row_id
+                        first_reason = (
+                            f"PREV_HASH_MISMATCH (got={actual_prev[:12]}, exp={expected_prev[:12]})"
+                        )
+                    else:
+                        canonical = (
+                            f'{{"created_at":{j_created},"from_state":{j_from},'
+                            f'"metadata_json":{j_meta},"reason":{j_reason},'
+                            f'"to_state":{j_to},"vacancy_id":{j_vac}}}'
+                        )
+                        recomputed = hashlib.sha256(f"{actual_prev}|{canonical}".encode()).hexdigest()
+                        if recomputed != actual_hash:
+                            chain_ok = False
+                            first_bad_id = row_id
+                            first_reason = "EVENT_HASH_MISMATCH"
+                    expected_prev = actual_hash
+        finally:
+            self._conn.row_factory = prev_factory
         return (
             chain_ok,
             count if chain_ok else first_bad_id,
@@ -1342,7 +1431,7 @@ class SQLiteStateRepository:
             "UPDATE outbox_events SET status = 'DISPATCHED', attempts = attempts + 1, dispatched_at = ? WHERE idempotency_key = ?",
             (ref.isoformat(), idempotency_key),
         )
-        self._conn.commit()
+        self._maybe_commit()
 
     def outbox_mark_failed(self, idempotency_key: str, error: str, max_attempts: int = 3) -> OutboxStatus:
         row = self._conn.execute(
@@ -1357,7 +1446,7 @@ class SQLiteStateRepository:
             "UPDATE outbox_events SET status = ?, attempts = ?, last_error = ? WHERE idempotency_key = ?",
             (next_status.value, next_attempts, error[:500], idempotency_key),
         )
-        self._conn.commit()
+        self._maybe_commit()
         return next_status
 
     def outbox_list(self) -> list[OutboxEvent]:
@@ -1389,7 +1478,7 @@ class SQLiteStateRepository:
             """,
             (cid, question_pattern.strip(), answer_text.strip(), source, ref.isoformat()),
         )
-        self._conn.commit()
+        self._maybe_commit()
         return cid
 
     def find_clarification(self, question_text: str) -> tuple[str, str] | None:
@@ -1422,5 +1511,5 @@ class SQLiteStateRepository:
             "UPDATE clarifications SET active = 0 WHERE clarification_id = ?",
             (clarification_id,),
         )
-        self._conn.commit()
+        self._maybe_commit()
         return cur.rowcount > 0

@@ -191,7 +191,11 @@ def _run_check(check: GateCheck, *, root: Path, env: dict[str, str]) -> GateOutc
             check=False,
         )
         ok = proc.returncode == 0
-        snippet = "" if ok else _trim_output(proc.stdout, proc.stderr)
+        if ok:
+            snippet = ""
+        else:
+            combined = "\n".join(part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip()).strip()
+            snippet = _distill_failure_snippet(combined)
         return GateOutcome(check.name, ok, proc.returncode, round(time.perf_counter() - t0, 2), snippet)
     except FileNotFoundError:
         return GateOutcome(check.name, False, 127, round(time.perf_counter() - t0, 2), f"Missing executable: {check.cmd[0]}")
@@ -293,16 +297,17 @@ def build_checks(
         changed_src = [p for p in changed_py if p.startswith("src/hh_agent/")]
         tests = select_fast_tests(changed, root=root)
         mut_cmd: tuple[str, ...] = (
-            (py, "scripts/check_mutations.py", "--changed", "--base-ref", base_ref, "--workers", workers)
+            (py, "scripts/check_mutations.py", "--changed", "--targeted", "--base-ref", base_ref, "--workers", workers)
             if base_ref
-            else (py, "scripts/check_mutations.py", "--changed", "--workers", workers)
+            else (py, "scripts/check_mutations.py", "--changed", "--targeted", "--workers", workers)
         )
         checks: list[GateCheck] = [
-            GateCheck("ruff", (py, "-m", "ruff", "check", *(changed_py or ["src", "tests", "scripts"])), timeout_s=60),
             GateCheck("pytest_fast", (py, "-m", "pytest", "-q", "--tb=short", *pytest_cache_args, *basetemp_args, *tests), timeout_s=120),
             GateCheck("mutations_changed", mut_cmd, timeout_s=120),
             GateCheck("skill_budget", (py, "scripts/check_skill_budget.py"), timeout_s=30),
         ]
+        if changed_py:
+            checks.insert(0, GateCheck("ruff", (py, "-m", "ruff", "check", *changed_py), timeout_s=60))
         if changed_src:
             checks.append(GateCheck("mypy_changed", (py, "-m", "mypy", "--strict", *changed_src), timeout_s=90))
         if any(

@@ -96,3 +96,56 @@ def detect_repost(
         matched_prior_ids=tuple(sorted(matched)),
         hard_block=ghost_hard_block,
     )
+
+
+def detect_reposts_batch(
+    vacancies: Sequence[Vacancy],
+    *,
+    now: datetime | None = None,
+    stale_days: int = 30,
+    title_similarity_threshold: float = 0.60,
+) -> list[GhostJobReport]:
+    """Пакетный детектор репостов и старых вакансий O(N) с группировкой по работодателю."""
+    ref_now = now or utc_now()
+    title_tokens = {v.vacancy_id: frozenset(tokenize_tech(v.title)) for v in vacancies}
+    archived_by_emp: dict[str, list[tuple[Vacancy, frozenset[str]]]] = {}
+    for v in vacancies:
+        if not v.archived:
+            continue
+        emp_key = v.employer_id.strip().lower()
+        if emp_key:
+            archived_by_emp.setdefault(emp_key, []).append((v, title_tokens[v.vacancy_id]))
+
+    reports: list[GhostJobReport] = []
+    for vac in vacancies:
+        age_days = max(0, int((ref_now - vac.published_at).total_seconds() // 86400))
+        emp_key = vac.employer_id.strip().lower()
+        matched: list[str] = []
+        a = title_tokens[vac.vacancy_id]
+        if emp_key and a:
+            for prior, b in archived_by_emp.get(emp_key, ()):
+                if prior.vacancy_id == vac.vacancy_id or vac.published_at <= prior.published_at or not b:
+                    continue
+                if len(a & b) / len(a | b) >= title_similarity_threshold:
+                    matched.append(prior.vacancy_id)
+        is_repost = bool(matched)
+        is_stale = detect_stale_posting(vac, now=ref_now, stale_days=stale_days)
+        flags: list[str] = []
+        if is_repost:
+            flags.append("POSSIBLE_REPOST")
+        if is_repost or is_stale:
+            flags.append("GHOST_JOB_RISK")
+        reports.append(
+            GhostJobReport(
+                vacancy_id=vac.vacancy_id,
+                is_repost=is_repost,
+                is_stale=is_stale,
+                age_days=age_days,
+                advisory_flags=tuple(flags),
+                matched_prior_ids=tuple(sorted(matched)),
+                hard_block=False,
+            )
+        )
+    return reports
+
+
