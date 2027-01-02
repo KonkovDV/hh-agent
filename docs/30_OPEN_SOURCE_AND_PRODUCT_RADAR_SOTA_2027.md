@@ -92,3 +92,5 @@ python scripts/check_all.py --json
 API-pivot, skill budget, полный `check_cycle`, `check_runtime`, `check_codex`, benchmark,
 auto-mutation score и полный `agent_gate --tier pr`; для проверок окружения без запущенной
 панели доступен флаг `--skip-live`.
+
+Auto-mutation-score поддерживает параллельный запуск (`--workers 4`, default 4; 53 с → 16 с на текущем наборе).

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 import json
 import os
 import re
@@ -126,44 +127,51 @@ def _run_tests(temp_src: Path, test_files: str) -> bool:
         shutil.rmtree(basetemp, ignore_errors=True)
 
 
+def _run_one(task: tuple[str, str, int, str, str, int, int, str]) -> dict[str, Any]:
+    rel_path, test_file, index, replacement, original, start, end, source = task
+    with tempfile.TemporaryDirectory(prefix="hh-mut-score-") as tmp:
+        tmp_path = Path(tmp)
+        temp_src = tmp_path / "src"
+        shutil.copytree(ROOT / "src" / "hh_agent", temp_src / "hh_agent")
+        mutated = source[:start] + replacement + source[end:]
+        (temp_src / "hh_agent" / rel_path).write_text(mutated, encoding="utf-8")
+        passed = _run_tests(temp_src, test_file)
+    return {
+        "file": rel_path,
+        "test": test_file,
+        "index": index,
+        "from": original,
+        "to": replacement,
+        "status": "killed" if not passed else "survived",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--limit", type=int, default=0, help="Max mutants per file (0 = target default)")
-    parser.add_argument("--workers", type=int, default=1, help="Reserved for future parallel execution")
+    parser.add_argument("--workers", type=int, default=4, help="Parallel mutation workers (default: 4)")
     args = parser.parse_args(argv)
     t0 = time.perf_counter()
-    killed = 0
-    total = 0
-    details: list[dict[str, Any]] = []
+    tasks: list[tuple[str, str, int, str, str, int, int, str]] = []
     for rel_path, test_file, default_limit in TARGETS:
-        mutants, source, path = iter_mutants(rel_path)
+        mutants, source, _path = iter_mutants(rel_path)
         limit = args.limit if args.limit > 0 else default_limit
         for index, (replacement, original, start, end) in enumerate(mutants[:limit]):
-            total += 1
-            with tempfile.TemporaryDirectory(prefix="hh-mut-score-") as tmp:
-                tmp_path = Path(tmp)
-                temp_src = tmp_path / "src"
-                shutil.copytree(ROOT / "src" / "hh_agent", temp_src / "hh_agent")
-                mutated = source[:start] + replacement + source[end:]
-                (temp_src / "hh_agent" / rel_path).write_text(mutated, encoding="utf-8")
-                passed = _run_tests(temp_src, test_file)
-            if not passed:
-                killed += 1
-            details.append({
-                "file": rel_path,
-                "test": test_file,
-                "index": index,
-                "from": original,
-                "to": replacement,
-                "status": "killed" if not passed else "survived",
-            })
+            tasks.append((rel_path, test_file, index, replacement, original, start, end, source))
+    workers = max(1, min(int(args.workers), len(tasks) or 1))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        details = list(pool.map(_run_one, tasks))
+    details.sort(key=lambda item: (item["file"], item["index"]))
+    killed = sum(1 for item in details if item["status"] == "killed")
+    total = len(details)
     score = round(killed / total, 4) if total else 0.0
     report = {
         "ok": total > 0,
         "killed": killed,
         "total": total,
         "score": score,
+        "workers": workers,
         "elapsed_s": round(time.perf_counter() - t0, 2),
         "mutants": details,
     }
@@ -175,7 +183,6 @@ def main(argv: list[str] | None = None) -> int:
             if item["status"] == "survived":
                 print(f"SURVIVED {item['file']}: {item['from']} -> {item['to']} (test {item['test']})")
     return 0 if total > 0 else 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
