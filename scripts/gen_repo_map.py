@@ -17,7 +17,7 @@ MAX_METHODS_PER_CLASS = 8
 MAX_SYMBOLS_PER_FILE = 18
 
 
-def _format_file_symbols(path: Path, root: Path) -> str | None:
+def _format_file_symbols(path: Path, root: Path, *, with_ranges: bool = False) -> str | None:
     try:
         src = path.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=str(path))
@@ -41,9 +41,11 @@ def _format_file_symbols(path: Path, root: Path) -> str | None:
                 if len(methods) > MAX_METHODS_PER_CLASS:
                     shown += f",+{len(methods) - MAX_METHODS_PER_CLASS}"
                 tail = f"({shown})"
-            entries.append(f"C:{node.name}:{node.lineno}{tail}")
+            loc = f"{node.lineno}-{node.end_lineno}" if with_ranges and node.end_lineno else str(node.lineno)
+            entries.append(f"C:{node.name}:{loc}{tail}")
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
-            entries.append(f"{node.name}:{node.lineno}")
+            loc = f"{node.lineno}-{node.end_lineno}" if with_ranges and node.end_lineno else str(node.lineno)
+            entries.append(f"{node.name}:{loc}")
 
     if not entries:
         return None
@@ -53,8 +55,15 @@ def _format_file_symbols(path: Path, root: Path) -> str | None:
     return f"{rel} ({lines_count}L): {', '.join(entries)}"
 
 
-def build_repo_map(root: Path = ROOT, subdirs: tuple[str, ...] = DEFAULT_DIRS) -> str:
+def build_repo_map(
+    root: Path = ROOT,
+    subdirs: tuple[str, ...] = DEFAULT_DIRS,
+    *,
+    with_ranges: bool = False,
+    query: str | None = None,
+) -> str:
     """Строит компактный детерминированный индекс публичных классов и функций."""
+    q = query.casefold() if query else None
     rows: list[str] = ["# hh-agent symbol map (path (lines): C:Class:line(methods), func:line)"]
     for sub in subdirs:
         base = root / sub
@@ -63,8 +72,8 @@ def build_repo_map(root: Path = ROOT, subdirs: tuple[str, ...] = DEFAULT_DIRS) -
         for py_file in sorted(base.rglob("*.py")):
             if py_file.name == "__init__.py":
                 continue
-            line = _format_file_symbols(py_file, root)
-            if line:
+            line = _format_file_symbols(py_file, root, with_ranges=with_ranges)
+            if line and (q is None or q in line.casefold()):
                 rows.append(line)
     return "\n".join(rows) + "\n"
 
@@ -75,9 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="Записать карту в файл (например outputs/repo_map.txt)")
     parser.add_argument("--src-only", action="store_true", help="Индексировать только src/hh_agent")
+    parser.add_argument("--ranges", action="store_true", help="Показывать диапазоны строк start-end")
+    parser.add_argument("--query", help="Фильтр строк карты по подстроке (регистронезависимый)")
     args = parser.parse_args(argv)
     subdirs = ("src/hh_agent",) if args.src_only else DEFAULT_DIRS
-    rendered = build_repo_map(ROOT, subdirs=subdirs)
+    rendered = build_repo_map(ROOT, subdirs=subdirs, with_ranges=args.ranges, query=args.query)
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(rendered, encoding="utf-8", newline="\n")

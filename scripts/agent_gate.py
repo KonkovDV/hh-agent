@@ -345,8 +345,19 @@ def build_checks(
     return checks
 
 
+def _distill_failure_snippet(raw: str) -> str:
+    if not raw:
+        return ""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from log_distill import distill_log
+
+    return str(distill_log(raw, profile="auto", max_lines=16, max_bytes=480, redact=True)["text"])
+
+
 def format_compact_report(tier: str, outcomes: list[GateOutcome], total_elapsed_s: float) -> dict[str, Any]:
-    """Возвращает строго ограниченный по размеру отчёт (<= 80 токенов при PASS, <= 450 при FAIL)."""
+    """Возвращает строго ограниченный по размеру отчёт (<= 80 токенов при PASS, дистиллированный при FAIL)."""
     passed = [o.name for o in outcomes if o.ok]
     failed = [o for o in outcomes if not o.ok]
     report: dict[str, Any] = {
@@ -359,7 +370,7 @@ def format_compact_report(tier: str, outcomes: list[GateOutcome], total_elapsed_
     if failed:
         report["failed_count"] = len(failed)
         report["failures"] = [
-            {"name": o.name, "rc": o.returncode, "err": o.snippet}
+            {"name": o.name, "rc": o.returncode, "err": _distill_failure_snippet(o.snippet)}
             for o in failed[:MAX_FAILURES_REPORTED]
         ]
     return report

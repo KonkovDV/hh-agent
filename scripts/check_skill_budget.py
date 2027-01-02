@@ -187,12 +187,65 @@ def check_all_skills(root: Path = ROOT) -> dict[str, Any]:
     }
 
 
+def build_context_audit(root: Path = ROOT) -> dict[str, Any]:
+    """Считает бюджет токенов основных источников контекста (AGENTS.md, SKILL.md, MCP, repo_map)."""
+    agents_md = root / "AGENTS.md"
+    agents_text = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
+    skills = check_all_skills(root)
+    src_root = root / "src"
+    if str(src_root) not in sys.path:
+        sys.path.insert(0, str(src_root))
+    from hh_agent.interfaces.mcp_server import MCPToolRegistry
+
+    full_json = json.dumps(MCPToolRegistry(tool_profile="full").list_tools(), ensure_ascii=False, separators=(",", ":"))
+    core_json = json.dumps(MCPToolRegistry(tool_profile="core").list_tools(), ensure_ascii=False, separators=(",", ":"))
+    full_b = len(full_json.encode("utf-8"))
+    core_b = len(core_json.encode("utf-8"))
+    mcp_savings = round((1.0 - (core_b / full_b)) * 100.0, 1) if full_b else 0.0
+
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from gen_repo_map import build_repo_map
+
+    repo_map_text = build_repo_map(root)
+    large_files: list[dict[str, Any]] = []
+    for py_file in sorted((root / "src" / "hh_agent").rglob("*.py")):
+        line_cnt = len(py_file.read_text(encoding="utf-8").splitlines())
+        if line_cnt > 1200:
+            large_files.append({"path": py_file.relative_to(root).as_posix(), "lines": line_cnt})
+    large_files.sort(key=lambda item: -item["lines"])
+
+    return {
+        "agents_md_lines": len(agents_text.splitlines()),
+        "agents_md_bytes": len(agents_text.encode("utf-8")),
+        "agents_md_est_tokens": estimate_tokens(agents_text),
+        "skills_ok": skills["ok"],
+        "skills_count": len(skills["skills"]),
+        "skill_metadata_tokens": [s["metadata_tokens"] for s in skills["skills"]],
+        "mcp_full_tools": 28,
+        "mcp_full_bytes": full_b,
+        "mcp_full_est_tokens": (full_b + 3) // 4,
+        "mcp_core_tools": 8,
+        "mcp_core_bytes": core_b,
+        "mcp_core_est_tokens": (core_b + 3) // 4,
+        "mcp_core_savings_pct": mcp_savings,
+        "repo_map_bytes": len(repo_map_text.encode("utf-8")),
+        "repo_map_est_tokens": estimate_tokens(repo_map_text),
+        "large_src_files_over_1200_lines": large_files,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", type=Path, help="Необязательные пути к SKILL.md")
+    parser.add_argument("--context-audit", action="store_true", help="Вывести JSON-аудит бюджета контекста")
     args = parser.parse_args(argv)
+    if args.context_audit:
+        print(json.dumps(build_context_audit(ROOT), ensure_ascii=False, indent=2))
+        return 0
     if args.paths:
         results = [check_skill_file(p) for p in args.paths]
         payload = {"ok": all(r["ok"] for r in results), "skills": results}

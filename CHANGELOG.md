@@ -7,6 +7,9 @@
   - В `sandbox_eval.py::TostEquivalenceResult` добавлены поля `informative_judge_test` и `interpretation_code`, явно отличающие вырожденное совпадение при `100%` отказе от пересортировки (`zero_variance_trivial_equivalence_check_abstention`) от содержательной проверки судьи (`docs/evaluation.md`, `model_cards/judge.md`).
   - В `notifiers.py::ConsoleNotifier._format_card` название организации пропущено через `redact_public_fields()` (снятие остаточных алертов CodeQL `#27`/`#32`); обновлён `docs/codeql-triage.md` (`21 → 6 → 4` открытых алертов); `scripts/check_mutations.py` расширен с `44/44` до **`47/47`** граничных мутаций.
   - В `main` после подписанного релиза `v1.21.1` также влиты декомпозиции монолитов `PR #61` (`web_dashboard.py` → `interfaces/web/`) и `PR #62` (`cli.py` → `interfaces/cli_cmd/`).
+- **Контур экономии токенов и квоты при работе с кодом и логами (`C-245`–`C-246`):**
+  - Добавлен детерминированный дистиллятор логов `scripts/log_distill.py` (автоопределение профилей `pytest`/`ci`/`build`/`docker`/`generic`, удаление ANSI/`\r`, схлопывание кадров `gh run watch`, библиотечных стеков и дубликатов, fail-closed редакция секретов и ПДн), встроенный в `scripts/agent_gate.py::format_compact_report()`.
+  - Добавлен AST-инструмент точечного чтения `scripts/code_slice.py` (`--outline`, `--symbol --with-imports`, `--refs`, `--diff-symbols`), флаги `--ranges`/`--query` в `scripts/gen_repo_map.py`, аудит контекста `scripts/check_skill_budget.py --context-audit` (`MCP core` vs `full`: `−67,8%` байт) и [глава 29](docs/29_TOKEN_AND_QUOTA_OPTIMIZATION_PLAYBOOK.md).
 
 ## [1.21.1] — 2027-01-01
 
