@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import io
+import json
 import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -27,6 +29,7 @@ from hh_agent.domain.models import (
 from hh_agent.infrastructure.llm_providers import LocalHeuristicLLMProvider
 from hh_agent.infrastructure.loaders import load_candidate_profile, load_vacancies
 from hh_agent.infrastructure.storage_sqlite import SQLiteStateRepository
+from hh_agent.interfaces import mcp_http
 from hh_agent.interfaces.mcp_server import MCPToolRegistry
 from hh_agent.safety.mandate_outbox import compute_profile_ledger_sha256
 
@@ -207,3 +210,56 @@ def test_mcp_verify_with_notary_recomputes_lint_and_requires_profile_for_drafts(
     no_profile = MCPToolRegistry(policy=ApplicationPolicy())
     with pytest.raises(ValueError, match="CandidateProfile"):
         no_profile.call_tool("verify_with_notary", {"vacancies": [raw_vac], "drafts": [draft]})
+
+
+def test_mcp_http_session_idle_ttl_expires_and_cap_returns_429() -> None:
+    profile = load_candidate_profile(ROOT / "data" / "fixtures" / "candidate_profile.example.json")
+    registry = MCPToolRegistry(policy=ApplicationPolicy(), profile=profile)
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        },
+    }
+    body = json.dumps(init).encode("utf-8")
+    sessions: dict[str, float] = {}
+    status, _, headers = mcp_http.handle_mcp_http_post(
+        registry,
+        raw_content_length=str(len(body)),
+        rfile=io.BytesIO(body),
+        session_id=None,
+        sessions=sessions,
+        now=1000.0,
+    )
+    assert status == 200
+    sid = headers["Mcp-Session-Id"]
+    assert sessions[sid] == 1000.0
+
+    tools_req = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+    tools_body = json.dumps(tools_req).encode("utf-8")
+    expired_status, _, _ = mcp_http.handle_mcp_http_post(
+        registry,
+        raw_content_length=str(len(tools_body)),
+        rfile=io.BytesIO(tools_body),
+        session_id=sid,
+        sessions=sessions,
+        now=1000.0 + mcp_http._DEFAULT_SESSION_IDLE_TIMEOUT_S + 1.0,
+    )
+    assert expired_status == 404
+    assert sid not in sessions
+
+    full_sessions = {f"sid_{i}": 5000.0 for i in range(mcp_http._MAX_SESSIONS)}
+    cap_status, cap_payload, _ = mcp_http.handle_mcp_http_post(
+        registry,
+        raw_content_length=str(len(body)),
+        rfile=io.BytesIO(body),
+        session_id=None,
+        sessions=full_sessions,
+        now=5000.0,
+    )
+    assert cap_status == 429
+    assert cap_payload is not None and "Too many active MCP sessions" in cap_payload["error"]["message"]
