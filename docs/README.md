@@ -21,6 +21,7 @@
 - [Реестр проверок](../CLAIMS_REGISTRY.md), [безопасность](../SECURITY.md) и [порядок внесения изменений](../CONTRIBUTING.md).
 - [Открытые решения и Product Radar: SOTA-идеи 2027](30_OPEN_SOURCE_AND_PRODUCT_RADAR_SOTA_2027.md) — обзор `Resume-Matcher`, AIHawk, `hh-bot`, `jobsmith`, JobFunnel и HRtech-продуктов Product Radar; принятые идеи (MCP session TTL, branch-coverage gate, read-only границы).
 - [Синтез SOTA-практик по репозиториям KonkovDV (2027)](31_CROSS_REPO_SOTA_SYNTHESIS_2027.md)
+- [Взгляд на архитектуру и смысл с семи ролей (2027)](32_PRODUCT_ARCHITECTURE_REVIEW_2027.md)
 - [Сборка и проверка релиза](release.md) и проверка чувствительности тестов к ошибкам.
 - [Оценка рынка и план пилота](market.md), [OSINT Product Radar и Open-Core монетизация 2027 (`v1.21.0`)](28_COMPETITOR_OSINT_PRODUCT_RADAR_AND_MONETIZATION_2027.md) и [справочник по экономии токенов, квоты и логов](29_TOKEN_AND_QUOTA_OPTIMIZATION_PLAYBOOK.md) с [перечнем источников](sources.csv).
 
