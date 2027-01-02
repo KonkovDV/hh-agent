@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from hh_agent.domain.models import ApplicationPolicy, ApplicationState, CandidateProfile, Vacancy
-from hh_agent.domain.salary_tax import whole_net_rub
+from hh_agent.domain.salary_tax import normalize_salary_to_rub, whole_net_rub
 from hh_agent.safety.prompt_guard import validate_safe_regex
 
 from .ghost_jobs import detect_repost
@@ -65,18 +65,37 @@ class Tier0Filter:
         if employer_on_cooldown:
             return Tier0Decision(False, ApplicationState.COOLDOWN_DEFERRED, "EMPLOYER_COOLDOWN_ACTIVE")
 
-        # Проверка зарплатной вилки (конвертация gross -> net для RUR/RUB)
+        # Проверка зарплатной вилки: используем верхнюю границу, иначе нижнюю; FX — оценка.
         if self.policy.min_salary_rub > 0 and vacancy.salary is not None:
             currency = vacancy.salary.currency.strip().upper()
+            upper_amount = vacancy.salary.to_amount if vacancy.salary.to_amount is not None else vacancy.salary.from_amount
             if currency in {"RUR", "RUB"}:
-                net_to = whole_net_rub(vacancy.salary.to_amount, currency, gross=vacancy.salary.gross)
-                if vacancy.salary.to_amount is not None and net_to is None:
+                net_to = whole_net_rub(upper_amount, currency, gross=vacancy.salary.gross)
+                if upper_amount is not None and net_to is None:
                     return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "SALARY_NEEDS_REVIEW")
                 if net_to is not None and net_to < self.policy.min_salary_rub:
                     return Tier0Decision(
                         False,
                         ApplicationState.HARD_FILTERED,
                         f"SALARY_BELOW_MIN ({net_to} < {self.policy.min_salary_rub})",
+                    )
+            else:
+                normalized = normalize_salary_to_rub(
+                    vacancy.salary.from_amount,
+                    vacancy.salary.to_amount,
+                    currency,
+                    vacancy.salary.gross,
+                )
+                if not normalized["supported_currency"]:
+                    return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "SALARY_NEEDS_REVIEW")
+                net_upper = normalized["rub_net_to"] if normalized["rub_net_to"] is not None else normalized["rub_net_from"]
+                if net_upper is None:
+                    return Tier0Decision(False, ApplicationState.PAUSED_HUMAN_ACTION, "SALARY_NEEDS_REVIEW")
+                if net_upper < self.policy.min_salary_rub:
+                    return Tier0Decision(
+                        False,
+                        ApplicationState.HARD_FILTERED,
+                        f"SALARY_BELOW_MIN_FX_ESTIMATE ({net_upper} < {self.policy.min_salary_rub})",
                     )
 
         # Формат работы и регион

@@ -92,3 +92,21 @@ def test_query_sharding_splits_time_window_and_salary_fallback() -> None:
     salary_shards = planner.plan_shards(narrow, total_found=5000)
     assert len(salary_shards) == 6
     assert salary_shards[-1].only_with_salary is False
+
+
+def test_tier0_salary_uses_available_bound_and_fx_estimate() -> None:
+    profile = load_candidate_profile("data/fixtures/candidate_profile.example.json")
+    policy = ApplicationPolicy(min_salary_rub=160_000, allowed_work_formats=("remote", "office"))
+    f = Tier0Filter(policy)
+
+    # Только нижняя граница ниже порога: верхней нет -> консервативно фильтруем по имеющейся.
+    one_sided = _make_vacancy(salary=SalaryRange(from_amount=100_000, to_amount=None, currency="RUR", gross=True))
+    assert f.evaluate(one_sided, profile).target_state == ApplicationState.HARD_FILTERED
+
+    # Валютная вилка: оценка по FX-таблице не должна обходить минимальный порог.
+    fx_low = _make_vacancy(salary=SalaryRange(from_amount=1_000, to_amount=None, currency="USD", gross=True))
+    assert f.evaluate(fx_low, profile).target_state == ApplicationState.HARD_FILTERED
+
+    # Неподдерживаемая валюта -> fail-closed на ручную проверку.
+    unknown = _make_vacancy(salary=SalaryRange(from_amount=5_000, to_amount=6_000, currency="CHF", gross=True))
+    assert f.evaluate(unknown, profile).target_state == ApplicationState.PAUSED_HUMAN_ACTION
