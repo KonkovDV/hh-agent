@@ -161,7 +161,7 @@ def _make_handler(
     auth_token: str | None,
     allowed_origins: tuple[str, ...],
     allowed_hosts: tuple[str, ...],
-    mcp_sessions: set[str],
+    mcp_sessions: dict[str, float],
 ) -> type[BaseHTTPRequestHandler]:
     class _WebHandler(AgentHTTPHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -1451,7 +1451,7 @@ def create_web_dashboard_server(
         auth_token=auth_token,
         allowed_origins=tuple(allowed_origins),
         allowed_hosts=tuple(effective_hosts),
-        mcp_sessions=set(),
+        mcp_sessions={},
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
