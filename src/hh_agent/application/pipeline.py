@@ -269,6 +269,20 @@ class ApplicationPipeline:
                 stop_cycle=True,
             )
 
+        if self.repository.count_submitted_since(ref_now - timedelta(hours=1)) >= self.policy.max_hourly_applications:
+            self._record_transition(record, ApplicationState.PAUSED_HUMAN_ACTION, "HOURLY_LIMIT_REACHED")
+            return PipelineItemResult(
+                vacancy_id=vacancy.vacancy_id,
+                title=vacancy.title,
+                employer_name=vacancy.employer_name,
+                state=record.state,
+                resume_id=draft.resume_id,
+                tier1_score=record.tier1_score,
+                judge_score=report.deterministic_score,
+                reason="HOURLY_LIMIT_REACHED",
+                stop_cycle=True,
+            )
+
         self._record_transition(
             record,
             ApplicationState.APPROVED,
@@ -360,13 +374,25 @@ class ApplicationPipeline:
             self.batch_limiter.record()
             if self.pacer is not None:
                 self.pacer.record_apply()
-            self._record_transition(record, ApplicationState.SUBMITTED, "SUBMITTED")
-            self.repository.mark_seen(vacancy.vacancy_id, "applied", self._applied_ttl_sec(), now=ref_now)
-            self.repository.set_employer_cooldown(
-                vacancy.employer_id,
-                vacancy.vacancy_id,
-                ref_now + timedelta(days=self.policy.employer_cooldown_days),
-                reason="APPLICATION_SUBMITTED",
+            self._record_transition(
+                record,
+                ApplicationState.SUBMITTED,
+                "SUBMITTED",
+                now=ref_now,
+                seen=(vacancy.vacancy_id, "applied", self._applied_ttl_sec(), ref_now),
+                cooldown=(
+                    vacancy.employer_id,
+                    vacancy.vacancy_id,
+                    ref_now + timedelta(days=self.policy.employer_cooldown_days),
+                    "APPLICATION_SUBMITTED",
+                ),
+                outbox=(
+                    f"submit:{vacancy.vacancy_id}",
+                    "APPLICATION_SUBMITTED",
+                    vacancy.vacancy_id,
+                    {"resume_id": draft.resume_id},
+                    ref_now,
+                ),
             )
         else:
             self._record_transition(record, ApplicationState.PAUSED_HUMAN_ACTION, "SUBMITTER_NOT_CONFIRMED")
@@ -955,13 +981,14 @@ class ApplicationPipeline:
         now: datetime | None = None,
         *,
         mandate: ApprovalMandate | None = None,
+        profile: CandidateProfile | None = None,
     ) -> ApplicationRecord:
         """Совместимость с интеграциями, где человек уже подтвердил оба действия."""
         ref_now = now or utc_now()
         with self._transaction():
             record = self._load_application(vacancy_id, ApplicationState.AWAITING_APPROVAL)
             self._check_budgets(ref_now)
-            verified = self._approve(record, ref_now, mandate, None, None)
+            verified = self._approve(record, ref_now, mandate, profile, None)
             self._confirm(record, ref_now, verified.mandate_id)
         self.daily_limiter.record(ref_now.timestamp())
         return record
