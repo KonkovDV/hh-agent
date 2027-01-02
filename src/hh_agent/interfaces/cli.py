@@ -7,6 +7,7 @@ import dataclasses
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from hh_agent import __version__
 from hh_agent.application.employer_osint import (
@@ -29,7 +30,7 @@ from hh_agent.application.radar_tools import (
     parse_hh_jobposting_html,
 )
 from hh_agent.domain.errors import ConfigValidationError, HHAgentError
-from hh_agent.domain.models import ApplicationPolicy, ExecutionMode, SearchQuerySpec, parse_iso_dt
+from hh_agent.domain.models import ApplicationPolicy, CandidateProfile, ExecutionMode, SearchQuerySpec, parse_iso_dt
 from hh_agent.infrastructure.hh_api_adapter import (
     FixtureVacancySource,
     OfficialHHApiClient,
@@ -66,6 +67,15 @@ from .cli_cmd.common import (
     LOCAL_PROFILE_PATH as LOCAL_PROFILE_PATH,
 )
 from .cli_cmd.parser import build_parser as build_parser
+from .protocol_2027 import redact_public_fields
+
+
+def _print_redacted_json(payload: dict[str, Any], profile: CandidateProfile | None = None) -> None:
+    print(json.dumps(redact_public_fields(payload, profile), ensure_ascii=False, indent=2))
+
+
+def _redact_text(text: str, profile: CandidateProfile | None = None) -> str:
+    return str(redact_public_fields({"text": text}, profile)["text"])
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -86,7 +96,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print(f"  скользящий 24ч лимит: {policy.max_daily_applications}")
     print(f"  пачка за цикл: {policy.batch_size}")
     print(f"  рабочее окно: {policy.work_window_start_hour:02d}:00–{policy.work_window_end_hour:02d}:00")
-    print(f"  employer_cooldown_days: {policy.employer_cooldown_days}")
+    print(_redact_text(f"  employer_cooldown_days: {policy.employer_cooldown_days}"))
     print(f"  seen TTL (applied/filtered): {policy.seen_applied_ttl_days}д / {policy.seen_filtered_ttl_days}д")
     print(f"  профиль ({args.profile}) — резюме {len(profile.resume_slots)}, фактов {len(profile.evidence_facts)}")
     print(f"  LLM configured (env/key): {settings.llm_explicitly_configured} (model={settings.llm_model})")
@@ -136,10 +146,10 @@ def _cmd_osint(args: argparse.Namespace) -> int:
         None,
     )
     if target is None:
-        print(f"Вакансия для работодателя {args.employer_id} не найдена", file=sys.stderr)
+        print(_redact_text(f"Вакансия для работодателя {args.employer_id} не найдена"), file=sys.stderr)
         return 1
     dossier = EmployerOSINTEngine().analyze(target, vacancies, inn=args.inn, now=ref_now)
-    print(json.dumps(
+    _print_redacted_json(
         {
             "employer_id": dossier.employer_id,
             "employer_name": dossier.employer_name,
@@ -156,10 +166,8 @@ def _cmd_osint(args: argparse.Namespace) -> int:
             "recommended_tier": dossier.recommended_tier.value,
             "expected_value_score": dossier.expected_value_score,
             "sniper_brief": dossier.sniper_brief,
-        },
-        ensure_ascii=False,
-        indent=2,
-    ))
+        }
+    )
     return 0
 
 def _cmd_simulate_strategy(args: argparse.Namespace) -> int:
@@ -178,11 +186,13 @@ def _cmd_simulate_strategy(args: argparse.Namespace) -> int:
     )
     for r in results:
         print(
-            f"{r.strategy_name:<20} | {r.daily_volume:<4} | {r.total_applications:<5} | "
-            f"{r.expected_invites_raw:<6.1f} | {r.expected_invites_attended:<6.1f} | "
-            f"{r.avg_invite_rate * 100:<4.1f}% | {r.expected_quality_offers:<6.3f} | "
-            f"{r.survival_probability * 100:<5.1f}% | {r.burned_employers:<5.1f} | "
-            f"{r.human_hours_total:<5.1f} | {r.net_career_utility:<7.2f}"
+            _redact_text(
+                f"{r.strategy_name:<20} | {r.daily_volume:<4} | {r.total_applications:<5} | "
+                f"{r.expected_invites_raw:<6.1f} | {r.expected_invites_attended:<6.1f} | "
+                f"{r.avg_invite_rate * 100:<4.1f}% | {r.expected_quality_offers:<6.3f} | "
+                f"{r.survival_probability * 100:<5.1f}% | {r.burned_employers:<5.1f} | "
+                f"{r.human_hours_total:<5.1f} | {r.net_career_utility:<7.2f}"
+            )
         )
     return 0
 
@@ -221,7 +231,7 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
             "merkle_root_sha256": merkle_hex,
             "merkle_tree_size": tree_size,
         }
-    print(json.dumps(
+    _print_redacted_json(
         {
             "version": __version__,
             "monotonicity_certified": mono.certified,
@@ -239,9 +249,8 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
             },
             "db_integrity": db_check,
         },
-        ensure_ascii=False,
-        indent=2,
-    ))
+        profile,
+    )
     return 0 if (mono.certified and db_check.get("state_event_consistency_ok", True)) else 2
 
 def _cmd_prep_interview(args: argparse.Namespace) -> int:
@@ -266,7 +275,7 @@ def _cmd_prep_interview(args: argparse.Namespace) -> int:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(
+    _print_redacted_json(
         {
             "vacancy_id": pack.vacancy_id,
             "interview": dataclasses.asdict(pack.brief),
@@ -278,9 +287,8 @@ def _cmd_prep_interview(args: argparse.Namespace) -> int:
             "questions_for_employer": pack.questions_for_employer,
             "out": str(Path(args.out).resolve()) if args.out else None,
         },
-        ensure_ascii=False,
-        indent=2,
-    ))
+        profile,
+    )
     return 0
 
 def _cmd_parse_tg(args: argparse.Namespace) -> int:
@@ -288,7 +296,7 @@ def _cmd_parse_tg(args: argparse.Namespace) -> int:
     parsed = TelegramVacancyParser().parse_raw_post(raw_text, channel=args.channel)
     rf = VacancyRedFlagDetector().analyze(parsed.vacancy)
     sal = parsed.vacancy.salary
-    print(json.dumps(
+    _print_redacted_json(
         {
             "vacancy_id": parsed.vacancy.vacancy_id,
             "employer_name": parsed.vacancy.employer_name,
@@ -304,10 +312,8 @@ def _cmd_parse_tg(args: argparse.Namespace) -> int:
                 "risk_level": rf.risk_level,
                 "findings": [dataclasses.asdict(f) for f in rf.findings],
             },
-        },
-        ensure_ascii=False,
-        indent=2,
-    ))
+        }
+    )
     return 0
 
 def _cmd_kanban(args: argparse.Namespace) -> int:
@@ -319,7 +325,7 @@ def _cmd_kanban(args: argparse.Namespace) -> int:
     if args.out_html:
         out = Path(args.out_html)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(engine.render_kanban_html(board), encoding="utf-8")
+        out.write_text(_redact_text(engine.render_kanban_html(board)), encoding="utf-8")
     print(json.dumps(
         {
             "db": args.db,
@@ -357,31 +363,28 @@ def _cmd_sync_live(args: argparse.Namespace) -> int:
         )
         results = pipeline.run_batch(vacs, profile)
         stats = repo.get_funnel_stats()
-    print(
-        json.dumps(
-            {
-                "query": args.query,
-                "area": args.area,
-                "fetched": len(vacs),
-                "processed": len(results),
-                "items": [
-                    {
-                        "vacancy_id": r.vacancy_id,
-                        "employer_name": r.employer_name,
-                        "title": r.title,
-                        "state": r.state.value,
-                        "tier1_score": r.tier1_score,
-                        "judge_score": r.judge_score,
-                        "reason": r.reason,
-                    }
-                    for r in results
-                ],
-                "deprecation_notice": advisory,
-                "funnel": stats,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
+    _print_redacted_json(
+        {
+            "query": args.query,
+            "area": args.area,
+            "fetched": len(vacs),
+            "processed": len(results),
+            "items": [
+                {
+                    "vacancy_id": r.vacancy_id,
+                    "employer_name": r.employer_name,
+                    "title": r.title,
+                    "state": r.state.value,
+                    "tier1_score": r.tier1_score,
+                    "judge_score": r.judge_score,
+                    "reason": r.reason,
+                }
+                for r in results
+            ],
+            "deprecation_notice": advisory,
+            "funnel": stats,
+        },
+        profile,
     )
     return 0
 
@@ -399,7 +402,7 @@ def _cmd_market_pulse(args: argparse.Namespace) -> int:
         "salary_quartiles": compute_salary_quartiles(vacancies, candidate_target_rub=target),
         "funnel_pulse": compute_funnel_pulse(records, days=args.days),
     }
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _print_redacted_json(payload, profile)
     return 0
 
 def _cmd_compare_offers(args: argparse.Namespace) -> int:
@@ -412,7 +415,7 @@ def _cmd_compare_offers(args: argparse.Namespace) -> int:
         relocation_ready=args.relocation_ready,
         now=ref_now,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    _print_redacted_json(result, profile)
     return 0
 
 def _cmd_express(args: argparse.Namespace) -> int:
@@ -440,7 +443,7 @@ def _cmd_express(args: argparse.Namespace) -> int:
         now=ref_now,
         compact=bool(getattr(args, "compact", False)),
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    _print_redacted_json(result, profile)
     return 0
 
 def _cmd_check_vacancy_html(args: argparse.Namespace) -> int:
@@ -462,7 +465,7 @@ def _cmd_check_vacancy_html(args: argparse.Namespace) -> int:
         "salary": dataclasses.asdict(vac.salary) if vac.salary is not None else None,
         "key_skills": list(vac.key_skills),
     }
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _print_redacted_json(payload)
     return 0 if parsed["is_open"] else 4
 
 def _cmd_monetization_plan(args: argparse.Namespace) -> int:
@@ -472,7 +475,7 @@ def _cmd_monetization_plan(args: argparse.Namespace) -> int:
         clients_per_month=args.clients_per_month,
         consultant_hourly_rate_rub=args.hourly_rate_rub,
     )
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    _print_redacted_json(payload)
     return 0
 
 def _cmd_consultant_dossier(args: argparse.Namespace) -> int:
@@ -494,7 +497,7 @@ def _cmd_consultant_dossier(args: argparse.Namespace) -> int:
     )
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html_text, encoding="utf-8")
+    out_path.write_text(_redact_text(html_text, profile), encoding="utf-8")
     meta["out"] = str(out_path)
     print(json.dumps(meta, ensure_ascii=False, indent=2))
     return 0
