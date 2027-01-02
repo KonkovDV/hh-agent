@@ -25,4 +25,4 @@ Never read or print `.env`, private profiles, raw contact fields, or OAuth files
 - Keep responses compact: do not dump raw JSON or full reports unless requested.
 - All 28 MCP tools are read-only (`readOnlyHint=true`); `hh-agent://...` resources are Zero-PII.
 
-Для ежедневного триажа используйте `hh-agent-mcp --tool-profile core` (7 команд и `discover_tools`).
+- For daily triage, prefer `hh-agent-mcp --tool-profile core` (7 core tools plus `discover_tools`).

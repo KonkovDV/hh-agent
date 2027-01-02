@@ -333,6 +333,7 @@ def check_doc_version_headers() -> list[str]:
         "docs/25_PERSONAL_CAREER_OS_CLOUD_AGENTS_AND_A2A_2027.md",
         "docs/12_MCP_AGENT_INTEGRATION.md",
         "docs/27_2027_REGULATORY_AND_MARKET_READINESS.md",
+        "docs/29_TOKEN_AND_QUOTA_OPTIMIZATION_PLAYBOOK.md",
     ):
         doc_path = ROOT / rel
         if doc_path.is_file():

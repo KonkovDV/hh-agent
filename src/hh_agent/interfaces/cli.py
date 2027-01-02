@@ -219,9 +219,9 @@ def _cmd_audit_seams(args: argparse.Namespace) -> int:
     db_check: dict[str, object] = {"checked": False}
     if args.db and Path(args.db).exists():
         with SQLiteStateRepository(args.db) as repo:
-            chain_ok, chain_cnt, _ = repo.verify_audit_chain()
+            chain_ok, chain_cnt, _, merkle_hex, tree_size = repo.verify_audit_and_merkle()
             cons_ok, mismatches = repo.verify_state_event_consistency()
-            merkle_hex, tree_size = repo.get_audit_merkle_root()
+            _ = merkle_hex, tree_size
         db_check = {
             "checked": True,
             "audit_chain_ok": chain_ok,

@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS interview_meetings (
     details TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_meetings_start ON interview_meetings(start);
+CREATE INDEX IF NOT EXISTS idx_meetings_vacancy ON interview_meetings(vacancy_id);
 
 CREATE TABLE IF NOT EXISTS applications (
     vacancy_id TEXT PRIMARY KEY REFERENCES vacancies(vacancy_id) ON DELETE CASCADE,
@@ -83,6 +84,7 @@ CREATE TABLE IF NOT EXISTS state_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_vacancy_id ON state_events(vacancy_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_events_vac_id_to_state ON state_events(vacancy_id, id DESC, to_state);
 
 CREATE TABLE IF NOT EXISTS employer_cooldowns (
     employer_id TEXT PRIMARY KEY,
@@ -101,6 +103,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     escalated INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_chat_messages_vacancy ON chat_messages(vacancy_id);
 
 CREATE TABLE IF NOT EXISTS eval_runs (
     run_id TEXT PRIMARY KEY,
@@ -118,6 +121,7 @@ CREATE TABLE IF NOT EXISTS seen (
     reason TEXT NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_seen_expires_at ON seen(expires_at);
 
 CREATE TABLE IF NOT EXISTS manual_queue (
     vacancy_id TEXT PRIMARY KEY,
@@ -139,6 +143,7 @@ CREATE TABLE IF NOT EXISTS llm_cache (
     response_json TEXT NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_llm_cache_expires_at ON llm_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS bandit_arms (
     arm_id TEXT PRIMARY KEY,
@@ -161,6 +166,7 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     created_at TEXT NOT NULL,
     dispatched_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_events(status, created_at);
 
 CREATE TABLE IF NOT EXISTS clarifications (
     clarification_id TEXT PRIMARY KEY,
@@ -170,6 +176,7 @@ CREATE TABLE IF NOT EXISTS clarifications (
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_clarifications_active_created ON clarifications(active, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS consumed_nonces (
     nonce TEXT PRIMARY KEY,

@@ -11,7 +11,7 @@ from typing import Any, BinaryIO, Final
 
 from hh_agent.infrastructure.mcp_client import mcp_opener, read_mcp_token, validate_mcp_url
 
-from .mcp_framing import FramingError, read_frame
+from .mcp_framing import MAX_MESSAGE_BYTES, FramingError, read_frame
 
 DEFAULT_MCP_URL: Final = "http://127.0.0.1:8787/mcp"
 DEFAULT_PROTOCOL_VERSION: Final = "2025-11-25"
@@ -33,7 +33,7 @@ def _read_framed_message(stream: BinaryIO) -> tuple[Any, str] | None:
 
 
 def _write_framed_message(stream: BinaryIO, payload: dict[str, Any], framing: str) -> None:
-    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if framing == "lsp":
         stream.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
     else:
@@ -84,15 +84,18 @@ class StreamableHTTPBridge:
             headers["Mcp-Session-Id"] = self.session_id
         data: bytes | None = None
         if body is not None:
-            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(self.mcp_url, data=data, headers=headers, method=method)
         try:
             with self._opener.open(req, timeout=timeout) as resp:
-                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+                raw = resp.read(MAX_MESSAGE_BYTES + 1)
+                if len(raw) > MAX_MESSAGE_BYTES:
+                    raise FramingError(f"MCP HTTP response exceeds limit ({MAX_MESSAGE_BYTES} bytes)")
+                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, raw
         except urllib.error.HTTPError as exc:
             err_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
-            return exc.code, err_headers, exc.read()
+            return exc.code, err_headers, exc.read(MAX_MESSAGE_BYTES)
 
     def _post(self, message: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
         use_session = message.get("method") != "initialize"

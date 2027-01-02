@@ -487,9 +487,9 @@ def _cmd_attest_bundle(args: argparse.Namespace) -> int:
 
 def _cmd_verify_consistency(args: argparse.Namespace) -> int:
     with SQLiteStateRepository(args.db) as repo:
-        chain_ok, chain_cnt_or_id, chain_reason = repo.verify_audit_chain()
+        chain_ok, chain_cnt_or_id, chain_reason, merkle_hex, tree_size = repo.verify_audit_and_merkle()
         cons_ok, mismatches = repo.verify_state_event_consistency()
-        merkle_hex, tree_size = repo.get_audit_merkle_root()
+        _ = merkle_hex, tree_size
     overall_ok = chain_ok and cons_ok
     print(json.dumps(
         {
@@ -668,9 +668,11 @@ def _cmd_screening_gaps(args: argparse.Namespace) -> int:
     return 0
 
 def _cmd_export_oversight_log(args: argparse.Namespace) -> int:
+    from hh_agent.safety.jcs_merkle import build_journal_merkle
+
     with SQLiteStateRepository(args.db) as repo:
         events = repo.list_merkle_events()
-        merkle_root, _ = repo.get_audit_merkle_root()
+    merkle_root, _ = build_journal_merkle(events)
     payload = build_human_oversight_log(events, merkle_root_hex=merkle_root)
     rendered = json.dumps(payload, ensure_ascii=False, indent=2)
     if args.out:

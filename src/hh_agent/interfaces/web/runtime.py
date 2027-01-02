@@ -10,6 +10,7 @@ import secrets
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
@@ -84,6 +85,8 @@ from .jd_ingest import _clarification
 
 _MAX_FEED_UPLOAD_BYTES: Final = 4 * 1024 * 1024
 _MAX_WEB_FEED_PROCESS: Final = 64
+_OAUTH_STATE_TTL_SEC: Final = 600.0
+_OAUTH_STATE_MAX_SIZE: Final = 128
 _ALLOWED_OUTCOMES: Final[frozenset[str]] = frozenset(
     {"VIEWED", "CHAT_AI_FOLLOWUP", "INVITED", "REJECTED", "WITHDRAWN"}
 )
@@ -153,7 +156,7 @@ class _DashboardRuntime:
                 user_agent=self.settings.hh_user_agent,
             )
         )
-        self._oauth_states: set[str] = set()
+        self._oauth_states: dict[str, float] = {}
         if hh_client is not None:
             self.hh_client = hh_client
         else:
@@ -182,6 +185,29 @@ class _DashboardRuntime:
         self.csrf_token = secrets.token_hex(24)
         self._import_key = secrets.token_bytes(32)
         self._profile_file_revision = file_revision(self.profile_path) if self.profile_path else None
+
+    def register_oauth_state(self, state: str) -> None:
+        now = time.monotonic()
+        with self.lock:
+            expired = [k for k, ts in self._oauth_states.items() if now - ts > _OAUTH_STATE_TTL_SEC]
+            for k in expired:
+                del self._oauth_states[k]
+            self._oauth_states[state] = now
+            while len(self._oauth_states) > _OAUTH_STATE_MAX_SIZE:
+                oldest = min(self._oauth_states, key=self._oauth_states.__getitem__)
+                del self._oauth_states[oldest]
+
+    def consume_oauth_state(self, state: str) -> str | None:
+        now = time.monotonic()
+        with self.lock:
+            expired = [k for k, ts in self._oauth_states.items() if now - ts > _OAUTH_STATE_TTL_SEC]
+            for k in expired:
+                del self._oauth_states[k]
+            for expected in list(self._oauth_states):
+                if self.oauth_client.verify_state(expected, state):
+                    del self._oauth_states[expected]
+                    return expected
+        return None
 
     def import_profile(self, body: dict[str, Any], *, preview: bool) -> dict[str, Any]:
         """Подтверждение действительно только для просмотренного ввода и текущей версии."""
@@ -396,70 +422,64 @@ class _DashboardRuntime:
         )
 
     def get_state(self) -> dict[str, Any]:
+        review_states = (
+            ApplicationState.AWAITING_APPROVAL,
+            ApplicationState.APPROVED,
+            ApplicationState.PAUSED_HUMAN_ACTION,
+        )
         with self.lock, SQLiteStateRepository(self.db_path) as repo:
-            records = repo.list_applications()
-            vacs = repo.list_vacancies(limit=100)
+            records = repo.list_application_summaries()
+            review_records = repo.list_applications_by_states(review_states)
+            vac_summaries = repo.list_vacancy_summaries(limit=100)
             funnel = repo.get_funnel_stats()
             chain_ok, chain_detail, _, merkle_root, tree_size = repo.verify_audit_and_merkle()
             cons_ok, mismatches = repo.verify_state_event_consistency()
             clarifications = repo.list_clarifications()
             bandit_arms = repo.bandit_get_arms()
-            review_items: list[dict[str, Any]] = []
-            inspect_draft = batch_reviewer(self.profile)
-            vac_map = {v.vacancy_id: v for v in vacs}
-            for rec in records:
-                if rec.state in {
-                    ApplicationState.AWAITING_APPROVAL,
-                    ApplicationState.APPROVED,
-                    ApplicationState.PAUSED_HUMAN_ACTION,
-                }:
-                    vac = vac_map.get(rec.vacancy_id) or repo.get_vacancy(rec.vacancy_id)
-                    review_items.append(
-                        {
-                            "vacancy_id": rec.vacancy_id,
-                            "employer_id": rec.employer_id,
-                            "employer_name": vac.employer_name if vac else None,
-                            "title": vac.title if vac else None,
-                            "hh_url": vac.hh_url if vac else None,
-                            "state": rec.state.value,
-                            "resume_id": rec.resume_id,
-                            "letter_style": rec.letter_style,
-                            "tier1_score": rec.tier1_score,
-                            "judge_score": rec.judge_score,
-                            "cover_letter": rec.cover_letter,
-                            "review": inspect_draft(rec),
-                            "approval_revision": approval_revision(rec) if rec.state is ApplicationState.APPROVED else None,
-                            "pause_reason": rec.pause_reason,
-                            "funnel_stage": describe_card_funnel_stage(rec, vacancy=vac),
-                            "clarification": _clarification(rec.report_json, rec.pause_reason),
-                            "requirement_text": vac.description if vac and rec.pause_reason == "NO_CRITERIA" else None,
-                        }
-                    )
+            review_vacs = repo.get_vacancies_by_ids([r.vacancy_id for r in review_records])
+            prof_snap = self.profile
+            prof_path_name = self.profile_path.name if self.profile_path else None
+        review_items: list[dict[str, Any]] = []
+        inspect_draft = batch_reviewer(prof_snap)
+        for rec in review_records:
+            vac = review_vacs.get(rec.vacancy_id)
+            review_items.append(
+                {
+                    "vacancy_id": rec.vacancy_id,
+                    "employer_id": rec.employer_id,
+                    "employer_name": vac.employer_name if vac else None,
+                    "title": vac.title if vac else None,
+                    "hh_url": vac.hh_url if vac else None,
+                    "state": rec.state.value,
+                    "resume_id": rec.resume_id,
+                    "letter_style": rec.letter_style,
+                    "tier1_score": rec.tier1_score,
+                    "judge_score": rec.judge_score,
+                    "cover_letter": rec.cover_letter,
+                    "review": inspect_draft(rec),
+                    "approval_revision": approval_revision(rec) if rec.state is ApplicationState.APPROVED else None,
+                    "pause_reason": rec.pause_reason,
+                    "funnel_stage": describe_card_funnel_stage(rec, vacancy=vac),
+                    "clarification": _clarification(rec.report_json, rec.pause_reason),
+                    "requirement_text": vac.description if vac and rec.pause_reason == "NO_CRITERIA" else None,
+                }
+            )
         kanban_board = KanbanTrackerEngine().build_board(records)
         sched = ResumeFreshnessScheduler()
-        findings = UnifiedProfileAuditor(sched).audit(self.profile)
+        findings = UnifiedProfileAuditor(sched).audit(prof_snap)
         diagnostics = FunnelDiagnosticsEngine().diagnose(funnel.get("by_state", {}))
         return {
             "version": __version__,
             "db_name": Path(self.db_path).name,
             "mcp_enabled": self.enable_mcp,
             "profile_meta": {
-                "city": self.profile.city,
-                "total_years_experience": self.profile.total_years_experience,
-                "slots_count": len(self.profile.resume_slots),
-                "facts_count": len(self.profile.evidence_facts),
-                "persisted_path": self.profile_path.name if self.profile_path else None,
+                "city": prof_snap.city,
+                "total_years_experience": prof_snap.total_years_experience,
+                "slots_count": len(prof_snap.resume_slots),
+                "facts_count": len(prof_snap.evidence_facts),
+                "persisted_path": prof_path_name,
             },
-            "vacancies": [
-                {
-                    "vacancy_id": v.vacancy_id,
-                    "title": v.title,
-                    "employer_name": v.employer_name,
-                    "area": v.area,
-                    "work_format": v.work_format,
-                }
-                for v in vacs
-            ],
+            "vacancies": vac_summaries,
             "clarifications_count": sum(1 for c in clarifications if c.get("active")),
             "bandit_arms": [dataclasses.asdict(a) for a in bandit_arms],
             "funnel": funnel,
@@ -477,7 +497,7 @@ class _DashboardRuntime:
                     "age_days": round(sched.age_days(s), 1),
                     "next_bump_utc": sched.next_bump_time(s).isoformat(),
                 }
-                for s in self.profile.resume_slots
+                for s in prof_snap.resume_slots
             ],
             "profile_findings": [dataclasses.asdict(f) for f in findings],
             "diagnostics": [dataclasses.asdict(d) for d in diagnostics],
@@ -517,19 +537,25 @@ class _DashboardRuntime:
             tmp_file.write_bytes(raw_bytes)
             imported = import_resume_to_profile(tmp_file, candidate_id=candidate_id)
         with self.lock:
-            saved_path: str | None = None
+            registry = MCPToolRegistry(
+                policy=self.policy,
+                profile=imported,
+                db_path=self.db_path,
+                tool_profile=self.tool_profile,
+            )
+            saved_name: str | None = None
             if persist and self.profile_path is not None:
                 save_profile_json(imported, self.profile_path, expected_revision=self._profile_file_revision)
                 self._profile_file_revision = file_revision(self.profile_path)
-                saved_path = str(self.profile_path)
+                saved_name = self.profile_path.name
             self.profile = imported
-            self.mcp_registry.profile = imported
+            self.mcp_registry = registry
         return {
             "imported": True,
             "filename": Path(filename).name,
             "slots_count": len(imported.resume_slots),
             "facts_count": len(imported.evidence_facts),
-            "persisted_to": saved_path,
+            "persisted_to": saved_name,
         }
 
     def get_readiness_2027(self) -> dict[str, Any]:
@@ -537,15 +563,17 @@ class _DashboardRuntime:
         ref = utc_now()
         with self.lock, SQLiteStateRepository(self.db_path) as repo:
             vacs = repo.list_vacancies(limit=200)
-            records = repo.list_applications()
+            records = repo.list_applications_by_states(
+                (ApplicationState.AWAITING_APPROVAL, ApplicationState.PAUSED_HUMAN_ACTION)
+            )
             events = repo.list_merkle_events()
-            merkle_root, _ = build_journal_merkle(events)
-            tree_size = len(events)
             prof_snap = self.profile
             pol_snap = self.policy
             has_oauth = bool(self.hh_client.access_token or self.settings.hh_access_token)
             eff_base_url = None if self.llm_mode == "heuristic" else self.settings.llm_base_url
             eff_model = "local_heuristic" if self.llm_mode == "heuristic" else self.settings.llm_model
+        merkle_root, _ = build_journal_merkle(events)
+        tree_size = len(events)
         mrot_rub, mrot_year = mrot_info_for_date(ref.date())
         api_advisory = hh_api_access_advisory(has_oauth_token=has_oauth, as_of=ref.date())
         model_prov = classify_model_provenance(

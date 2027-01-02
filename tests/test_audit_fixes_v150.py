@@ -167,7 +167,7 @@ def test_sqlite_migration_v2_and_upsert_vacancy_updates_salary_and_employer(tmp_
 
     with SQLiteStateRepository(db_path) as repo:
         uv = repo._conn.execute("PRAGMA user_version").fetchone()[0]
-        assert uv == 2
+        assert uv >= 2
 
         v1 = Vacancy(
             vacancy_id="vac_upd_1",

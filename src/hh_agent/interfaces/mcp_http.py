@@ -13,6 +13,7 @@ import io
 import json
 import secrets
 import sys
+import threading
 import time
 from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,8 +34,56 @@ from .mcp_server import (
 from .protocol_2027 import build_a2a_agent_card
 
 _MAX_BODY_BYTES: Final = MAX_MESSAGE_BYTES
-_MAX_SESSIONS: Final = 256
-_DEFAULT_SESSION_IDLE_TIMEOUT_S: Final = 1800.0
+_DEFAULT_SESSION_TTL_SEC: Final = 3600.0
+_DEFAULT_MAX_SESSIONS: Final = 256
+
+
+class SessionStore:
+    """Потокобезопасное хранилище MCP-сессий с TTL и ограничением размера (LRU-вытеснение)."""
+
+    def __init__(self, *, ttl_sec: float = _DEFAULT_SESSION_TTL_SEC, max_size: int = _DEFAULT_MAX_SESSIONS) -> None:
+        self._ttl_sec = max(1.0, float(ttl_sec))
+        self._max_size = max(1, int(max_size))
+        self._lock = threading.Lock()
+        self._sessions: dict[str, float] = {}
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [sid for sid, ts in self._sessions.items() if now - ts > self._ttl_sec]
+        for sid in expired:
+            del self._sessions[sid]
+
+    def add(self, session_id: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            self._sessions[session_id] = now
+            while len(self._sessions) > self._max_size:
+                oldest = min(self._sessions, key=self._sessions.__getitem__)
+                del self._sessions[oldest]
+
+    def discard(self, session_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(session_id, None)
+
+    def __contains__(self, session_id: object) -> bool:
+        if not isinstance(session_id, str):
+            return False
+        now = time.monotonic()
+        with self._lock:
+            ts = self._sessions.get(session_id)
+            if ts is None:
+                return False
+            if now - ts > self._ttl_sec:
+                del self._sessions[session_id]
+                return False
+            self._sessions[session_id] = now
+            return True
+
+    def __len__(self) -> int:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            return len(self._sessions)
 
 
 class AgentHTTPHandler(BaseHTTPRequestHandler):
@@ -48,45 +97,14 @@ class AgentHTTPHandler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
 
 
-def _purge_expired_sessions(sessions: dict[str, float], now: float, idle_timeout_s: float) -> None:
-    if idle_timeout_s <= 0:
-        return
-    for sid in [key for key, seen_at in sessions.items() if now - seen_at > idle_timeout_s]:
-        sessions.pop(sid, None)
-
-
-def _session_is_active(
-    sessions: set[str] | dict[str, float],
-    session_id: str | None,
-    now: float,
-    idle_timeout_s: float,
-) -> bool:
-    if not session_id:
-        return False
-    if isinstance(sessions, dict):
-        _purge_expired_sessions(sessions, now, idle_timeout_s)
-        if session_id not in sessions:
-            return False
-        sessions[session_id] = now
-        return True
-    return session_id in sessions
-
-
 def handle_mcp_http_delete(
     session_id: str | None,
-    sessions: set[str] | dict[str, float],
-    *,
-    now: float | None = None,
-    session_idle_timeout_s: float = _DEFAULT_SESSION_IDLE_TIMEOUT_S,
+    sessions: SessionStore | set[str],
 ) -> tuple[int, dict[str, Any] | None]:
     """Общий обработчик `DELETE /mcp` (Streamable HTTP 2025-11-25)."""
-    if not _session_is_active(sessions, session_id, time.monotonic() if now is None else now, session_idle_timeout_s):
+    if not session_id or session_id not in sessions:
         return 404, {"error": "Missing, unknown, or expired Mcp-Session-Id"}
-    assert session_id is not None
-    if isinstance(sessions, dict):
-        sessions.pop(session_id, None)
-    else:
-        sessions.discard(session_id)
+    sessions.discard(session_id)
     return 204, None
 
 
@@ -96,13 +114,23 @@ def handle_mcp_http_post(
     raw_content_length: str | None,
     rfile: io.BufferedIOBase,
     session_id: str | None,
-    sessions: set[str] | dict[str, float],
+    sessions: SessionStore | set[str],
     max_body_bytes: int = _MAX_BODY_BYTES,
-    session_idle_timeout_s: float = _DEFAULT_SESSION_IDLE_TIMEOUT_S,
-    now: float | None = None,
+    protocol_version: str | None = None,
 ) -> tuple[int, dict[str, Any] | None, dict[str, str]]:
     """Общий обработчик `POST /mcp` для standalone MCP HTTP и совмещённого Web Control Center."""
-    ref_now = time.monotonic() if now is None else now
+    if protocol_version is not None:
+        pv = protocol_version.strip()
+        if pv and pv not in SUPPORTED_MCP_PROTOCOL_VERSIONS:
+            return (
+                400,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": f"Unsupported MCP-Protocol-Version: {pv}"},
+                },
+                {"MCP-Protocol-Version": DEFAULT_MCP_PROTOCOL_VERSION},
+            )
     if raw_content_length is None:
         return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Missing Content-Length"}}, {}
     try:
@@ -137,9 +165,7 @@ def handle_mcp_http_post(
     if not isinstance(parsed, dict):
         return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "JSON-RPC body must be an object"}}, {}
 
-    if parsed.get("method") != "initialize" and not _session_is_active(
-        sessions, session_id, ref_now, session_idle_timeout_s
-    ):
+    if parsed.get("method") != "initialize" and (not session_id or session_id not in sessions):
         return (
             404,
             {
@@ -154,23 +180,8 @@ def handle_mcp_http_post(
     if resp is None:
         return 202, None, extra_headers
     if parsed.get("method") == "initialize" and "result" in resp:
-        if isinstance(sessions, dict):
-            _purge_expired_sessions(sessions, ref_now, session_idle_timeout_s)
-        if len(sessions) >= _MAX_SESSIONS:
-            return (
-                429,
-                {
-                    "jsonrpc": "2.0",
-                    "id": parsed.get("id"),
-                    "error": {"code": -32000, "message": "Too many active MCP sessions"},
-                },
-                extra_headers,
-            )
         sid = secrets.token_hex(16)
-        if isinstance(sessions, dict):
-            sessions[sid] = ref_now
-        else:
-            sessions.add(sid)
+        sessions.add(sid)
         extra_headers["Mcp-Session-Id"] = sid
         proto = str(resp["result"].get("protocolVersion", DEFAULT_MCP_PROTOCOL_VERSION))
         extra_headers["MCP-Protocol-Version"] = (
@@ -229,14 +240,14 @@ def _make_handler(
     auth_token: str | None,
     allowed_origins: tuple[str, ...],
     allowed_hosts: tuple[str, ...],
-    sessions: set[str] | dict[str, float],
+    sessions: SessionStore | set[str],
 ) -> type[BaseHTTPRequestHandler]:
     class _MCPHTTPHandler(AgentHTTPHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             sys.stderr.write(f"[hh-agent-mcp] {self.address_string()} {format % args}\n")
 
         def _send_json(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -351,6 +362,7 @@ def _make_handler(
                 session_id=self.headers.get("Mcp-Session-Id"),
                 sessions=sessions,
                 max_body_bytes=_MAX_BODY_BYTES,
+                protocol_version=self.headers.get("MCP-Protocol-Version"),
             )
             if payload is None:
                 self._send_empty(status, extra_headers)
@@ -376,7 +388,7 @@ def create_mcp_http_server(
     clean_host = host.strip().lower().strip("[]")
     if clean_host not in {"0.0.0.0", "::", ""} and not is_loopback_host(clean_host):
         effective_hosts.append(clean_host)
-    sessions: dict[str, float] = {}
+    sessions = SessionStore()
     handler = _make_handler(
         registry,
         auth_token=auth_token,

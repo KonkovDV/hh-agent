@@ -139,3 +139,51 @@ def test_web_dashboard_facade_reexports_modular_web_package() -> None:
     assert web_dashboard._render_dashboard_html is ui_assets._render_dashboard_html
     wd_path = Path(__file__).resolve().parents[1] / "src/hh_agent/interfaces/web_dashboard.py"
     assert len(wd_path.read_text(encoding="utf-8").splitlines()) < 1600
+
+
+def test_aud03_aud07_aud13_acid_rollback_session_store_and_lowercase_name(tmp_path) -> None:
+    import base64
+
+    from hh_agent.domain.models import ApplicationPolicy, BanditArmStats
+    from hh_agent.interfaces.mcp_http import SessionStore
+    from hh_agent.interfaces.web.runtime import _DashboardRuntime
+
+    # AUD-03: bandit_upsert_arm и kv_set участвуют в откате внешней транзакции
+    with SQLiteStateRepository(tmp_path / "acid.db") as repo:
+        arm = BanditArmStats("slot1:direct", "slot1", "direct", 2.0, 1.0, 0.6667, 1)
+        with pytest.raises(RuntimeError, match="boom"), repo.transaction():
+            repo.bandit_upsert_arm(arm)
+            repo.kv_set("k_acid", "v_acid")
+            raise RuntimeError("boom")
+        assert repo.bandit_get_arms() == []
+        assert repo.kv_get("k_acid") is None
+
+    # AUD-07: ограниченный потокобезопасный SessionStore и атомарная замена mcp_registry без утечки пути
+    store = SessionStore(ttl_sec=60.0, max_size=2)
+    store.add("s1")
+    store.add("s2")
+    store.add("s3")
+    assert len(store) == 2 and "s3" in store
+
+    prof_path = tmp_path / "private" / "candidate_profile.json"
+    prof_path.parent.mkdir(parents=True, exist_ok=True)
+    profile = import_resume_text_to_profile("Python developer\nPython, Docker")
+    rt = _DashboardRuntime(
+        policy=ApplicationPolicy(),
+        profile=profile,
+        db_path=tmp_path / "web.db",
+        review_dir=tmp_path / "review",
+        profile_path=prof_path,
+        enable_mcp=True,
+    )
+    old_reg = rt.mcp_registry
+    b64_txt = base64.b64encode(b"Go developer\nGo, Kubernetes").decode("ascii")
+    res = rt.upload_resume_file(filename="cv.txt", content_b64=b64_txt, persist=True)
+    assert rt.mcp_registry is not old_reg
+    assert res["persisted_to"] == "candidate_profile.json"
+    assert str(tmp_path) not in str(res["persisted_to"])
+
+    # AUD-13: регистронезависимая маскировка всех частей имени в CALLED_NAME_RE
+    low = PIIRedactor().redact("Меня зовут иван петров, работаю с Python")
+    assert "иван" not in low.text and "петров" not in low.text
+    assert PIIRedactor.restore(low.text, low.mapping) == "Меня зовут иван петров, работаю с Python"

@@ -25,7 +25,7 @@ from hh_agent.safety.jcs_merkle import canonicalize_jcs
 from .filters import Tier0Filter
 from .mirror_judge import MirrorHHJudge
 from .pii import redact_public_fields
-from .sandbox_eval import _bootstrap_ci95, _paired_sign_flip_p_value
+from .sandbox_eval import _bootstrap_ci95, _paired_sign_flip_p_value, min_achievable_sign_flip_p
 from .scoring import ResumeSlotSelector, Tier1HybridScorer
 
 BASELINE_STRATEGY_NAME = "filtered_tier1"
@@ -134,7 +134,10 @@ class AgreementReport:
     disagreement_pair_ids: tuple[str, ...]
     per_profession: dict[str, dict[str, Any]]
     gwet_ac1: float | None = None
+    gwet_ac2: float | None = None
     krippendorff_alpha_interval: float | None = None
+    krippendorff_alpha_ordinal: float | None = None
+    mandatory_violation_gwet_ac1: float | None = None
     c1_gate_status: str = "RUBRIC_REVISION_REQUIRED"
     c1_gate_reasons: tuple[str, ...] = ()
     pilot_sample_adequacy: str = "underpowered_smoke"
@@ -199,6 +202,9 @@ class ProfessionPromotionDecision:
     candidate_rejections: dict[str, tuple[str, ...]]
     delta_ndcg_ci95: tuple[float, float] | None = None
     sign_flip_p_value: float | None = None
+    min_achievable_p_value: float | None = None
+    underpowered_for_alpha_005: bool = False
+    ci_low_sample_warning: bool = False
     baseline_manual_review_rate: float | None = None
     c1_diagnostic_verdict: str = "ELIGIBLE_FOR_EMPIRICAL_COMPARISON"
 
@@ -493,6 +499,73 @@ def _gwet_ac1(
     return round((p_o - p_e_ac1) / (1.0 - p_e_ac1), 4)
 
 
+def _gwet_ac2(
+    a_vals: list[int],
+    b_vals: list[int],
+    categories: tuple[int, ...] = RELEVANCE_CATEGORIES,
+) -> float | None:
+    """Порядковый коэффициент согласия Gwet's AC2 с квадратичными весами (Gwet, 2008/2014)."""
+    n = len(a_vals)
+    q = len(categories)
+    if n == 0 or len(b_vals) != n or q < 2:
+        return None
+    span = float(max(categories) - min(categories))
+    if span <= 0.0:
+        return None
+    span_sq = span * span
+    count_a = {c: 0 for c in categories}
+    count_b = {c: 0 for c in categories}
+    w_obs = 0.0
+    for av, bv in zip(a_vals, b_vals, strict=True):
+        count_a[av] += 1
+        count_b[bv] += 1
+        w_obs += 1.0 - ((av - bv) ** 2) / span_sq
+    p_a = w_obs / n
+    t_w = sum(1.0 - ((c1 - c2) ** 2) / span_sq for c1 in categories for c2 in categories)
+    pis = [(count_a[c] + count_b[c]) / (2.0 * n) for c in categories]
+    p_e = (t_w / (q * (q - 1))) * sum(pi_c * (1.0 - pi_c) for pi_c in pis)
+    if abs(1.0 - p_e) < 1e-12:
+        return None
+    return round((p_a - p_e) / (1.0 - p_e), 4)
+
+
+def _krippendorff_alpha_ordinal(
+    a_vals: list[int],
+    b_vals: list[int],
+    categories: tuple[int, ...] = RELEVANCE_CATEGORIES,
+) -> float | None:
+    """Порядковый коэффициент надёжности Криппендорфа (Krippendorff, 2011) для 2 полных разметчиков."""
+    n = len(a_vals)
+    if n == 0 or len(b_vals) != n or len(categories) < 2:
+        return None
+    ordered_cats = tuple(sorted(categories))
+    idx_map = {c: idx for idx, c in enumerate(ordered_cats)}
+    freq = {c: 0 for c in ordered_cats}
+    for av, bv in zip(a_vals, b_vals, strict=True):
+        freq[av] += 1
+        freq[bv] += 1
+    m = 2 * n
+    if m <= 1:
+        return None
+
+    def _delta_sq(c1: int, c2: int) -> float:
+        if c1 == c2:
+            return 0.0
+        lo, hi = idx_map[c1], idx_map[c2]
+        if lo > hi:
+            lo, hi = hi, lo
+        span_sum = sum(freq[ordered_cats[g]] for g in range(lo, hi + 1))
+        val = span_sum - 0.5 * (freq[c1] + freq[c2])
+        return val * val
+
+    d_o = sum(_delta_sq(av, bv) for av, bv in zip(a_vals, b_vals, strict=True)) / n
+    d_e_num = sum(freq[c1] * freq[c2] * _delta_sq(c1, c2) for c1 in ordered_cats for c2 in ordered_cats)
+    d_e = d_e_num / (m * (m - 1))
+    if d_e < 1e-12:
+        return None
+    return round(1.0 - (d_o / d_e), 4)
+
+
 def _krippendorff_alpha_interval(a_vals: list[int], b_vals: list[int]) -> float | None:
     """Интервальный коэффициент надёжности Криппендорфа для 2 полных разметчиков."""
     n = len(a_vals)
@@ -517,6 +590,8 @@ def _evaluate_c1_agreement_gate(
     cohen_kappa: float | None,
     quadratic_weighted_kappa: float | None,
     gwet_ac1: float | None,
+    gwet_ac2: float | None = None,
+    mandatory_violation_gwet_ac1: float | None = None,
 ) -> tuple[str, tuple[str, ...], str]:
     if total_pairs >= 30:
         adequacy = "full_c1_adequate"
@@ -526,18 +601,25 @@ def _evaluate_c1_agreement_gate(
         adequacy = "underpowered_smoke"
     reasons: list[str] = []
     qwk_ok = quadratic_weighted_kappa is not None and quadratic_weighted_kappa >= 0.60
+    eff_ac = gwet_ac2 if gwet_ac2 is not None else gwet_ac1
+    paradox_suspected = (
+        (cohen_kappa is None or cohen_kappa < 0.60)
+        and eff_ac is not None
+        and eff_ac >= 0.75
+        and exact_agreement_rate >= 0.85
+    )
     if qwk_ok:
         status = "READY_FOR_EVALUATION"
+    elif paradox_suspected:
+        status = "STRATIFIED_SAMPLING_REQUIRED"
+        reasons.append("LOW_OR_UNDEFINED_QUADRATIC_KAPPA")
     else:
         status = "RUBRIC_REVISION_REQUIRED"
         reasons.append("LOW_OR_UNDEFINED_QUADRATIC_KAPPA")
-    if (
-        (cohen_kappa is None or cohen_kappa < 0.60)
-        and gwet_ac1 is not None
-        and gwet_ac1 >= 0.75
-        and exact_agreement_rate >= 0.85
-    ):
+    if paradox_suspected:
         reasons.append("PREVALENCE_PARADOX_SUSPECTED")
+    if mandatory_violation_gwet_ac1 is not None and mandatory_violation_gwet_ac1 < 0.60:
+        reasons.append("LOW_MANDATORY_VIOLATION_AGREEMENT")
     if adequacy == "underpowered_smoke":
         reasons.append("PILOT_SAMPLE_UNDERPOWERED")
     return status, tuple(reasons), adequacy
@@ -566,12 +648,16 @@ def _subset_agreement(
     mv_agree = 0
     a_rel: list[int] = []
     b_rel: list[int] = []
+    a_mv: list[int] = []
+    b_mv: list[int] = []
     disagreements: list[str] = []
     for pid in pair_ids:
         la = map_a[pid]
         lb = map_b[pid]
         a_rel.append(la.relevance)
         b_rel.append(lb.relevance)
+        a_mv.append(int(la.mandatory_violation))
+        b_mv.append(int(lb.mandatory_violation))
         if la.mandatory_violation == lb.mandatory_violation:
             mv_agree += 1
         if (la.relevance, la.mandatory_violation, la.has_unknown_gap) == (
@@ -584,7 +670,10 @@ def _subset_agreement(
             disagreements.append(pid)
     kappa, w_kappa = _cohen_kappas(a_rel, b_rel)
     ac1 = _gwet_ac1(a_rel, b_rel)
+    ac2 = _gwet_ac2(a_rel, b_rel)
     alpha_iv = _krippendorff_alpha_interval(a_rel, b_rel)
+    alpha_ord = _krippendorff_alpha_ordinal(a_rel, b_rel)
+    mv_ac1 = _gwet_ac1(a_mv, b_mv, categories=(0, 1))
     exact_rate = round(exact / total, 4) if total else 0.0
     gate_status, gate_reasons, sample_adequacy = _evaluate_c1_agreement_gate(
         total_pairs=total,
@@ -592,6 +681,8 @@ def _subset_agreement(
         cohen_kappa=kappa,
         quadratic_weighted_kappa=w_kappa,
         gwet_ac1=ac1,
+        gwet_ac2=ac2,
+        mandatory_violation_gwet_ac1=mv_ac1,
     )
     return {
         "total_pairs": total,
@@ -599,7 +690,10 @@ def _subset_agreement(
         "cohen_kappa": kappa,
         "quadratic_weighted_kappa": w_kappa,
         "gwet_ac1": ac1,
+        "gwet_ac2": ac2,
         "krippendorff_alpha_interval": alpha_iv,
+        "krippendorff_alpha_ordinal": alpha_ord,
+        "mandatory_violation_gwet_ac1": mv_ac1,
         "c1_gate_status": gate_status,
         "c1_gate_reasons": list(gate_reasons),
         "pilot_sample_adequacy": sample_adequacy,
@@ -704,7 +798,10 @@ def reconcile_reviewer_sheets(
         disagreement_pair_ids=tuple(overall["disagreement_pair_ids"]),
         per_profession=per_profession,
         gwet_ac1=overall["gwet_ac1"],
+        gwet_ac2=overall["gwet_ac2"],
         krippendorff_alpha_interval=overall["krippendorff_alpha_interval"],
+        krippendorff_alpha_ordinal=overall["krippendorff_alpha_ordinal"],
+        mandatory_violation_gwet_ac1=overall["mandatory_violation_gwet_ac1"],
         c1_gate_status=overall["c1_gate_status"],
         c1_gate_reasons=tuple(overall["c1_gate_reasons"]),
         pilot_sample_adequacy=overall["pilot_sample_adequacy"],
@@ -1033,6 +1130,9 @@ def evaluate_blind_bundle(
 
         delta_ci95: tuple[float, float] | None = None
         sign_flip_p: float | None = None
+        min_p: float | None = None
+        underpowered_alpha = False
+        ci_low_sample = False
         if best_for_ci is not None:
             best_by_prof = {pm.profile_id: pm for pm in metrics_by_prof_strat[(profession, best_for_ci.strategy)]}
             diffs = [
@@ -1043,6 +1143,9 @@ def evaluate_blind_bundle(
             if len(diffs) >= 2:
                 delta_ci95 = _bootstrap_ci95(diffs)
                 sign_flip_p = _paired_sign_flip_p_value(diffs)
+                min_p = min_achievable_sign_flip_p(len(diffs))
+                underpowered_alpha = min_p is not None and min_p >= 0.05
+                ci_low_sample = len(diffs) < 6
 
         if passing:
             winner = passing[0]
@@ -1057,6 +1160,9 @@ def evaluate_blind_bundle(
                     candidate_rejections=candidate_rejections,
                     delta_ndcg_ci95=delta_ci95,
                     sign_flip_p_value=sign_flip_p,
+                    min_achievable_p_value=min_p,
+                    underpowered_for_alpha_005=underpowered_alpha,
+                    ci_low_sample_warning=ci_low_sample,
                     baseline_manual_review_rate=base_manual_rate,
                     c1_diagnostic_verdict=c1_verdict,
                 )
@@ -1073,6 +1179,9 @@ def evaluate_blind_bundle(
                     candidate_rejections=candidate_rejections,
                     delta_ndcg_ci95=delta_ci95,
                     sign_flip_p_value=sign_flip_p,
+                    min_achievable_p_value=min_p,
+                    underpowered_for_alpha_005=underpowered_alpha,
+                    ci_low_sample_warning=ci_low_sample,
                     baseline_manual_review_rate=base_manual_rate,
                     c1_diagnostic_verdict=c1_verdict,
                 )
@@ -1198,7 +1307,10 @@ def agreement_report_to_dict(report: AgreementReport) -> dict[str, Any]:
         "cohen_kappa": report.cohen_kappa,
         "quadratic_weighted_kappa": report.quadratic_weighted_kappa,
         "gwet_ac1": report.gwet_ac1,
+        "gwet_ac2": report.gwet_ac2,
         "krippendorff_alpha_interval": report.krippendorff_alpha_interval,
+        "krippendorff_alpha_ordinal": report.krippendorff_alpha_ordinal,
+        "mandatory_violation_gwet_ac1": report.mandatory_violation_gwet_ac1,
         "c1_gate_status": report.c1_gate_status,
         "c1_gate_reasons": list(report.c1_gate_reasons),
         "pilot_sample_adequacy": report.pilot_sample_adequacy,
@@ -1306,6 +1418,9 @@ def blind_eval_report_to_dict(report: BlindEvalReport) -> dict[str, Any]:
                 "candidate_rejections": {k: list(v) for k, v in d.candidate_rejections.items()},
                 "delta_ndcg_ci95": list(d.delta_ndcg_ci95) if d.delta_ndcg_ci95 is not None else None,
                 "sign_flip_p_value": d.sign_flip_p_value,
+                "min_achievable_p_value": d.min_achievable_p_value,
+                "underpowered_for_alpha_005": d.underpowered_for_alpha_005,
+                "ci_low_sample_warning": d.ci_low_sample_warning,
                 "baseline_manual_review_rate": d.baseline_manual_review_rate,
                 "c1_diagnostic_verdict": d.c1_diagnostic_verdict,
             }

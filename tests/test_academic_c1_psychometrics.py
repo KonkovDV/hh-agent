@@ -13,14 +13,20 @@ from hh_agent.application.blind_eval import (
     ReviewerSheet,
     _evaluate_c1_agreement_gate,
     _gwet_ac1,
+    _gwet_ac2,
     _krippendorff_alpha_interval,
+    _krippendorff_alpha_ordinal,
     agreement_report_to_dict,
     blind_eval_report_to_dict,
     compute_bundle_sha256,
     evaluate_blind_bundle,
     reconcile_reviewer_sheets,
 )
-from hh_agent.application.sandbox_eval import compute_tost_equivalence
+from hh_agent.application.sandbox_eval import (
+    _paired_sign_flip_p_value,
+    compute_paired_power_sample_size,
+    compute_tost_equivalence,
+)
 from hh_agent.domain.models import (
     ApplicationPolicy,
     CandidateProfile,
@@ -44,7 +50,20 @@ def test_gwet_ac1_and_krippendorff_alpha_exact_values() -> None:
 
     # Неидеальное согласие (выборки [0, 1, 2, 2] vs [0, 2, 2, 2])
     assert _gwet_ac1([0, 1, 2, 2], [0, 2, 2, 2]) == pytest.approx(0.6596, abs=1e-4)
+    assert _gwet_ac2([0, 1, 2, 2], [0, 2, 2, 2]) == pytest.approx(0.8667, abs=1e-4)
     assert _krippendorff_alpha_interval([0, 1, 2, 2], [0, 2, 2, 2]) == pytest.approx(0.8511, abs=1e-4)
+    assert _krippendorff_alpha_ordinal([0, 1, 2, 2], [0, 2, 2, 2]) == pytest.approx(0.7500, abs=1e-4)
+
+    # Порядковый AC2 отличает соседние ошибки (0<->1) от крайних (0<->2), в отличие от номинального AC1
+    adj_a = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]
+    adj_b = [1, 0, 0, 0, 2, 1, 1, 1, 2, 2, 2, 2]
+    ext_b = [2, 0, 0, 0, 1, 1, 1, 1, 0, 2, 2, 2]
+    assert _gwet_ac2(adj_a, adj_b) > _gwet_ac2(adj_a, ext_b)  # type: ignore[operator]
+
+    # Точный sign-flip при n <= 12 и точная t-мощность
+    assert _paired_sign_flip_p_value([0.1, 0.2, 0.3, 0.4, 0.5]) == pytest.approx(2.0 / 32.0, abs=1e-4)
+    pwr_t = compute_paired_power_sample_size(sigma=0.20, delta=0.10, alpha=0.05, power=0.80, paired_diff_sd=True)
+    assert pwr_t.required_n == 32 and pwr_t.required_n_exact_t == 34
 
     # Полное расхождение бинарных меток -> отрицательная α Криппендорфа
     assert _krippendorff_alpha_interval([0, 2], [2, 0]) == pytest.approx(-0.5, abs=1e-4)
@@ -59,7 +78,7 @@ def test_c1_gate_detects_prevalence_paradox_and_adequacy() -> None:
         quadratic_weighted_kappa=0.0,
         gwet_ac1=0.902,
     )
-    assert status == "RUBRIC_REVISION_REQUIRED"
+    assert status == "STRATIFIED_SAMPLING_REQUIRED"
     assert adequacy == "pilot_adequate"
     assert "LOW_OR_UNDEFINED_QUADRATIC_KAPPA" in reasons
     assert "PREVALENCE_PARADOX_SUSPECTED" in reasons
@@ -128,8 +147,11 @@ def test_blind_eval_serializes_psychometrics_and_paired_inference() -> None:
     ag_dict = agreement_report_to_dict(agreement)
     assert ag_dict["c1_gate_status"] == "READY_FOR_EVALUATION"
     assert ag_dict["gwet_ac1"] == 1.0
+    assert ag_dict["gwet_ac2"] == 1.0
     assert ag_dict["krippendorff_alpha_interval"] == 1.0
-    assert "gwet_ac1" in ag_dict["per_profession"]["python"]
+    assert ag_dict["krippendorff_alpha_ordinal"] == 1.0
+    assert ag_dict["mandatory_violation_gwet_ac1"] == 1.0
+    assert "gwet_ac2" in ag_dict["per_profession"]["python"]
 
     report = evaluate_blind_bundle(
         bundle,
@@ -143,6 +165,9 @@ def test_blind_eval_serializes_psychometrics_and_paired_inference() -> None:
     assert dec["c1_diagnostic_verdict"] in {"ELIGIBLE_FOR_EMPIRICAL_COMPARISON", "PROFILE_EXTRACTION_BOTTLENECK"}
     assert dec["delta_ndcg_ci95"] is not None and len(dec["delta_ndcg_ci95"]) == 2
     assert dec["sign_flip_p_value"] is not None and 0.0 <= dec["sign_flip_p_value"] <= 1.0
+    assert dec["min_achievable_p_value"] == pytest.approx(0.5, abs=1e-6)
+    assert dec["underpowered_for_alpha_005"] is True
+    assert dec["ci_low_sample_warning"] is True
 
 
 def test_tost_distinguishes_zero_diff_abstention_from_real_variance() -> None:

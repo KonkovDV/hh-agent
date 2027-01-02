@@ -261,6 +261,7 @@ class PowerAnalysisResult:
     z_alpha: float
     z_beta: float
     required_n: int
+    required_n_exact_t: int | None = None
 
 
 def _betacf(a: float, b: float, x: float) -> float:
@@ -325,6 +326,29 @@ def _student_t_sf(t_stat: float, df: int) -> float:
     x = df / (df + t_stat * t_stat)
     tail = 0.5 * _regularized_incomplete_beta(x, df / 2.0, 0.5)
     return tail if t_stat > 0.0 else 1.0 - tail
+
+
+def _student_t_ppf(p: float, df: int) -> float:
+    """Квантиль распределения Стьюдента P(T_df <= t) = p бисекцией по `_student_t_sf`."""
+    if not 0.0 < p < 1.0:
+        raise ValueError("p must be strictly between 0 and 1")
+    if p == 0.5:
+        return 0.0
+    if p < 0.5:
+        return -_student_t_ppf(1.0 - p, df)
+    target_sf = 1.0 - p
+    lo, hi = 0.0, 1.0
+    while _student_t_sf(hi, df) > target_sf and hi < 1e6:
+        hi *= 2.0
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if _student_t_sf(mid, df) > target_sf:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-10:
+            break
+    return 0.5 * (lo + hi)
 
 
 def _norm_cdf(z: float) -> float:
@@ -438,6 +462,16 @@ def compute_paired_power_sample_size(
     z_beta = _norm_ppf(power)
     factor = 1.0 if paired_diff_sd else 2.0
     raw_n = ((z_alpha + z_beta) ** 2) * factor * (sigma * sigma) / (delta * delta)
+    req_z = max(2, math.ceil(raw_n - 1e-12))
+    req_t = req_z
+    while req_t < 10_000:
+        df = req_t - 1
+        t_alpha = _student_t_ppf(1.0 - alpha / 2.0, df)
+        t_beta = _student_t_ppf(power, df)
+        needed = ((t_alpha + t_beta) ** 2) * factor * (sigma * sigma) / (delta * delta)
+        if req_t >= needed - 1e-12:
+            break
+        req_t += 1
     return PowerAnalysisResult(
         sigma=round(sigma, 6),
         delta=round(delta, 6),
@@ -446,7 +480,8 @@ def compute_paired_power_sample_size(
         paired_diff_sd=paired_diff_sd,
         z_alpha=round(z_alpha, 6),
         z_beta=round(z_beta, 6),
-        required_n=max(2, math.ceil(raw_n - 1e-12)),
+        required_n=req_z,
+        required_n_exact_t=req_t,
     )
 
 
@@ -465,15 +500,34 @@ def _bootstrap_ci95(diffs: list[float], n_boot: int = 2000, seed: int = 2026) ->
     return (round(lo, 4), round(hi, 4))
 
 
+def min_achievable_sign_flip_p(n: int) -> float | None:
+    """Минимально достижимое двустороннее p-значение парного sign-flip теста: 2 / 2^n."""
+    if n <= 0:
+        return None
+    return round(min(1.0, 2.0 / float(1 << min(n, 30))), 6)
+
+
 def _paired_sign_flip_p_value(diffs: list[float], n_perm: int = 2000, seed: int = 2026) -> float:
     non_zero = [d for d in diffs if abs(d) > 1e-12]
-    if not non_zero:
+    m = len(non_zero)
+    if m == 0:
         return 1.0
-    observed = abs(sum(non_zero) / len(non_zero))
+    observed_sum = abs(sum(non_zero))
+    if m <= 12:
+        half = 1 << (m - 1)
+        extreme_half = 0
+        for mask in range(half):
+            signed_sum = non_zero[0]
+            for bit in range(1, m):
+                signed_sum += non_zero[bit] if (mask & (1 << (bit - 1))) else -non_zero[bit]
+            if abs(signed_sum) >= observed_sum - 1e-12:
+                extreme_half += 1
+        return round((2 * extreme_half) / (1 << m), 4)
+    observed = observed_sum / m
     rng = random.Random(seed)
     extreme = 0
     for _ in range(n_perm):
-        perm_mean = abs(sum((d if rng.random() < 0.5 else -d) for d in non_zero) / len(non_zero))
+        perm_mean = abs(sum((d if rng.random() < 0.5 else -d) for d in non_zero) / m)
         if perm_mean >= observed - 1e-12:
             extreme += 1
     return round((extreme + 1) / (n_perm + 1), 4)
@@ -611,9 +665,10 @@ class SandboxEvaluator:
         recall_at_k = relevant_in_top / max(1, relevant_total) if relevant_total else 0.0
         token_savings = 1.0 - (llm_calls / max(1, len(items)))
 
-        # По-вакансионный вклад в качество (для парного sign-flip теста и bootstrap CI)
+        # По-вакансионный нормированный вклад в качество (на max(OUTCOME_GAIN)=3.0 для TOST/sign-flip)
+        max_gain = max(OUTCOME_GAIN.values()) or 1.0
         per_item = tuple(
-            pred_map.get(it.vacancy.vacancy_id, 0.0) * OUTCOME_GAIN.get(it.ground_truth_outcome, -1.0)
+            pred_map.get(it.vacancy.vacancy_id, 0.0) * (OUTCOME_GAIN.get(it.ground_truth_outcome, -1.0) / max_gain)
             for it in items
         )
 

@@ -46,7 +46,8 @@ class _FakeHTTPResp:
         self.status = status
         self.headers: dict[str, str] = {}
 
-    def read(self) -> bytes:
+    def read(self, *args: Any) -> bytes:
+        _ = args
         return self._raw
 
     def __enter__(self) -> _FakeHTTPResp:

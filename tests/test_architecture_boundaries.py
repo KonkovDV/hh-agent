@@ -31,6 +31,17 @@ def _imports_in_file(path: Path) -> set[str]:
                 found.add(alias.name)
         elif isinstance(node, ast.ImportFrom) and node.module:
             found.add(node.module)
+    rel_parts = path.relative_to(SRC_ROOT).with_suffix("").parts
+    pkg_parts = ("hh_agent", *rel_parts[:-1])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level > 0:
+            base = pkg_parts[: max(0, len(pkg_parts) - (node.level - 1))]
+            target = ".".join((*base, *(node.module.split(".") if node.module else ())))
+            if target:
+                found.add(target)
+            for alias in node.names:
+                if alias.name != "*":
+                    found.add(f"{target}.{alias.name}" if target else alias.name)
     return found
 
 
@@ -74,7 +85,7 @@ def test_notary_is_isolated_from_application_layer() -> None:
 def test_domain_layer_purity() -> None:
     domain_dir = SRC_ROOT / "domain"
     forbidden_prefixes = ("hh_agent.application", "hh_agent.infrastructure", "hh_agent.interfaces")
-    for path in sorted(domain_dir.glob("*.py")):
+    for path in sorted(domain_dir.rglob("*.py")):
         for mod in _imports_in_file(path):
             assert not mod.startswith(forbidden_prefixes), (
                 f"Нарушение чистоты domain в {path.name}: импорт {mod}"
@@ -83,17 +94,17 @@ def test_domain_layer_purity() -> None:
 
 def test_hexagonal_layer_boundaries() -> None:
     """Фиксирует направление зависимостей: domain <- safety <- application <- infrastructure <- interfaces."""
-    for path in sorted((SRC_ROOT / "safety").glob("*.py")):
+    for path in sorted((SRC_ROOT / "safety").rglob("*.py")):
         for mod in _imports_in_file(path):
             assert not mod.startswith(("hh_agent.application", "hh_agent.infrastructure", "hh_agent.interfaces")), (
                 f"Нарушение границы safety в {path.name}: импорт {mod}"
             )
-    for path in sorted((SRC_ROOT / "application").glob("*.py")):
+    for path in sorted((SRC_ROOT / "application").rglob("*.py")):
         for mod in _imports_in_file(path):
             assert not mod.startswith(("hh_agent.interfaces", "hh_agent.infrastructure")), (
                 f"Нарушение границы application в {path.name}: импорт {mod}"
             )
-    for path in sorted((SRC_ROOT / "infrastructure").glob("*.py")):
+    for path in sorted((SRC_ROOT / "infrastructure").rglob("*.py")):
         for mod in _imports_in_file(path):
             assert not mod.startswith("hh_agent.interfaces"), (
                 f"Нарушение границы infrastructure в {path.name}: импорт {mod}"

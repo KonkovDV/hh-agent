@@ -100,10 +100,34 @@ def net_monthly(gross_monthly: int) -> int:
     return int(round(monthly / 100) * 100)
 
 
+def _estimate_gross_monthly(net: int) -> int:
+    rem_net = float(net) * 12.0
+    gross_annual = 0.0
+    prev_cap = 0.0
+    for edge, rate in _BANDS:
+        keep = (100 - rate) / 100.0
+        if edge is None:
+            gross_annual += rem_net / keep
+            break
+        band_gross = float(edge) - prev_cap
+        band_net = band_gross * keep
+        if rem_net <= band_net:
+            gross_annual += rem_net / keep
+            break
+        gross_annual += band_gross
+        rem_net -= band_net
+        prev_cap = float(edge)
+    return max(1, int(gross_annual // 12))
+
+
 def gross_for_net(net: int) -> int:
     if net <= 0:
         return 0
-    lo, hi = net, max(net, 1)
+    est = min(_CAP, _estimate_gross_monthly(net))
+    lo = max(net, est - 300)
+    hi = min(_CAP, max(lo, est + 300))
+    while net_monthly(lo) >= net and lo > net:
+        lo = max(net, lo - 300)
     while net_monthly(hi) < net and hi < _CAP:
         hi = min(hi * 2, _CAP)
     best = hi

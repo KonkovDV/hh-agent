@@ -112,7 +112,31 @@ def merkle_root(leaves: Sequence[bytes]) -> bytes:
     if n == 1:
         return leaves[0]
     k = _split_pow2(n)
-    return node_hash(merkle_root(leaves[:k]), merkle_root(leaves[k:]))
+    return node_hash(_merkle_root_range(leaves, 0, k), _merkle_root_range(leaves, k, n))
+
+
+def _merkle_root_range(leaves: Sequence[bytes], start: int, end: int) -> bytes:
+    n = end - start
+    if n == 0:
+        return hashlib.sha256(b"").digest()
+    if n == 1:
+        return leaves[start]
+    k = _split_pow2(n)
+    return node_hash(_merkle_root_range(leaves, start, start + k), _merkle_root_range(leaves, start + k, end))
+
+
+def _inclusion_proof_range(index: int, leaves: Sequence[bytes], start: int, end: int) -> list[bytes]:
+    n = end - start
+    if n == 1:
+        return []
+    k = _split_pow2(n)
+    if index < k:
+        proof = _inclusion_proof_range(index, leaves, start, start + k)
+        proof.append(_merkle_root_range(leaves, start + k, end))
+        return proof
+    proof = _inclusion_proof_range(index - k, leaves, start + k, end)
+    proof.append(_merkle_root_range(leaves, start, start + k))
+    return proof
 
 
 def inclusion_proof(index: int, leaves: Sequence[bytes]) -> list[bytes]:
@@ -124,8 +148,8 @@ def inclusion_proof(index: int, leaves: Sequence[bytes]) -> list[bytes]:
         return []
     k = _split_pow2(n)
     if index < k:
-        return [*inclusion_proof(index, leaves[:k]), merkle_root(leaves[k:])]
-    return [*inclusion_proof(index - k, leaves[k:]), merkle_root(leaves[:k])]
+        return [*_inclusion_proof_range(index, leaves, 0, k), _merkle_root_range(leaves, k, n)]
+    return [*_inclusion_proof_range(index - k, leaves, k, n), _merkle_root_range(leaves, 0, k)]
 
 
 def verify_inclusion(

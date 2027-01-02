@@ -56,9 +56,9 @@ with tempfile.TemporaryDirectory(prefix="hh-auto-drill-") as tmp:
     prof = tdir / "drill_profile.json"
     restored = restore_workspace_backup(target, db, profile_path=prof)
     with SQLiteStateRepository(db) as repo:
-        chain_ok, events, _ = repo.verify_audit_chain()
+        chain_ok, events, _, root_hex, tree_size = repo.verify_audit_and_merkle()
         cons_ok, _ = repo.verify_state_event_consistency()
-        root_hex, tree_size = repo.get_audit_merkle_root()
+        _ = root_hex, tree_size
     prof_ok = prof.is_file()
     if prof_ok:
         load_candidate_profile(prof)

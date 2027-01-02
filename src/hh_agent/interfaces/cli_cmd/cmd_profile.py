@@ -20,7 +20,7 @@ from hh_agent.application.ats_templates import (
 from hh_agent.application.fact_coach import audit_fact_ledger_star_car
 from hh_agent.application.followup import FollowupCadence
 from hh_agent.application.freshness import ResumeFreshnessScheduler, UnifiedProfileAuditor
-from hh_agent.application.ghost_jobs import detect_repost
+from hh_agent.application.ghost_jobs import detect_reposts_batch
 from hh_agent.application.hh_engine_twin import HH8ReaderDigitalTwin
 from hh_agent.application.monetization import verify_commercial_entitlement
 from hh_agent.application.offer_stage import ContractCompanion, SalaryGapAnalyzer, generate_negotiation_draft
@@ -62,7 +62,7 @@ def _cmd_check_profile(args: argparse.Namespace) -> int:
     auditor = UnifiedProfileAuditor(scheduler)
     findings = auditor.audit(profile, now=ref_now)
 
-    print(f"=== Аудит Единого профиля: {profile.full_name} ({profile.candidate_id}) ===")
+    print(f"=== Аудит Единого профиля ({profile.candidate_id}) ===")
     print(f"Госуслуги: {'подтверждено' if profile.gosuslugi_verified else 'нет'}")
     print("\nСвежесть и расписание поднятий (4 ч / окно 42 дня):")
     for slot in profile.resume_slots:
@@ -208,9 +208,9 @@ def _cmd_readiness(args: argparse.Namespace) -> int:
     db_status: dict[str, object] = {"exists": False}
     if args.db and Path(args.db).is_file():
         with SQLiteStateRepository(args.db) as repo:
-            chain_ok, chain_cnt, _ = repo.verify_audit_chain()
+            chain_ok, chain_cnt, _, merkle_hex, tree_size = repo.verify_audit_and_merkle()
             cons_ok, mismatches = repo.verify_state_event_consistency()
-            merkle_hex, tree_size = repo.get_audit_merkle_root()
+            _ = merkle_hex, tree_size
         db_status = {
             "exists": True,
             "audit_chain_ok": chain_ok,
@@ -535,10 +535,7 @@ def _cmd_ghost_jobs(args: argparse.Namespace) -> int:
             vacs = repo.list_vacancies(limit=500)
     else:
         vacs = [vacancy_from_dict(v) for v in load_json(args.vacancies)]
-    reports = [
-        detect_repost(vac, vacs, now=ref_now).to_dict()
-        for vac in vacs
-    ]
+    reports = [r.to_dict() for r in detect_reposts_batch(vacs, now=ref_now)]
     flagged = [r for r in reports if r["advisory_flags"]]
     print(
         json.dumps(

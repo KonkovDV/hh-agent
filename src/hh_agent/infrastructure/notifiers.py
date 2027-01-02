@@ -40,12 +40,15 @@ def _default_telegram_api_call(bot_token: str, method: str, payload: dict[str, A
     )
     try:
         with urllib.request.urlopen(req, timeout=35) as resp:
-            parsed = json.loads(resp.read().decode("utf-8"))
+            raw = resp.read(4 * 1024 * 1024 + 1)
+            if len(raw) > 4 * 1024 * 1024:
+                raise RuntimeError(f"Telegram API {method} response exceeds 4 MiB limit")
+            parsed = json.loads(raw.decode("utf-8"))
             if not isinstance(parsed, dict):
                 raise RuntimeError(f"Telegram API {method} returned non-object JSON")
             return parsed
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
+        body = exc.read(4096).decode("utf-8", errors="replace")
         # Никогда не включаем bot_token в текст ошибки
         raise RuntimeError(f"Telegram API {method} HTTP {exc.code}: {body[:200]}") from exc
     except (urllib.error.URLError, TimeoutError) as exc:

@@ -57,7 +57,12 @@ def test_prefix_negation_filters_conflicting_key_skills_and_preserves_mandatory_
 
 
 def test_parenthetical_negation_leaves_tenure_intact():
+    from hh_agent.application.nlp_guard import is_negated
+
     vac = TelegramVacancyParser().parse_raw_post(
         "Разработчик\nОбязательно Python, Docker и опыт от 3 лет (не требуется знание Java)."
     ).vacancy
     assert any(r.min_years == 3 and r.is_mandatory for r in extract_requirements(vac))
+    assert is_negated("PHP и Java не требуются.", 0) is True
+    assert is_negated("Знаю Python и не использую PHP", 5) is False
+    assert is_negated("Python (не требуется знание Java)", 0) is False

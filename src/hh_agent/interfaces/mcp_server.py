@@ -17,6 +17,7 @@ import os
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
+from functools import cached_property
 from pathlib import Path
 from typing import Any, BinaryIO, Final, TextIO
 
@@ -256,29 +257,6 @@ class MCPToolRegistry:
         self.policy = policy or ApplicationPolicy()
         self.profile = profile
         self.db_path = db_path
-        self._llm = LocalHeuristicLLMProvider()
-        self._tier1 = Tier1HybridScorer()
-        self._selector = ResumeSlotSelector(self.policy.dilution_penalty_weight)
-        self._judge = MirrorHHJudge(self._llm, self.policy)
-        self._linter = AntiSlopLinter(self.policy)
-        self._cover_gen = CoverLetterGenerator(self._llm, self._linter)
-        self._copilot = EmployerChatCoPilot(self._llm)
-        self._auditor = UnifiedProfileAuditor()
-        self._osint = EmployerOSINTEngine()
-        self._rrf = ReciprocalRankFusionRanker()
-        self._planner = PrecisionPortfolioPlanner(self._osint, self._rrf, self._tier1)
-        self._diagnostics = FunnelDiagnosticsEngine()
-        self._recourse = ActionableRecourseEngine(self._tier1)
-        self._resume_adapter = ZeroFabricationResumeAdapter(self._selector)
-        self._interview_prep = InterviewPrepEngine(self._llm)
-        self._tg_parser = TelegramVacancyParser()
-        self._red_flags = VacancyRedFlagDetector()
-        self._kanban = KanbanTrackerEngine()
-        self._hh_twin = HH8ReaderDigitalTwin(
-            self.policy,
-            slot_selector=self._selector,
-            tier1_scorer=self._tier1,
-        )
         self._handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
             "score_vacancy": self._tool_score_vacancy,
             "select_resume_slot": self._tool_select_resume_slot,
@@ -314,6 +292,86 @@ class MCPToolRegistry:
             self._handlers = {name: self._handlers[name] for name in TOOL_PROFILES[tool_profile]}
             if tool_profile == "core":
                 self._handlers["discover_tools"] = self._discover_tools
+
+    @cached_property
+    def _llm(self) -> LocalHeuristicLLMProvider:
+        return LocalHeuristicLLMProvider()
+
+    @cached_property
+    def _tier1(self) -> Tier1HybridScorer:
+        return Tier1HybridScorer()
+
+    @cached_property
+    def _selector(self) -> ResumeSlotSelector:
+        return ResumeSlotSelector(self.policy.dilution_penalty_weight)
+
+    @cached_property
+    def _judge(self) -> MirrorHHJudge:
+        return MirrorHHJudge(self._llm, self.policy)
+
+    @cached_property
+    def _linter(self) -> AntiSlopLinter:
+        return AntiSlopLinter(self.policy)
+
+    @cached_property
+    def _cover_gen(self) -> CoverLetterGenerator:
+        return CoverLetterGenerator(self._llm, self._linter)
+
+    @cached_property
+    def _copilot(self) -> EmployerChatCoPilot:
+        return EmployerChatCoPilot(self._llm)
+
+    @cached_property
+    def _auditor(self) -> UnifiedProfileAuditor:
+        return UnifiedProfileAuditor()
+
+    @cached_property
+    def _osint(self) -> EmployerOSINTEngine:
+        return EmployerOSINTEngine()
+
+    @cached_property
+    def _rrf(self) -> ReciprocalRankFusionRanker:
+        return ReciprocalRankFusionRanker()
+
+    @cached_property
+    def _planner(self) -> PrecisionPortfolioPlanner:
+        return PrecisionPortfolioPlanner(self._osint, self._rrf, self._tier1)
+
+    @cached_property
+    def _diagnostics(self) -> FunnelDiagnosticsEngine:
+        return FunnelDiagnosticsEngine()
+
+    @cached_property
+    def _recourse(self) -> ActionableRecourseEngine:
+        return ActionableRecourseEngine(self._tier1)
+
+    @cached_property
+    def _resume_adapter(self) -> ZeroFabricationResumeAdapter:
+        return ZeroFabricationResumeAdapter(self._selector)
+
+    @cached_property
+    def _interview_prep(self) -> InterviewPrepEngine:
+        return InterviewPrepEngine(self._llm)
+
+    @cached_property
+    def _tg_parser(self) -> TelegramVacancyParser:
+        return TelegramVacancyParser()
+
+    @cached_property
+    def _red_flags(self) -> VacancyRedFlagDetector:
+        return VacancyRedFlagDetector()
+
+    @cached_property
+    def _kanban(self) -> KanbanTrackerEngine:
+        return KanbanTrackerEngine()
+
+    @cached_property
+    def _hh_twin(self) -> HH8ReaderDigitalTwin:
+        return HH8ReaderDigitalTwin(
+            self.policy,
+            slot_selector=self._selector,
+            tier1_scorer=self._tier1,
+        )
 
     def _discover_tools(self, args: dict[str, Any]) -> dict[str, Any]:
         return {"active": self.tool_profile, "profiles": {k: v for k, v in TOOL_PROFILES.items() if k != "full"},
@@ -689,7 +747,8 @@ class MCPToolRegistry:
                     },
                     "serverInfo": {"name": "hh-agent", "version": "1.21.1"},
                     "instructions": (
-                        "Read-only & advisory hh-agent MCP server. All 28 tools analyze vacancies, "
+                        f"Read-only & advisory hh-agent MCP server (profile={self.tool_profile}, {len(self._handlers)} tools). "
+                        "All tools analyze vacancies, "
                         "simulate hh.ru readers, and draft zero-fabrication artifacts without mutating "
                         "hh.ru state or submitting applications. Final submission requires explicit human HITL approval."
                     ),
@@ -809,14 +868,14 @@ class MCPToolRegistry:
 
         if uri == "hh-agent://funnel/stats":
             if not self.db_path or not Path(self.db_path).exists():
-                return "application/json", json.dumps({"configured": False}, ensure_ascii=False)
+                return "application/json", _compact_json({"configured": False})
             with SQLiteStateRepository(self.db_path) as repo:
                 stats = repo.get_funnel_stats()
             return "application/json", _compact_json({"configured": True, **stats})
 
         if uri == "hh-agent://kanban/board":
             if not self.db_path or not Path(self.db_path).exists():
-                return "application/json", json.dumps({"configured": False}, ensure_ascii=False)
+                return "application/json", _compact_json({"configured": False})
             with SQLiteStateRepository(self.db_path) as repo:
                 records = repo.list_applications()
             board = self._kanban.build_board(records)
