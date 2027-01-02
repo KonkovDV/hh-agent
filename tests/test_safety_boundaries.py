@@ -10,6 +10,14 @@ from io import BytesIO
 import pytest
 
 from hh_agent.application.a2a_protocol import A2ASalaryProbeGuard
+from hh_agent.application.blind_eval import (
+    BlindBundle,
+    BlindEvalPair,
+    ReviewerLabel,
+    ReviewerSheet,
+    _gwet_ac1,
+    reconcile_reviewer_sheets,
+)
 from hh_agent.application.followup import FollowupAction, FollowupCadence
 from hh_agent.application.ghost_jobs import detect_repost
 from hh_agent.application.market_intelligence import compute_sector_arbitrage
@@ -25,7 +33,7 @@ from hh_agent.application.pii import PIIRedactor
 from hh_agent.application.precision_strategy import FunnelDiagnosticsEngine
 from hh_agent.application.radar_tools import TelegramVacancyParser, parse_hh_jobposting_html
 from hh_agent.application.reply_watch import ReplyCategory, ReplyClassification, ReplyClassifier
-from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, verify_holdout_bytes
+from hh_agent.application.sandbox_eval import HOLDOUT_DATASET_SHA256, compute_tost_equivalence, verify_holdout_bytes
 from hh_agent.application.scoring import KNOWN_TECH_TERMS, SYNONYM_MAP
 from hh_agent.application.skill_graph import ESCO_RU_SNAPSHOT_SHA256, EscoOntology
 from hh_agent.application.story_bank import StoryBank
@@ -583,3 +591,79 @@ def test_retention_deadline_is_inclusive(tmp_path):
         repo.upsert_vacancy(vac)
         ref = datetime.fromisoformat(repo._conn.execute("SELECT ingested_at FROM vacancies").fetchone()[0])
         assert repo.purge_expired_data(0, now=ref)["purged_vacancies"] == 1
+
+
+def test_gwet_ac1_handles_prevalence_paradox():
+    assert _gwet_ac1([2, 2, 2], [2, 2, 2]) == 1.0
+    assert _gwet_ac1([0, 1, 2, 2], [0, 2, 2, 2]) == pytest.approx(0.6596, abs=1e-4)
+
+
+def test_c1_agreement_gate_rejects_low_kappa():
+    now = datetime(2027, 1, 2, tzinfo=UTC)
+    profile = CandidateProfile(
+        candidate_id="cand_c1",
+        full_name="Тест Кандидат",
+        email="cand@example.invalid",
+        phone="+7 900 000-00-00",
+        telegram="@cand_test",
+        city="Москва",
+        metro="",
+        education="Высшее",
+        total_years_experience=3.0,
+        gosuslugi_verified=False,
+        verified_skills=(),
+        experience_variants=(),
+        resume_slots=(ResumeSlot("r1", "Python Developer", "Python", True, ("ev1",), ("Python",), "remote", 200_000, now),),
+        evidence_facts=(EvidenceFact("f1", "ev1", "project", "Писал сервисы на Python", "Разработчик", skills=("Python",)),),
+    )
+    pairs = tuple(
+        BlindEvalPair(
+            pair_id=f"p{i}",
+            profession="python",
+            profile_id="prof1",
+            profile=profile,
+            vacancy=Vacancy(
+                f"v{i}",
+                "emp1",
+                "ТестЛаб",
+                "Python Developer",
+                "Москва",
+                "remote",
+                "Python Developer",
+                ("Python",),
+                "Python backend",
+                now,
+            ),
+        )
+        for i in range(4)
+    )
+    bundle = BlindBundle(bundle_id="b1", data_origin="synthetic", pairs=pairs)
+    sha = __import__("hh_agent.application.blind_eval", fromlist=["compute_bundle_sha256"]).compute_bundle_sha256(bundle)
+    sheet_a = ReviewerSheet(
+        reviewer_id="a",
+        dataset_sha256=sha,
+        labels=tuple(ReviewerLabel(f"p{i}", rel, False, False) for i, rel in enumerate([0, 1, 2, 2])),
+    )
+    sheet_b_low = ReviewerSheet(
+        reviewer_id="b",
+        dataset_sha256=sha,
+        labels=tuple(ReviewerLabel(f"p{i}", rel, False, False) for i, rel in enumerate([2, 1, 0, 2])),
+    )
+    ag_low, _ = reconcile_reviewer_sheets(bundle, sheet_a, sheet_b_low)
+    assert ag_low.c1_gate_status == "RUBRIC_REVISION_REQUIRED"
+    assert "LOW_OR_UNDEFINED_QUADRATIC_KAPPA" in ag_low.c1_gate_reasons
+
+    sheet_b_ok = ReviewerSheet(
+        reviewer_id="b",
+        dataset_sha256=sha,
+        labels=tuple(ReviewerLabel(f"p{i}", rel, False, False) for i, rel in enumerate([0, 2, 2, 2])),
+    )
+    ag_ok, _ = reconcile_reviewer_sheets(bundle, sheet_a, sheet_b_ok)
+    assert ag_ok.c1_gate_status == "READY_FOR_EVALUATION"
+
+
+def test_tost_zero_variance_marks_non_informative_abstention():
+    res = compute_tost_equivalence([0.0, 0.0, 0.0], margin=0.02, alpha=0.05)
+    assert res.zero_variance is True
+    assert res.informative_judge_test is False
+    assert res.interpretation_code == "zero_variance_trivial_equivalence_check_abstention"

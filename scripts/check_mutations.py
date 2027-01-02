@@ -158,6 +158,14 @@ CASES = (
      "test_changed_feed_pauses_approved_draft"),
     ("infrastructure/storage_sqlite.py", "ing <= cutoff and row", "ing < cutoff and row",
      "test_retention_deadline_is_inclusive"),
+    ("application/blind_eval.py", "denom = len(categories) - 1", "denom = len(categories)",
+     "test_gwet_ac1_handles_prevalence_paradox"),
+    ("application/blind_eval.py",
+     "qwk_ok = quadratic_weighted_kappa is not None and quadratic_weighted_kappa >= 0.60",
+     "qwk_ok = True",
+     "test_c1_agreement_gate_rejects_low_kappa"),
+    ("application/sandbox_eval.py", "informative = not is_trivial_zero", "informative = True",
+     "test_tost_zero_variance_marks_non_informative_abstention"),
 )
 
 

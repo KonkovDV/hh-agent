@@ -245,6 +245,8 @@ class TostEquivalenceResult:
     tost_p_value: float
     equivalent: bool
     zero_variance: bool = False
+    informative_judge_test: bool = True
+    interpretation_code: str = "standard_tost"
 
 
 @dataclass(frozen=True)
@@ -365,6 +367,13 @@ def compute_tost_equivalence(
     if std_d <= 1e-15:
         inside = abs(mean_d) < margin
         p_val = 0.0 if inside else 1.0
+        is_trivial_zero = abs(mean_d) <= 1e-15
+        informative = not is_trivial_zero
+        interpretation = (
+            "zero_variance_trivial_equivalence_check_abstention"
+            if is_trivial_zero
+            else "zero_variance_constant_shift"
+        )
         return TostEquivalenceResult(
             n=n,
             mean_diff=round(mean_d, 6),
@@ -378,6 +387,8 @@ def compute_tost_equivalence(
             tost_p_value=p_val,
             equivalent=inside,
             zero_variance=True,
+            informative_judge_test=informative,
+            interpretation_code=interpretation,
         )
     se = std_d / math.sqrt(n)
     df = n - 1

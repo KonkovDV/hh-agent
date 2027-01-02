@@ -246,7 +246,7 @@ def test_mcp_compact_json_and_quota_efficiency_tooling(capsys: Any, tmp_path: Pa
 
     mut_mod = _load_script_mod("check_mutations")
     assert mut_mod.main(["--count"]) == 0
-    assert int(capsys.readouterr().out.strip()) == len(mut_mod.CASES) == 44
+    assert int(capsys.readouterr().out.strip()) == len(mut_mod.CASES) == 47
 
     gate_mod = _load_script_mod("agent_gate")
     fast_tests = gate_mod.select_fast_tests(["src/hh_agent/application/nlp_guard.py", "site/try.js"], root=ROOT)
