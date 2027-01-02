@@ -125,3 +125,17 @@ def test_agent_card_signature_is_detached_and_pinned(tmp_path, capsys):
     path.write_bytes(seed)
     assert main(["agent-card", "--signing-seed-file", str(path)]) == 0
     assert verify_agent_card_signature(json.loads(capsys.readouterr().out)["agentCard"], key)
+
+
+def test_web_dashboard_facade_reexports_modular_web_package() -> None:
+    from pathlib import Path
+
+    from hh_agent.interfaces import web_dashboard
+    from hh_agent.interfaces.web import jd_ingest, runtime, ui_assets
+
+    assert web_dashboard._DashboardRuntime is runtime._DashboardRuntime
+    assert web_dashboard._build_jd_vacancy is jd_ingest._build_jd_vacancy
+    assert web_dashboard._DASHBOARD_JS is ui_assets._DASHBOARD_JS
+    assert web_dashboard._render_dashboard_html is ui_assets._render_dashboard_html
+    wd_path = Path(__file__).resolve().parents[1] / "src/hh_agent/interfaces/web_dashboard.py"
+    assert len(wd_path.read_text(encoding="utf-8").splitlines()) < 1600
